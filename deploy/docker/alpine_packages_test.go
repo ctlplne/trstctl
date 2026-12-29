@@ -212,3 +212,22 @@ func TestAlpineMirrorFetchVerifiesDigestsAndFallsBackTOOLO1(t *testing.T) {
 		t.Fatalf("a plain-http mirror off loopback was used: %v\n%s", err, out)
 	}
 }
+
+// The registry digest fixes both platforms. Even this Alpine base ships an
+// older BusyBox, including its shell and TLS helper. Keep the three together.
+func TestNATSRuntimeSecurityPins(t *testing.T) {
+	df := readArtifact(t, "Dockerfile.nats")
+	mustContainAll(t, "NATS Alpine runtime", df,
+		"FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+		"COPY --from=patches /${TARGETARCH}/ /tmp/trstctl-nats-patches/",
+		"RUN --network=none apk add --no-network /tmp/trstctl-nats-patches/*.apk",
+	)
+	for platform, arch := range map[string]string{"amd64": "x86_64", "arm64": "aarch64"} {
+		for _, apk := range []string{"busybox-1.37.0-r35.apk", "busybox-binsh-1.37.0-r35.apk", "ssl_client-1.37.0-r35.apk", "zlib-1.4-r0.apk"} {
+			want := "${ALPINE_MIRROR}/v3.24/main/" + arch + "/" + apk + " /" + platform + "/" + apk
+			if !strings.Contains(df, want) {
+				t.Errorf("NATS %s is missing %s", platform, apk)
+			}
+		}
+	}
+}

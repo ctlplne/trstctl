@@ -46,16 +46,24 @@ RUN mkdir -p /out/trust \
 FROM scratch AS patches
 # The pinned Alpine packages in this stage come from ALPINE_MIRROR (TOOL-O1).
 ARG ALPINE_MIRROR=https://dl-cdn.alpinelinux.org/alpine
+ADD --checksum=sha256:a3b1ce37f7196f6996a01815b530cbabbef2240880d453302b5a6e5bc9f24dc2 ${ALPINE_MIRROR}/v3.24/main/x86_64/busybox-1.37.0-r35.apk /amd64/busybox-1.37.0-r35.apk
+ADD --checksum=sha256:be137b9cc3e728ce2535d1f32eaeb7700865e7595562c61a2962913e21bf7b6e ${ALPINE_MIRROR}/v3.24/main/x86_64/busybox-binsh-1.37.0-r35.apk /amd64/busybox-binsh-1.37.0-r35.apk
+ADD --checksum=sha256:80d68aab6e9dbab419e3c0b1db4ad09ba3bd383fcb70661508fc2f1a2625bbcf ${ALPINE_MIRROR}/v3.24/main/x86_64/ssl_client-1.37.0-r35.apk /amd64/ssl_client-1.37.0-r35.apk
+ADD --checksum=sha256:7b05bc778b8b25cd880835b40114182bd4d1581717504d0129c810c0a14291cb ${ALPINE_MIRROR}/v3.24/main/x86_64/zlib-1.4-r0.apk /amd64/zlib-1.4-r0.apk
 ADD --checksum=sha256:4d83ddbbfb98473a7a203abcef0388a1ded210d9e08d9605cc3efb1f5904c817 ${ALPINE_MIRROR}/v3.24/main/x86_64/libcrypto3-3.5.10-r0.apk /amd64/libcrypto3-3.5.10-r0.apk
 ADD --checksum=sha256:f854b75592662f5cf4057386deda2af70b88cf24c688ab516c45bb08039534a4 ${ALPINE_MIRROR}/v3.24/main/x86_64/libssl3-3.5.10-r0.apk /amd64/libssl3-3.5.10-r0.apk
 ADD --checksum=sha256:bb008f6d214b6af7576324659856fb63dc8dcb4373f8345ff706388696f1254d ${ALPINE_MIRROR}/v3.24/main/x86_64/ca-certificates-bundle-20261020-r0.apk /amd64/ca-certificates-bundle-20261020-r0.apk
+ADD --checksum=sha256:98d432c13f7dfcfa0e8d2c5d7e10a4f7a8d82149fb29cf22ca717b94fd96c6c9 ${ALPINE_MIRROR}/v3.24/main/aarch64/busybox-1.37.0-r35.apk /arm64/busybox-1.37.0-r35.apk
+ADD --checksum=sha256:85d13cc9ae34f3d91be5faa35887691a8297cc88df1c0cafde5a9ee10850b238 ${ALPINE_MIRROR}/v3.24/main/aarch64/busybox-binsh-1.37.0-r35.apk /arm64/busybox-binsh-1.37.0-r35.apk
+ADD --checksum=sha256:f4b4e14d4497ae214c77ecd3b2a0715819f00dcd4034d6a41cc7a0273a3c7349 ${ALPINE_MIRROR}/v3.24/main/aarch64/ssl_client-1.37.0-r35.apk /arm64/ssl_client-1.37.0-r35.apk
+ADD --checksum=sha256:d3e30d012a3445222b0b4a28f1d4d97ce67387f8b48561921111696da174f0de ${ALPINE_MIRROR}/v3.24/main/aarch64/zlib-1.4-r0.apk /arm64/zlib-1.4-r0.apk
 ADD --checksum=sha256:98038bb712e8e3e9c89e892760c509c4ae2f48a8052d5a5d10973b69c0379ee2 ${ALPINE_MIRROR}/v3.24/main/aarch64/libcrypto3-3.5.10-r0.apk /arm64/libcrypto3-3.5.10-r0.apk
 ADD --checksum=sha256:48f49e5943321632c10d331fe6b27e4e5340df1573f5ee3a42fbe37b63311dc4 ${ALPINE_MIRROR}/v3.24/main/aarch64/libssl3-3.5.10-r0.apk /arm64/libssl3-3.5.10-r0.apk
 ADD --checksum=sha256:d0a573c27d337c369ad3abe3f39f09ffe67b95af23861577a8d134738375176a ${ALPINE_MIRROR}/v3.24/main/aarch64/ca-certificates-bundle-20261020-r0.apk /arm64/ca-certificates-bundle-20261020-r0.apk
 
 # Keep Alpine's small HTTP health probe. Package installation is offline and
 # content-pinned on both platforms. /data retains the existing Compose ownership.
-FROM alpine:3.24.1@sha256:28bd5fe8b56d1bd048e5babf5b10710ebe0bae67db86916198a6eec434943f8b
+FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 ARG TARGETARCH
 COPY --from=patches /${TARGETARCH}/ /tmp/trstctl-nats-patches/
 RUN --network=none apk add --no-network /tmp/trstctl-nats-patches/*.apk \

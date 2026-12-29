@@ -224,7 +224,7 @@ func TestDockerfileStagesLocalModuleReplacementsBeforeDownload(t *testing.T) {
 // execute, and PostgreSQL must not begin life as root merely to change users.
 func TestPostgresRuntimeImageIsHardenedAndNonRoot(t *testing.T) {
 	const (
-		base       = "postgres:16.15-alpine@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685"
+		base       = "postgres:16.16-alpine3.24@sha256:42914b05f8e415ea80eb523e0e969468b03c9275dbe9de3fe7d465d2b0f3b7c9"
 		localImage = "trstctl-postgres-hardened:local"
 	)
 

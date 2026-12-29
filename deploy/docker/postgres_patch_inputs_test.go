@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// The base image supplies the unchanged dependency closure. Only these six
+// The base image supplies the unchanged dependency closure. Only these fourteen
 // public package blobs may be added, and installation has no network access.
 func assertPostgresPatchConstruction(t *testing.T, df string) {
 	t.Helper()
@@ -44,6 +44,14 @@ func postgresPatchConstructionErrors(df string) []string {
 		"ADD --checksum=sha256:98038bb712e8e3e9c89e892760c509c4ae2f48a8052d5a5d10973b69c0379ee2 ${ALPINE_MIRROR}/v3.24/main/aarch64/libcrypto3-3.5.10-r0.apk /arm64/libcrypto3-3.5.10-r0.apk",
 		"ADD --checksum=sha256:48f49e5943321632c10d331fe6b27e4e5340df1573f5ee3a42fbe37b63311dc4 ${ALPINE_MIRROR}/v3.24/main/aarch64/libssl3-3.5.10-r0.apk /arm64/libssl3-3.5.10-r0.apk",
 		"ADD --checksum=sha256:9ce20c7ffe2ccaa7c321893c10564abbca13c3f2edb82f60a35f1f68e004f86c ${ALPINE_MIRROR}/v3.24/main/aarch64/libuuid-2.42.3-r1.apk /arm64/libuuid-2.42.3-r1.apk",
+		"ADD --checksum=sha256:a3b1ce37f7196f6996a01815b530cbabbef2240880d453302b5a6e5bc9f24dc2 ${ALPINE_MIRROR}/v3.24/main/x86_64/busybox-1.37.0-r35.apk /amd64/busybox-1.37.0-r35.apk",
+		"ADD --checksum=sha256:be137b9cc3e728ce2535d1f32eaeb7700865e7595562c61a2962913e21bf7b6e ${ALPINE_MIRROR}/v3.24/main/x86_64/busybox-binsh-1.37.0-r35.apk /amd64/busybox-binsh-1.37.0-r35.apk",
+		"ADD --checksum=sha256:3a900c49c9e56dd4350f53cc8bf906b7d92aaa95b7f7467d677329bce8dd01c5 ${ALPINE_MIRROR}/v3.24/main/x86_64/krb5-libs-1.22.5-r0.apk /amd64/krb5-libs-1.22.5-r0.apk",
+		"ADD --checksum=sha256:80d68aab6e9dbab419e3c0b1db4ad09ba3bd383fcb70661508fc2f1a2625bbcf ${ALPINE_MIRROR}/v3.24/main/x86_64/ssl_client-1.37.0-r35.apk /amd64/ssl_client-1.37.0-r35.apk",
+		"ADD --checksum=sha256:98d432c13f7dfcfa0e8d2c5d7e10a4f7a8d82149fb29cf22ca717b94fd96c6c9 ${ALPINE_MIRROR}/v3.24/main/aarch64/busybox-1.37.0-r35.apk /arm64/busybox-1.37.0-r35.apk",
+		"ADD --checksum=sha256:85d13cc9ae34f3d91be5faa35887691a8297cc88df1c0cafde5a9ee10850b238 ${ALPINE_MIRROR}/v3.24/main/aarch64/busybox-binsh-1.37.0-r35.apk /arm64/busybox-binsh-1.37.0-r35.apk",
+		"ADD --checksum=sha256:d8c57a8ea07da9f2217eef0498e77b163c76367825617351e1521d639f5746e1 ${ALPINE_MIRROR}/v3.24/main/aarch64/krb5-libs-1.22.5-r0.apk /arm64/krb5-libs-1.22.5-r0.apk",
+		"ADD --checksum=sha256:f4b4e14d4497ae214c77ecd3b2a0715819f00dcd4034d6a41cc7a0273a3c7349 ${ALPINE_MIRROR}/v3.24/main/aarch64/ssl_client-1.37.0-r35.apk /arm64/ssl_client-1.37.0-r35.apk",
 		// The trust store (eMudhra response, Part 1): one pinned Alpine bundle
 		// package, filtered by the shipped distrust list in a Go build stage,
 		// copied over the base image's bundle. Reviewed construction, no
@@ -60,14 +68,14 @@ func postgresPatchConstructionErrors(df string) []string {
 		"COPY tools/notices ./tools/notices",
 		"COPY --from=trust /out/licenses /usr/share/licenses/trstctl",
 		"COPY deploy/docker/os-packages.sh /tmp/os-packages.sh",
-		"&& cp tools/notices/texts/postgresql-16.15/COPYRIGHT /out/licenses/LICENSE.PostgreSQL",
+		"&& cp tools/notices/texts/postgresql-16.16/COPYRIGHT /out/licenses/LICENSE.PostgreSQL",
 	}
 	for _, want := range required {
 		if !strings.Contains(df, want) {
 			problems = append(problems, "missing immutable PostgreSQL package construction: "+want)
 		}
 	}
-	if strings.Count(df, "ADD ") != 7 || strings.Count(df, "COPY ") != 11 || strings.Count(df, " apk add ") != 1 {
+	if strings.Count(df, "ADD ") != 15 || strings.Count(df, "COPY ") != 11 || strings.Count(df, " apk add ") != 1 {
 		problems = append(problems, "unexpected PostgreSQL package input or installation command")
 	}
 	for _, line := range strings.Split(df, "\n") {

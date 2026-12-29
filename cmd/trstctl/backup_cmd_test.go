@@ -113,7 +113,7 @@ func TestRestoreRehearsalUsesFreshExternalDatastores(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`FROM postgres:16.15-alpine@sha256:`,
+		`FROM postgres:16.16-alpine3.24@sha256:`,
 		`RUN rm -f /usr/local/bin/gosu`,
 		`USER postgres`,
 	} {

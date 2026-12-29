@@ -43,7 +43,7 @@ listed may work, but nothing proves it.
 | macOS on Apple silicon | Release archives, every change | the `darwin_arm64` check in `.github/workflows/ci.yml` |
 | macOS on Intel | The archive is verified when a release is built | `scripts/release/intel-macos-verifier.py` |
 | Windows | The agent and its installer, and the command line. The control plane is not offered for Windows. | the `windows` checks |
-| PostgreSQL 16 | 16.16 bundled with the one-program installation, 16.15 in Compose | `deploy/supply-chain/embedded-postgres.json`, `deploy/docker/Dockerfile.postgres` |
+| PostgreSQL 16 | 16.16 in the one-program installation and the evaluation Compose stack | `deploy/supply-chain/embedded-postgres.json`, `deploy/docker/Dockerfile.postgres` |
 | NATS 2.15.1 | Embedded, and built for Compose from the same source | `go.mod`, `deploy/docker/Dockerfile.nats` |
 | Kubernetes | One version, the default of kind 0.31.0. Backup jobs need Kubernetes 1.29 or later. | the `kubernetes / kind e2e` check |
 | Browsers | Chrome, Edge and Brave, Firefox, Safari | [Browser support](browser-support.md) |

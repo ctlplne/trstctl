@@ -72,9 +72,9 @@ services:
       - natsconf:/data/natsconf
 
   postgres:
-    # Built locally from the exact upstream 16.15 Alpine digest. The small
-    # derivative removes upstream's unused vulnerable gosu helper, then starts
-    # directly as the existing postgres account. See Dockerfile.postgres.
+    # Built locally from the official PostgreSQL 16.16 Alpine digest. We
+    # patch the system packages offline, remove gosu and start directly
+    # as the existing postgres account. See Dockerfile.postgres.
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.postgres
