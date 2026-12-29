@@ -23,11 +23,42 @@ import (
 
 func allowRollbackProfileOwner(t *testing.T) {
 	t.Helper()
-	uid := os.Getuid()
-	if uid < 0 || uint64(uid) > math.MaxUint32 {
+	uid := int64(os.Getuid())
+	if uid < 0 || uid > math.MaxUint32 {
 		t.Fatalf("invalid test user ID %d", uid)
+		return
 	}
 	t.Cleanup(relay.AllowProfileOwnerForTest(uint32(uid)))
+}
+
+func rollbackRoot(t *testing.T, dir string) *os.Root {
+	t.Helper()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	return root
+}
+
+func readRollbackFile(t *testing.T, root *os.Root, name string) []byte {
+	t.Helper()
+	b, err := root.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { clear(b) })
+	return b
+}
+
+func writeRollbackPair(t *testing.T, root *os.Root, cert, key []byte) {
+	t.Helper()
+	if err := root.WriteFile("tls.crt", cert, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.WriteFile("tls.key", key, 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // The agent of web2 was killed after it had written the
@@ -50,23 +81,13 @@ func TestTheWayBackLooksAtTheFilesOfAServer(t *testing.T) {
 	if reports := web1.run(run.renewJob(2, "")); len(reports) != 1 {
 		t.Fatalf("switch of web1 = %+v", reports)
 	}
-	read := func(path string) []byte {
-		t.Helper()
-		b, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return b
-	}
-	newKey, oldKey := read(web1.keyPath), read(web2.keyPath)
+	first := rollbackRoot(t, filepath.Dir(web1.keyPath))
+	second := rollbackRoot(t, filepath.Dir(web2.keyPath))
+	newKey, oldKey := readRollbackFile(t, first, "tls.key"), readRollbackFile(t, second, "tls.key")
 	// The server of web2 has the old pair in its memory, and reads its files at its next start.
 	memory := t.TempDir()
 	heldCert, heldKey := filepath.Join(memory, "tls.crt"), filepath.Join(memory, "tls.key")
-	for path, content := range map[string][]byte{heldCert: read(web2.certPath), heldKey: oldKey} {
-		if err := os.WriteFile(path, content, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	writeRollbackPair(t, rollbackRoot(t, memory), readRollbackFile(t, second, "tls.crt"), oldKey)
 	held, err := mtls.ServerCertFromFiles(heldCert, heldKey)
 	if err != nil {
 		t.Fatal(err)
@@ -86,17 +107,13 @@ func TestTheWayBackLooksAtTheFilesOfAServer(t *testing.T) {
 			go func(conn net.Conn) { _, _ = io.Copy(io.Discard, conn); _ = conn.Close() }(conn)
 		}
 	}()
-	for path, content := range map[string][]byte{web2.certPath: issued.ChainPEM, web2.keyPath: newKey} {
-		if err := os.WriteFile(path, content, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	writeRollbackPair(t, second, issued.ChainPEM, newKey)
 	web2.restart()
 	target := web2.target()
 	target.VerifyAddress = listener.Addr().String()
 	got := web2.answer(orderedrollout.JobStep, orderedrollout.StepPayload{Ref: run.refAt(web2.targetID, orderedrollout.PhaseUndo), Target: target,
 		Request: orderedrollout.Request{Phase: orderedrollout.PhaseUndo, New: &issued, Old: &web2.old, Units: []string{web2.targetID}}})
-	stillNew := bytes.Equal(read(web2.keyPath), newKey)
+	stillNew := bytes.Equal(readRollbackFile(t, second, "tls.key"), newKey)
 	if stillNew && got.Answer != nil && got.Answer.Units[0].State == orderedrollout.UnitDone {
 		t.Errorf("web2 says that it is back on the old certificate; its files hold the new one, which its next start serves")
 	}
@@ -130,36 +147,25 @@ func TestTheWayBackLeavesACertificateOfSomebodyElse(t *testing.T) {
 	}
 	// By hand, from another site of the same test: a pair that this run never saw.
 	other := newSite(t, ca, "other", "target-other", nil)
-	theirCert, err := os.ReadFile(other.certPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	theirKey, err := os.ReadFile(other.keyPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(web2.certPath, theirCert, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(web2.keyPath, theirKey, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	source := rollbackRoot(t, filepath.Dir(other.keyPath))
+	second := rollbackRoot(t, filepath.Dir(web2.keyPath))
+	theirKey := readRollbackFile(t, source, "tls.key")
+	writeRollbackPair(t, second, readRollbackFile(t, source, "tls.crt"), theirKey)
 	time.Sleep(50 * time.Millisecond)
 	if web2.served() != other.old.Fingerprint {
 		t.Fatalf("web2 serves %s, want the certificate that was put there by hand", web2.served())
 	}
 	got := step(orderedrollout.PhaseUndo, false)
-	left, err := os.ReadFile(web2.keyPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	left := readRollbackFile(t, second, "tls.key")
 	if !bytes.Equal(left, theirKey) {
 		kept := false
 		for _, folder := range []string{web2.dir, web2.storeDir} {
-			_ = filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
+			root := rollbackRoot(t, folder)
+			_ = fs.WalkDir(root.FS(), ".", func(path string, entry fs.DirEntry, err error) error {
 				if err == nil && !entry.IsDir() {
-					if b, readErr := os.ReadFile(path); readErr == nil && bytes.Contains(b, bytes.TrimSpace(theirKey)) {
-						kept = true
+					if b, readErr := root.ReadFile(path); readErr == nil {
+						kept = kept || bytes.Contains(b, bytes.TrimSpace(theirKey))
+						clear(b)
 					}
 				}
 				return nil
