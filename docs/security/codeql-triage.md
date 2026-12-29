@@ -32,6 +32,8 @@ means the scanner ran. Each finding also needs a disposition.
 | 217, 223 | The owner-assignment example is serialized as JSON. The profile command uses a shell-quoted stored ID on a separate line from the quoted display name. |
 | 218–221 | Cassandra and Snowflake keep their identifier allowlists. Each identifier is rendered as one quoted SQL identifier with embedded quotes doubled. |
 | 222 | The Jira search uses one quoted project key after validation of the uppercase letter, digit and underscore alphabet. |
+| 254 | The rescan of `a91db528b9` reported the worker operand of the slot count. The constructor checks the WaitGroup limit and rejects workers above the remaining capacity before adding. The slot bound reserves one pointer per queued function. |
+| 255 | The same scan reported the queue operand. The queue is a nonnegative native integer. Subtracting it from the positive slot bound cannot underflow. A queue above the bound leaves no room for even one worker, so the constructor returns closed before addition. `TestUnrepresentablePoolRejectsWithoutStartingWorkers` exercises both operands. |
 
 
 ## `go/allocation-size-overflow`
