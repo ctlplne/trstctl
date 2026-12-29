@@ -86,6 +86,15 @@ helm upgrade trstctl deploy/helm/trstctl --namespace trstctl --reuse-values \
 kubectl -n trstctl rollout status deploy/trstctl --timeout=10m
 ```
 
+Agents take no work until you allow it. For agents that install and renew certificates on
+machines, name the kinds of work in your values file and upgrade with it:
+
+```yaml
+extraEnv:
+  - name: TRSTCTL_AGENT_CHANNEL_CLAIMABLE_JOB_KINDS
+    value: connector.deploy,connector.test,connector.rollback,endpoint.renew,endpoint.verify
+```
+
 ### 2. Connect the command line
 
 Reach the control plane under a name that its certificate covers: your own, or
