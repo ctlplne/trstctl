@@ -119,6 +119,44 @@ func outboxEnqueueTxParams(fn ast.Node) map[string]bool {
 	return names
 }
 
+// Only a batch built directly in SendBatch binds its SQL to that call's
+// receiver without tracking aliases. Never count Queue as execution. Inspect
+// just the SQL field of each inline query. All other literals still go through
+// the normal call checks or are reported as unattributed.
+func outboxInlineBatchSQL(call *ast.CallExpr) []ast.Expr {
+	if len(call.Args) != 2 {
+		return nil
+	}
+	ptr, ok := call.Args[1].(*ast.UnaryExpr)
+	if !ok || ptr.Op != token.AND {
+		return nil
+	}
+	batch, ok := ptr.X.(*ast.CompositeLit)
+	if !ok || batch.Type == nil || types.ExprString(batch.Type) != "pgx.Batch" {
+		return nil
+	}
+	field := func(c *ast.CompositeLit, name string) ast.Expr {
+		for _, elt := range c.Elts {
+			pair, ok := elt.(*ast.KeyValueExpr)
+			if ok && types.ExprString(pair.Key) == name {
+				return pair.Value
+			}
+		}
+		return nil
+	}
+	queries, ok := field(batch, "QueuedQueries").(*ast.CompositeLit)
+	if !ok || queries.Type == nil || types.ExprString(queries.Type) != "[]*pgx.QueuedQuery" {
+		return nil
+	}
+	var sql []ast.Expr
+	for _, elt := range queries.Elts {
+		if query, ok := elt.(*ast.CompositeLit); ok && query.Type == nil {
+			sql = append(sql, field(query, "SQL"))
+		}
+	}
+	return sql
+}
+
 // outboxEnqueueScanSource parses one Go source file and returns every enqueue site it
 // holds. A site is judged safe only when the statement is an argument to an
 // Exec/Query-family call whose receiver is a plain identifier bound to a `pgx.Tx`
@@ -148,7 +186,11 @@ func outboxEnqueueScanSource(rel string, src []byte) ([]outboxEnqueueSite, error
 		if !ok {
 			return true
 		}
-		for _, arg := range call.Args {
+		args := call.Args
+		if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "SendBatch" {
+			args = outboxInlineBatchSQL(call)
+		}
+		for _, arg := range args {
 			lit, ok := arg.(*ast.BasicLit)
 			if !ok || lit.Kind != token.STRING {
 				continue
@@ -370,6 +412,35 @@ import (
 type store struct{ pool *pgxpool.Pool }
 
 `
+
+// An inline batch cannot be sent twice or passed to another connection.
+// The SQL belongs to the receiver of SendBatch, never to the context, a
+// query argument, a separate variable or a callback in the batch.
+func TestOutboxEnqueueBatchMustBeSentByTheTransaction(t *testing.T) {
+	const insert = "`INSERT INTO outbox (tenant_id) VALUES ($1)`"
+	const batch = "&pgx.Batch{QueuedQueries: []*pgx.QueuedQuery{{SQL: " + insert + "}}}"
+	for _, tt := range []struct {
+		name, statement string
+		onTx            bool
+	}{
+		{"direct", "tx.SendBatch(ctx," + batch + ")", true},
+		{"pool", "pool.SendBatch(ctx," + batch + ")", false},
+		{"raw connection", "tx.Conn().SendBatch(ctx," + batch + ")", false},
+		{"aliased batch", "b := " + batch + "; pool.SendBatch(ctx,b); tx.SendBatch(ctx,b)", false},
+		{"queue only", "b := &pgx.Batch{}; b.Queue(" + insert + "); pool.SendBatch(ctx,b)", false},
+		{"wrapped", "tx.SendBatch(ctx,unsafeBatch(" + batch + "))", false},
+		{"argument", "tx.SendBatch(ctx,&pgx.Batch{QueuedQueries: []*pgx.QueuedQuery{{SQL: \"SELECT 1\", Arguments: []any{" + insert + "}}}})", false},
+		{"callback", "tx.SendBatch(ctx,&pgx.Batch{QueuedQueries: []*pgx.QueuedQuery{{Fn: func(){pool.Exec(ctx," + insert + ")}}}})", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			source := outboxEnqueuePlantedHeader + "func write(ctx context.Context, tx pgx.Tx, pool *pgxpool.Pool){" + tt.statement + "}"
+			sites, err := outboxEnqueueScanSource("batch.go", []byte(source))
+			if err != nil || len(sites) != 1 || sites[0].OnTx != tt.onTx {
+				t.Fatalf("batch sites = %+v, err = %v, want exactly one with OnTx=%t", sites, err, tt.onTx)
+			}
+		})
+	}
+}
 
 // TestOutboxEnqueueGateFlagsANonTransactionalInsert is the planted-fixture self-test:
 // a gate that cannot fire on a realistic bypass is not evidence. Each positive probe is
