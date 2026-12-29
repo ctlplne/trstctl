@@ -31,8 +31,6 @@ var quoting = regexp.MustCompile(`\b(ShellWord|shellArg|shellQuote|shellQuoteArg
 // command, and why it cannot change what the command does.
 var valuesThatNeedNoQuoting = map[string]string{
 	"internal/agent/upgradeguard/files_windows.go: path":                                                                      "a Windows command: the path stands in double quotes, which a Windows path cannot hold",
-	"internal/api/certificates.go: requestedOwner":                                                                            "stands in the text of the JSON file that the command reads, not in the command",
-	"internal/api/certificates.go: prior.ID":                                                                                  "stands in the text of the JSON file that the command reads, not in the command",
 	"internal/api/incident_ca_anchors.go: newRootFile":                                                                        "a constant file name",
 	`internal/connector/native/fileaccess/owner_unix.go: strings.Join(paths[group], " ")`:                                     "each path was quoted with ShellWord when it was collected",
 	"web/src/pages/wizard/SetupKeyBackup.tsx: kit":                                                                            "a constant file name",

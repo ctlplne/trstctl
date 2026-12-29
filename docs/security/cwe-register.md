@@ -3439,7 +3439,7 @@ not this file.
 | `internal/agentid/delegation/reachtruststore.go:81` | signer-owned floor and validated key ID; open only to fsync the published directory |
 | `internal/agentid/orchestrator/reachability_key.go:235` | configured control-plane key directory; open only to fsync the sealed-key publication |
 | `internal/api/backpressure_errors_test.go:97` | reads this package's own sources in a test (CWE-22) |
-| `internal/api/command_quoting_test.go:98` | a source file of this tree (CWE-22) |
+| `internal/api/command_quoting_test.go:96` | a source file of this tree (CWE-22) |
 | `internal/api/event_projector_test.go:21` | this package's own source files (CWE-22) |
 | `internal/api/governing_ways_test.go:35` | this package's own sources |
 | `internal/api/mcp_results_test.go:80` | this package's own source files (CWE-22) |
