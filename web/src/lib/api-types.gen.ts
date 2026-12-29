@@ -2332,7 +2332,7 @@ export interface ApplicationTicketStatus {
 }
 
 export interface Approval {
-  action: "activate" | "rollback" | "assign" | "erase" | "release" | "redirect" | "enable" | "approve" | "allow" | "publish" | "advance" | "resume" | "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "execute" | "register" | "withdraw" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+  action: "activate" | "rollback" | "assign" | "erase" | "release" | "redirect" | "enable" | "approve" | "change" | "allow" | "publish" | "advance" | "resume" | "issue" | "rotate" | "revoke" | "sign" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "execute" | "register" | "withdraw" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
   approval_count: number;
   approvals: number;
   approver: string;
@@ -2345,7 +2345,7 @@ export interface Approval {
 }
 
 export interface ApprovalDecision {
-  action: "activate" | "rollback" | "assign" | "erase" | "release" | "redirect" | "enable" | "approve" | "allow" | "publish" | "advance" | "resume" | "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "execute" | "register" | "withdraw" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+  action: "activate" | "rollback" | "assign" | "erase" | "release" | "redirect" | "enable" | "approve" | "change" | "allow" | "publish" | "advance" | "resume" | "issue" | "rotate" | "revoke" | "sign" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "execute" | "register" | "withdraw" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
   approval_count: number;
   approvals: number;
   approver: string;
@@ -11278,7 +11278,7 @@ export interface OrderedRolloutRun {
   id: string;
   identity_id: string;
   key_copies: { agent_id: string; destination_id: string; fingerprint?: string; made_at?: string; offer_sha256?: string; rollout_id?: string; run_id?: string; sealed_sha256?: string }[];
-  left_out?: { after_take_back?: boolean; at?: string; destination_id: string; name?: string; reason?: string; unit_id: string }[];
+  left_out?: { after_take_back?: boolean; at?: string; destination_id: string; name?: string; reason?: string; undoing?: boolean; unit_id: string }[];
   new_fingerprint?: string;
   next?: string;
   old_fingerprint?: string;
@@ -11298,7 +11298,7 @@ export interface OrderedRolloutRun {
 }
 
 export interface OrderedRolloutRunList {
-  items: { changed_at?: string; compromise?: boolean; destinations: { mode: string; name: string; phase?: string; state?: string; target_id: string; why?: string }[]; ended_at?: string; id: string; identity_id: string; key_copies: { agent_id: string; destination_id: string; fingerprint?: string; made_at?: string; offer_sha256?: string; rollout_id?: string; run_id?: string; sealed_sha256?: string }[]; left_out?: { after_take_back?: boolean; at?: string; destination_id: string; name?: string; reason?: string; unit_id: string }[]; new_fingerprint?: string; next?: string; old_fingerprint?: string; overlap_until?: string; probe?: { at?: string; fingerprint?: string; from?: string; server_name?: string; to?: string }; revision?: number; rollout_id: string; sequence: number; started_at?: string; status: string; step: string; traffic?: string; trigger?: string; units: { active?: string[]; destination_id: string; kind?: string; name?: string; next?: string; phase?: string; run_id?: string; seen_at?: string; state: string; unit_id: string; version?: string; why?: string }[]; waiting?: { agent?: string; agent_last_seen_at?: string; destination_id: string; look_at: string; name?: string; phase?: string; since: string; why: string }[]; why?: string }[];
+  items: { changed_at?: string; compromise?: boolean; destinations: { mode: string; name: string; phase?: string; state?: string; target_id: string; why?: string }[]; ended_at?: string; id: string; identity_id: string; key_copies: { agent_id: string; destination_id: string; fingerprint?: string; made_at?: string; offer_sha256?: string; rollout_id?: string; run_id?: string; sealed_sha256?: string }[]; left_out?: { after_take_back?: boolean; at?: string; destination_id: string; name?: string; reason?: string; undoing?: boolean; unit_id: string }[]; new_fingerprint?: string; next?: string; old_fingerprint?: string; overlap_until?: string; probe?: { at?: string; fingerprint?: string; from?: string; server_name?: string; to?: string }; revision?: number; rollout_id: string; sequence: number; started_at?: string; status: string; step: string; traffic?: string; trigger?: string; units: { active?: string[]; destination_id: string; kind?: string; name?: string; next?: string; phase?: string; run_id?: string; seen_at?: string; state: string; unit_id: string; version?: string; why?: string }[]; waiting?: { agent?: string; agent_last_seen_at?: string; destination_id: string; look_at: string; name?: string; phase?: string; since: string; why: string }[]; why?: string }[];
   next_cursor?: string;
 }
 
@@ -13512,7 +13512,7 @@ export interface PQCPilotWaveRequest {
 }
 
 export interface PendingApprovalRequest {
-  action: "activate" | "rollback" | "assign" | "erase" | "release" | "redirect" | "enable" | "approve" | "allow" | "publish" | "advance" | "resume" | "issue" | "rotate" | "revoke" | "sign" | "change" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "execute" | "register" | "withdraw" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+  action: "activate" | "rollback" | "assign" | "erase" | "release" | "redirect" | "enable" | "approve" | "change" | "allow" | "publish" | "advance" | "resume" | "issue" | "rotate" | "revoke" | "sign" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "execute" | "register" | "withdraw" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
   approval_count: number;
   asked?: { argument: string; text: string }[];
   certificate_review?: CertificateSigningReview;
@@ -13533,7 +13533,7 @@ export interface PendingApprovalRequest {
   requester_person?: string;
   required_approvals: number;
   resource_id: string;
-  resource_kind: "policy_version" | "member_role" | "privacy_subject" | "legal_hold" | "audit_feed" | "cmdb_sync_instance" | "ordered_rollout" | "software_key_permission" | "policy_release" | "policy_rollout" | "identity" | "identity_profile" | "ca_authority" | "revocation_set" | "ephemeral" | "pki_engine" | "code_signing" | "ssh_trust_rollout" | "ssh_krl_adoption" | "uncertain_delivery" | "mcp_tool" | "broker_agent" | "adcs_request" | "mdm_device" | "mdm_check_in_wave" | "migration_run" | "pqc_migration_run" | "secret" | "secret_promotion" | "secret_scoped_sync" | "managed_key" | "cloud_machine" | "pam" | "pam_service_reconcile" | "pam_command" | "pam_checkout" | "pam_import" | "pam_account" | "profile_edit";
+  resource_kind: "policy_version" | "member_role" | "privacy_subject" | "legal_hold" | "audit_feed" | "cmdb_sync_instance" | "ordered_rollout" | "deployment_target" | "software_key_permission" | "policy_release" | "policy_rollout" | "identity" | "identity_profile" | "ca_authority" | "revocation_set" | "ephemeral" | "pki_engine" | "code_signing" | "ssh_trust_rollout" | "ssh_krl_adoption" | "uncertain_delivery" | "mcp_tool" | "broker_agent" | "adcs_request" | "mdm_device" | "mdm_check_in_wave" | "migration_run" | "pqc_migration_run" | "secret" | "secret_promotion" | "secret_scoped_sync" | "managed_key" | "cloud_machine" | "pam" | "pam_service_reconcile" | "pam_command" | "pam_checkout" | "pam_import" | "pam_account" | "profile_edit";
   resource_name: string;
   status: "pending" | "approved" | "denied" | "expired" | "superseded" | "consumed";
   target_version: string;

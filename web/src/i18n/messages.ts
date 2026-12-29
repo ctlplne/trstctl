@@ -27750,6 +27750,14 @@ export const messages = {
     defaultMessage: "Installations of the open stages can apply the release again.",
     description: "Approval queue consequence.",
   },
+  "approvals.design.action.changeDestination": {
+    defaultMessage: "Send protected certificates to another place: destination {resource}",
+    description: "Approval queue: name of the request.",
+  },
+  "approvals.design.consequence.changeDestination": {
+    defaultMessage: "Whoever runs that place gets the next certificates and their private keys.",
+    description: "Approval queue: what approving does.",
+  },
   "approvals.design.action.allowSoftwareKey": {
     defaultMessage: "Allow a software key on destination {resource}",
     description: "Approval queue: name of the request.",

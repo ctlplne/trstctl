@@ -113,6 +113,7 @@ const descriptions: Record<ApprovalActionKind, ByResource> = {
     identity_profile: ["approvals.design.action.changeIdentityProfile", "approvals.design.consequence.changeIdentityProfile"],
     profile_edit: ["approvals.design.action.changeRule", "approvals.design.consequence.changeRule"],
     broker_agent: ["approvals.design.action.changeAgent", "approvals.design.consequence.changeAgent"],
+    deployment_target: ["approvals.design.action.changeDestination", "approvals.design.consequence.changeDestination"],
   },
   adopt: {
     ssh_krl_adoption: ["approvals.design.action.adopt", "approvals.design.consequence.adopt"],
