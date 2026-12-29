@@ -360,6 +360,9 @@ func startLiveEvalStack(ctx context.Context, options ...func(*server.Deps)) (_ *
 	if err := stack.prepareSignerRPC(ctx); err != nil {
 		return nil, err
 	}
+	// Every caller measures the stack next, so what the build and this setup wrote
+	// must not reach the disk during a measurement.
+	flushSetupWrites()
 	return stack, nil
 }
 

@@ -26,7 +26,7 @@ func (a *API) executeIdentityTransition(ctx context.Context, tenantID string, pr
 	state := orchestrator.State(req.To)
 	if a.store != nil && (state == orchestrator.StateIssued || state == orchestrator.StateRenewing) {
 		ctx = a.store.WithUpcomingReads(ctx, tenantID,
-			store.IdentityApprovalTargetRead(tenantID, id), store.IdentityRead(tenantID, id).Times(2),
+			store.IdentityApprovalTargetRead(tenantID, id), store.IdentityRead(tenantID, id).Times(4),
 			store.IdentityInitialIssuanceRead(tenantID, id), store.ControlPlaneKeygenRead(tenantID),
 			store.LiveSwitchingIssuanceSubjectRead(tenantID, id))
 	}

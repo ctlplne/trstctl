@@ -212,3 +212,24 @@ func TestLiveSecretRotationUsesProtectedProjectionReceipt(t *testing.T) {
 		t.Fatalf("replay of the exact protected rotation: %v", err)
 	}
 }
+
+// A measurement that starts while the setup's writes are still in memory waits for
+// the disk when the kernel writes them out, so a started stack has flushed them
+// after its last setup step.
+func TestStartedLiveStackHasFlushedItsSetupWrites(t *testing.T) {
+	flushes := 0
+	flush := flushSetupWrites
+	flushSetupWrites = func() { flushes++; flush() }
+	t.Cleanup(func() { flushSetupWrites = flush })
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	flushedDuringSetup := -1
+	stack, err := startLiveEvalStack(ctx, func(*server.Deps) { flushedDuringSetup = flushes })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stack.Close()
+	if flushedDuringSetup != 0 || flushes != 1 {
+		t.Fatalf("flushes before the server was built = %d, after startup = %d; want 0 and 1", flushedDuringSetup, flushes)
+	}
+}

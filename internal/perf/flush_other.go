@@ -4,4 +4,4 @@
 
 package perf
 
-func flushSetupWrites() {}
+var flushSetupWrites = func() {}

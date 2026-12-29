@@ -834,35 +834,43 @@ func (o *Outbox) EnqueueIfAbsent(ctx context.Context, tx pgx.Tx, e Entry) (inser
 		return false, err
 	}
 	lane := effectiveOutboxLane(e.Destination, e.EffectLane)
+	if e.ReservedID < 0 {
+		return false, fmt.Errorf("orchestrator: negative reserved outbox id")
+	}
 	// READ COMMITTED does not make INSERT ... WHERE NOT EXISTS safe when two
 	// transactions start together: each snapshot can see "absent" and both can
 	// insert. Serialize only this tenant/key pair for the lifetime of the caller's
 	// transaction. The tenant is part of the lock identity, preserving AN-1 while
 	// allowing the same receiver key in different tenants to proceed independently.
-	if _, err := tx.Exec(ctx,
-		`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
-		"outbox-enqueue-if-absent\x1f"+e.TenantID+"\x1f"+e.IdempotencyKey); err != nil {
-		return false, fmt.Errorf("orchestrator: lock enqueue-if-absent outbox: %w", err)
-	}
-	if e.ReservedID < 0 {
-		return false, fmt.Errorf("orchestrator: negative reserved outbox id")
-	}
+	// The lock and the insert share one round trip: they stay two statements, so the
+	// insert takes its snapshot only after the lock is granted.
+	batch := &pgx.Batch{}
+	batch.Queue(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
+		"outbox-enqueue-if-absent\x1f"+e.TenantID+"\x1f"+e.IdempotencyKey)
 	args := []any{e.TenantID, e.Destination, e.Payload, e.IdempotencyKey, lane, e.RequiredAgentRole, e.RequiredAgentID}
-	var tag pgconn.CommandTag
 	if e.ReservedID != 0 {
-		tag, err = tx.Exec(ctx, `INSERT INTO outbox (id, tenant_id, destination, payload, idempotency_key, effect_lane, required_agent_role, required_agent_id)
+		batch.Queue(`INSERT INTO outbox (id, tenant_id, destination, payload, idempotency_key, effect_lane, required_agent_role, required_agent_id)
 		 OVERRIDING SYSTEM VALUE
 		 SELECT $8, $1, $2, $3, $4, $5, $6, nullif($7, '')::uuid
 		 WHERE NOT EXISTS (
 		     SELECT 1 FROM outbox WHERE tenant_id = $1 AND idempotency_key = $4
 		 )`, append(args, e.ReservedID)...)
 	} else {
-		tag, err = tx.Exec(ctx, `INSERT INTO outbox (tenant_id, destination, payload, idempotency_key, effect_lane, required_agent_role, required_agent_id)
+		batch.Queue(`INSERT INTO outbox (tenant_id, destination, payload, idempotency_key, effect_lane, required_agent_role, required_agent_id)
 		 SELECT $1, $2, $3, $4, $5, $6, nullif($7, '')::uuid
 		 WHERE NOT EXISTS (
 		     SELECT 1 FROM outbox WHERE tenant_id = $1 AND idempotency_key = $4
 		 )`, args...)
 	}
+	var tag pgconn.CommandTag
+	err = store.RunTxBatch(ctx, tx, batch, func(results pgx.BatchResults) error {
+		if _, err := results.Exec(); err != nil {
+			return fmt.Errorf("lock: %w", err)
+		}
+		var err error
+		tag, err = results.Exec()
+		return err
+	})
 	if err == nil && tag.RowsAffected() > 0 {
 		err = placeInQueue(ctx, tx, e)
 	}
