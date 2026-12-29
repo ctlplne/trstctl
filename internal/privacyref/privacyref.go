@@ -5,6 +5,7 @@
 package privacyref
 
 import (
+	"bytes"
 	"encoding/hex"
 	"strings"
 
@@ -60,8 +61,7 @@ func (r *Registry) keyedDigest(tenantID, domain, value string, legacy func() str
 	if key.Legacy {
 		return legacy()
 	}
-	material := make([]byte, 0, len(domain)+len(tenantID)+1+len(value))
-	material = append(append(append(append(material, domain...), tenantID...), 0), value...)
+	material := bytes.Join([][]byte{[]byte(domain), []byte(tenantID), {0}, []byte(value)}, nil)
 	return hex.EncodeToString(crypto.HMACSHA256(key.Secret, material))
 }
 

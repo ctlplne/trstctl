@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"trstctl.com/trstctl/internal/authz"
@@ -164,9 +165,5 @@ func (a *API) endOfCareAuthorize(tenantID string, principal authz.Principal, to 
 }
 
 func bulkRevokeIDs(req bulkRevokeRequest) []string {
-	ids := make([]string, 0, len(req.IDs)+len(req.IdentityIDs)+len(req.CertificateIDs))
-	ids = append(ids, req.IDs...)
-	ids = append(ids, req.IdentityIDs...)
-	ids = append(ids, req.CertificateIDs...)
-	return ids
+	return slices.Concat(req.IDs, req.IdentityIDs, req.CertificateIDs)
 }

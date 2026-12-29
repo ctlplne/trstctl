@@ -140,12 +140,7 @@ func editSourceField(data []byte, section, field string, row []byte) ([]byte, er
 		prefix += "\n      "
 		suffix = "\n    " + suffix
 	}
-	out := make([]byte, 0, len(data)+len(prefix)+len(suffix)+len(row))
-	out = append(out, data[:start]...)
-	out = append(out, prefix...)
-	out = append(out, row...)
-	out = append(out, suffix...)
-	return append(out, data[stop:]...), nil
+	return bytes.Join([][]byte{data[:start], []byte(prefix), row, []byte(suffix), data[stop:]}, nil), nil
 }
 
 func sourceKey(before []byte, name string) string {

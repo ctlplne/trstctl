@@ -147,3 +147,29 @@ func TestAgentJobReceiptReferencesRevealNeitherOrderNorDistance(t *testing.T) {
 		t.Fatalf("two tenants share a reference for one row %d times", shared)
 	}
 }
+
+func TestAgentJobReceiptAttemptFitsNativeInt(t *testing.T) {
+	v2, ok := store.AgentJobVerifiedReceiptID(tenantA, 77, 1)
+	if !ok {
+		t.Fatal("no receipt for test job")
+	}
+	for _, base := range []string{"agent-job:42:1:verified", v2} {
+		for _, tc := range []struct {
+			digits string
+			valid  bool
+		}{
+			{"2147483647", true},
+			{"4294967297", strconv.IntSize == 64}, // truncation on a 32-bit host would yield attempt 1
+			{"9007199254740992", strconv.IntSize == 64},
+			{"9007199254740993", false},
+			{"01", false},
+			{"+1", false},
+		} {
+			id := strings.Replace(base, ":1:verified", ":"+tc.digits+":verified", 1)
+			legacy, current := store.AgentJobReceiptShape(id)
+			if (legacy || current) != tc.valid {
+				t.Errorf("receipt %q accepted = %v, want %v", id, legacy || current, tc.valid)
+			}
+		}
+	}
+}

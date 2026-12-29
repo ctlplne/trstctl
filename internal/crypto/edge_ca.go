@@ -3,6 +3,7 @@
 package crypto
 
 import (
+	"bytes"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
@@ -168,13 +169,7 @@ func CheckEdgeReportedLeaf(c EdgeConstraints, leaf EdgeReportedLeaf) error {
 // attestation over someone else's key vouches for nothing. Both the brain and
 // the agent derive it independently — it never travels.
 func EdgeAttestationChallenge(tenantID, segmentID string, csrDER []byte) []byte {
-	material := make([]byte, 0, len(tenantID)+len(segmentID)+len(csrDER)+32)
-	material = append(material, []byte("trstctl-edge-delegation\x00")...)
-	material = append(material, []byte(tenantID)...)
-	material = append(material, 0)
-	material = append(material, []byte(segmentID)...)
-	material = append(material, 0)
-	material = append(material, csrDER...)
+	material := bytes.Join([][]byte{[]byte("trstctl-edge-delegation"), []byte(tenantID), []byte(segmentID), csrDER}, []byte{0})
 	return SHA256Sum(material)
 }
 

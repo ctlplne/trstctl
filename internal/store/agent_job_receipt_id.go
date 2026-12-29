@@ -71,11 +71,11 @@ func parseAgentJobReceiptID(id string) (agentJobReceipt, bool) {
 	switch {
 	case len(parts) == 4 && parts[0] == "agent-job" && parts[3] == agentJobReceiptOutcome:
 		out.number = canonicalPositive(parts[1])
-		out.attempt = int(canonicalPositive(parts[2]))
+		out.attempt = canonicalAttempt(parts[2])
 	case len(parts) == 5 && parts[0] == "agent-job" && parts[1] == agentJobReceiptV2Tag && parts[4] == agentJobReceiptOutcome:
 		out.v2 = true
 		out.number = canonicalPositive(parts[2])
-		out.attempt = int(canonicalPositive(parts[3]))
+		out.attempt = canonicalAttempt(parts[3])
 	default:
 		return agentJobReceipt{}, false
 	}
@@ -90,6 +90,16 @@ func parseAgentJobReceiptID(id string) (agentJobReceipt, bool) {
 		return agentJobReceipt{}, false
 	}
 	return out, true
+}
+
+// Attempts are native ints. Parse at that width so a larger wire value
+// cannot wrap into an earlier attempt on a 32-bit reader.
+func canonicalAttempt(s string) int {
+	n, err := strconv.Atoi(s)
+	if err != nil || n <= 0 || int64(n) > 1<<53 || strconv.Itoa(n) != s {
+		return 0
+	}
+	return n
 }
 
 func canonicalPositive(s string) int64 {

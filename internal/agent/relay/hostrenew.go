@@ -638,7 +638,7 @@ func HostRenewCustody(connectorName, keyCustody, generatedBy string) (custody.Re
 // exists to fail fast and locally rather than to be the gate — an agent cannot
 // widen its own authorization by editing this function.
 func renewalSubjectNames(intent DeployIntent) []string {
-	out := make([]string, 0, len(intent.SubjectDNSNames)+1)
+	out := make([]string, 0, len(intent.SubjectDNSNames))
 	seen := map[string]bool{}
 	add := func(n string) {
 		n = strings.TrimSpace(n)

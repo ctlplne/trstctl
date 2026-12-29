@@ -145,8 +145,7 @@ func (k *LocalKEK) DerivedDigest(label, material []byte) ([]byte, error) {
 	if len(label) == 0 {
 		return nil, errors.New("seal: derived digest requires a label")
 	}
-	info := make([]byte, 0, len(derivedDigestContext)+len(label))
-	info = append(append(info, derivedDigestContext...), label...)
+	info := slices.Concat(derivedDigestContext, label)
 	var digest []byte
 	err := k.key.Use(func(kek []byte) error {
 		derived, err := hkdf.Key(sha256.New, kek, nil, string(info), kekSize)

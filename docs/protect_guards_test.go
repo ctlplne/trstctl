@@ -188,7 +188,12 @@ func TestOutboxAndBulkheadRegressionGuardsStayRequired(t *testing.T) {
 		// B-5bbcb4c3: admission, not a worker/channel rendezvous, now proves
 		// immediate idle capacity while the default branch still rejects fast.
 		"case p.admission <- struct{}{}:",
-		"make(chan struct{}, cfg.Workers+cfg.Queue)",
+		"const maxSlots = math.MaxInt / (strconv.IntSize / 8)",
+		"if cfg.Workers > math.MaxInt32 || cfg.Workers > maxSlots-cfg.Queue {",
+		"return &Pool{name: cfg.Name, closed: true}",
+		"slots := cfg.Workers + cfg.Queue",
+		"make(chan func(), slots)",
+		"make(chan struct{}, slots)",
 		"return &Rejected{Pool: p.name, Reason: ReasonFull",
 		"default:",
 		"close(p.queue)",
@@ -3713,7 +3718,12 @@ func TestSpineStrengthGuardsStayRequired(t *testing.T) {
 		// B-5bbcb4c3 preserves the bounded fast-rejection primitive while
 		// removing scheduler timing from the definition of saturation.
 		"case p.admission <- struct{}{}:",
-		"make(chan struct{}, cfg.Workers+cfg.Queue)",
+		"const maxSlots = math.MaxInt / (strconv.IntSize / 8)",
+		"if cfg.Workers > math.MaxInt32 || cfg.Workers > maxSlots-cfg.Queue {",
+		"return &Pool{name: cfg.Name, closed: true}",
+		"slots := cfg.Workers + cfg.Queue",
+		"make(chan func(), slots)",
+		"make(chan struct{}, slots)",
 		"default:",
 	} {
 		if !strings.Contains(bulkheadGo, want) {

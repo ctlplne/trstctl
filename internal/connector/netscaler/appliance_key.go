@@ -175,7 +175,7 @@ func (c *Connector) readPublicFile(ctx context.Context, sb connector.Sandbox, to
 
 // subjectAltName renders the request's names in NITRO's subjectaltname form.
 func subjectAltName(req connector.ApplianceKeyRequest) string {
-	parts := make([]string, 0, len(req.DNSNames)+len(req.IPAddresses))
+	parts := make([]string, 0, max(len(req.DNSNames), len(req.IPAddresses)))
 	for _, name := range req.DNSNames {
 		if name = strings.TrimSpace(name); name != "" {
 			parts = append(parts, "DNS:"+name)

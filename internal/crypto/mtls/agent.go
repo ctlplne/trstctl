@@ -240,8 +240,7 @@ func (a *AgentIdentity) SaveNext(keyPath string, csrDER []byte) error {
 	}
 	defer wipeBytes(keyPEM)
 	request := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER})
-	content := make([]byte, 0, len(keyPEM)+len(request))
-	content = append(append(content, keyPEM...), request...)
+	content := bytes.Join([][]byte{keyPEM, request}, nil)
 	defer wipeBytes(content)
 	if err := writePrivateKeyFile(nextIdentityPath(keyPath), content); err != nil {
 		return fmt.Errorf("mtls: save the next key: %w", err)

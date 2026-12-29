@@ -22,7 +22,7 @@ func signerWrapperRegistryFromConfig(hsm []config.TenantSealPKCS11Wrapper, kms [
 	if len(hsm) == 0 && len(kms) == 0 {
 		return nil, nil
 	}
-	refs := make([]tenantseal.WrapperRef, 0, len(hsm)+len(kms))
+	refs := make([]tenantseal.WrapperRef, 0, max(len(hsm), len(kms)))
 	for _, w := range hsm {
 		refs = append(refs, tenantseal.WrapperRef{Kind: tenantseal.WrapperKindPKCS11, ID: w.ID})
 	}

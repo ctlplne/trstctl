@@ -4,6 +4,7 @@ package bulkhead_test
 
 import (
 	"errors"
+	"math"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -12,6 +13,24 @@ import (
 
 	"trstctl.com/trstctl/internal/bulkhead"
 )
+
+func TestUnrepresentablePoolRejectsWithoutStartingWorkers(t *testing.T) {
+	for _, cfg := range []bulkhead.Config{
+		{Name: "queue", Workers: 1, Queue: math.MaxInt},
+		{Name: "workers", Workers: math.MaxInt, Queue: 1},
+		{Name: "storage", Workers: 1, Queue: math.MaxInt / 2},
+	} {
+		p := bulkhead.New(cfg)
+		var rejected *bulkhead.Rejected
+		if err := p.Submit(func() {}); !errors.As(err, &rejected) || rejected.Reason != bulkhead.ReasonClosed || rejected.Pool != cfg.Name {
+			t.Fatalf("%s: expected a permanent rejection, got %v", cfg.Name, err)
+		}
+		p.Close()
+		if got := p.Stats(); got.Workers != 0 || got.Rejected != 1 || got.Submitted != 0 {
+			t.Fatalf("%s: unexpected pool stats %+v", cfg.Name, got)
+		}
+	}
+}
 
 // TestNewZeroQueuePoolAcceptsImmediateIdleCapacity pins the startup side of
 // AN-7. New must return a ready pool: an idle worker is capacity even when the

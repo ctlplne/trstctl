@@ -13,6 +13,8 @@ package bulkhead
 import (
 	"errors"
 	"fmt"
+	"math"
+	"strconv"
 	"sync"
 	"sync/atomic"
 )
@@ -92,7 +94,7 @@ type Pool struct {
 }
 
 // New starts a Pool per the config. Workers defaults to 1 and a negative Queue is
-// treated as 0.
+// treated as 0. An unrepresentable pool starts closed and rejects all work.
 func New(cfg Config) *Pool {
 	if cfg.Workers < 1 {
 		cfg.Workers = 1
@@ -100,6 +102,13 @@ func New(cfg Config) *Pool {
 	if cfg.Queue < 0 {
 		cfg.Queue = 0
 	}
+	// Check both the slot count and the storage for one function pointer
+	// per slot before adding. WaitGroup also has a signed 32-bit counter.
+	const maxSlots = math.MaxInt / (strconv.IntSize / 8)
+	if cfg.Workers > math.MaxInt32 || cfg.Workers > maxSlots-cfg.Queue {
+		return &Pool{name: cfg.Name, closed: true}
+	}
+	slots := cfg.Workers + cfg.Queue
 	p := &Pool{
 		name:          cfg.Name,
 		workers:       cfg.Workers,
@@ -107,8 +116,8 @@ func New(cfg Config) *Pool {
 		// Admission, not a scheduler rendezvous, defines saturation. The
 		// internal channel holds running capacity plus waiting capacity so New
 		// returns ready even before a worker goroutine reaches its receive.
-		queue:     make(chan func(), cfg.Workers+cfg.Queue),
-		admission: make(chan struct{}, cfg.Workers+cfg.Queue),
+		queue:     make(chan func(), slots),
+		admission: make(chan struct{}, slots),
 	}
 	p.wg.Add(cfg.Workers)
 	for i := 0; i < cfg.Workers; i++ {

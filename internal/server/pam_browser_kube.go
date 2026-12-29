@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -59,7 +60,13 @@ func writeKubeGatewayRequest(conn net.Conn, ticket *secret.Buffer, path, headers
 	}
 	const prefix = "GET /.trstctl/"
 	const authority = " HTTP/1.1\r\nHost: localhost:443\r\n"
-	request := make([]byte, 0, len(prefix)+64+len(path)+len(authority)+len(headers))
+	// Reserve the entire request, including the 64-byte hexadecimal
+	// capability, before any proof bytes enter the buffer.
+	const fixed = len(prefix) + 64 + len(authority)
+	if len(path) > math.MaxInt-fixed-len(headers) {
+		return errors.New("the Kubernetes gateway request is too large")
+	}
+	request := make([]byte, 0, fixed+len(path)+len(headers))
 	request = append(request, prefix...)
 	if err := ticket.Use(func(raw []byte) error {
 		if len(raw) == 0 {

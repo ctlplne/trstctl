@@ -3,6 +3,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -243,12 +244,7 @@ func issueHostReset(ctx context.Context, cfg *config.Config, st *store.Store, or
 	grouped := firstrun.Group(canonical)
 	defer secret.Wipe(grouped)
 	base := runner.linkBase()
-	link := make([]byte, 0, len(base)+len("/setup#reset=&user=")+len(grouped)+len(username))
-	link = append(link, base...)
-	link = append(link, "/setup#reset="...)
-	link = append(link, grouped...)
-	link = append(link, "&user="...)
-	link = append(link, username...)
+	link := bytes.Join([][]byte{[]byte(base), []byte("/setup#reset="), grouped, []byte("&user="), []byte(username)}, nil)
 	out := &LocalResetResult{Link: link, ExpiresAt: expires}
 	if settings.TLSEnabled {
 		if fp, err := ServerCertFingerprint(cfg.Server.TLS); err == nil {

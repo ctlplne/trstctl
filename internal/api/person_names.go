@@ -3,9 +3,11 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"mime"
 	"net/http"
 	"strings"
@@ -175,13 +177,14 @@ func (h *heldResponse) Write(b []byte) (int, error) { return h.body.Write(b) }
 type wipedBuffer struct{ b []byte }
 
 func (w *wipedBuffer) Write(p []byte) (int, error) {
-	if len(p) > cap(w.b)-len(w.b) {
-		grown := make([]byte, len(w.b), 2*cap(w.b)+len(p))
-		copy(grown, w.b)
-		secret.Wipe(w.b)
-		w.b = grown
+	if len(p) > math.MaxInt-len(w.b) {
+		return 0, bytes.ErrTooLarge
 	}
+	previous := w.b
 	w.b = append(w.b, p...)
+	if len(p) > cap(previous)-len(previous) {
+		secret.Wipe(previous)
+	}
 	return len(p), nil
 }
 

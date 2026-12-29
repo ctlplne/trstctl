@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"mime/multipart"
 	"net/http"
 	"time"
@@ -99,8 +100,7 @@ func orderedChain(certPEM []byte, now time.Time) ([]byte, error) {
 // importFile posts one certificate import as a multipart form. Every parameter
 // is a form field, so the passphrase is in no address and no log of one.
 func (c *Connector) importFile(ctx context.Context, sb connector.Sandbox, category string, to importTarget, file, passphrase []byte) error {
-	// Sized once, so that growing the buffer leaves no copy of the key behind.
-	body := bytes.NewBuffer(make([]byte, 0, len(file)+len(passphrase)+4<<10))
+	body := new(bytes.Buffer)
 	defer func() { secret.Wipe(body.Bytes()) }()
 	form := multipart.NewWriter(body)
 	fields := [][2]string{
@@ -116,6 +116,13 @@ func (c *Connector) importFile(ctx context.Context, sb connector.Sandbox, catego
 			return err
 		}
 	}
+	// All variable-length metadata is now in the buffer. Reserve the rest
+	// before writing either secret, so growth cannot abandon a copy.
+	space, err := importBodySpace(body.Len(), len(file), len(passphrase))
+	if err != nil {
+		return err
+	}
+	body.Grow(space)
 	if len(passphrase) > 0 {
 		if err := writePart(form.CreateFormField, "passphrase", passphrase); err != nil {
 			return err
@@ -142,6 +149,15 @@ func (c *Connector) importFile(ctx context.Context, sb connector.Sandbox, catego
 	reply, err := c.send(sb, req, 1<<20)
 	secret.Wipe(reply)
 	return err
+}
+
+func importBodySpace(written, file, passphrase int) (int, error) {
+	// Two fixed part headers, the filename and three boundary lines.
+	const framing = 4 << 10
+	if file > math.MaxInt-framing-passphrase || written > math.MaxInt-framing-passphrase-file {
+		return 0, bytes.ErrTooLarge
+	}
+	return file + passphrase + framing, nil
 }
 
 func writePart(create func(string) (io.Writer, error), name string, value []byte) error {

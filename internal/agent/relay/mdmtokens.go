@@ -3,6 +3,7 @@
 package relay
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"sync"
@@ -54,12 +55,7 @@ var mdmTokens = newMDMTokenCache(time.Now)
 // mdmTokenKey names one credential: the endpoint it is exchanged at, the
 // client ID and a digest of the secret.
 func mdmTokenKey(endpoint, clientID string, clientSecret []byte) string {
-	material := make([]byte, 0, len(endpoint)+len(clientID)+len(clientSecret)+2)
-	material = append(material, endpoint...)
-	material = append(material, 0)
-	material = append(material, clientID...)
-	material = append(material, 0)
-	material = append(material, clientSecret...)
+	material := bytes.Join([][]byte{[]byte(endpoint), []byte(clientID), clientSecret}, []byte{0})
 	defer secret.Wipe(material)
 	return crypto.SHA256Hex(material)
 }

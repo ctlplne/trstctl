@@ -235,7 +235,7 @@ func (c *Connector) callStatus(ctx context.Context, sb connector.Sandbox, method
 // f5SubjectAltName renders the request's names in tmsh's
 // subject-alternative-name form.
 func f5SubjectAltName(req connector.ApplianceKeyRequest) string {
-	parts := make([]string, 0, len(req.DNSNames)+len(req.IPAddresses))
+	parts := make([]string, 0, max(len(req.DNSNames), len(req.IPAddresses)))
 	for _, name := range req.DNSNames {
 		if name = strings.TrimSpace(name); name != "" {
 			parts = append(parts, "DNS:"+name)

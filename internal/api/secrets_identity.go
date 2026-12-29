@@ -629,22 +629,21 @@ func (a *API) machineLoginIdempotencyBinding(tenantID, method string, credential
 	if a.secrets == nil || a.secrets.be.CommandMAC == nil {
 		return "", errors.New("api: server-keyed machine-login idempotency is unavailable")
 	}
-	material := make([]byte, 0, len(tenantID)+len(method)+len(credential)+len(previewFingerprint)+32)
-	appendPart := func(part []byte) {
-		var length [8]byte
-		binary.BigEndian.PutUint64(length[:], uint64(len(part)))
-		material = append(material, length[:]...)
-		material = append(material, part...)
-	}
-	appendPart([]byte(tenantID))
-	appendPart([]byte(method))
-	appendPart(credential)
-	appendPart([]byte(previewFingerprint))
+	parts := [][]byte{[]byte(tenantID), []byte(method), credential, []byte(previewFingerprint)}
 	if replaces != "" {
 		// Only a login that names a session binds it, so every other
 		// login's binding reads as it did before A238-L9.
-		appendPart([]byte(replaces))
+		parts = append(parts, []byte(replaces))
 	}
+	// Join once, including the optional session, so no growing buffer leaves
+	// a copy of the credential behind. Each length is an eight-byte prefix.
+	var lengths [5][8]byte
+	var framed [10][]byte
+	for i, part := range parts {
+		binary.BigEndian.PutUint64(lengths[i][:], uint64(len(part)))
+		framed[2*i], framed[2*i+1] = lengths[i][:], part
+	}
+	material := bytes.Join(framed[:2*len(parts)], nil)
 	defer secret.Wipe(material)
 
 	mac, err := a.secrets.be.CommandMAC([]byte(machineLoginIdempotencyDomain), material)

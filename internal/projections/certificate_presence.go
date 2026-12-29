@@ -42,6 +42,18 @@ func ValidateCertificatePresenceChanged(pl CertificatePresenceChanged) error {
 	if !canonicalUUID(pl.RunID) {
 		return errors.New("a change of presence names the scan that showed it")
 	}
+	// Enforce the event limit before allocating the lookup table or
+	// expanding the per-address replacements.
+	count := 0
+	for _, n := range []int{len(pl.NotFound), len(pl.Replaced), len(pl.InUse), len(pl.ReplacedByScan)} {
+		if n > MaxCertificatePresenceChanges-count {
+			return fmt.Errorf("a change of presence names 1 to %d certificates", MaxCertificatePresenceChanges)
+		}
+		count += n
+	}
+	if count == 0 {
+		return fmt.Errorf("a change of presence names 1 to %d certificates", MaxCertificatePresenceChanges)
+	}
 	lists := [][]string{pl.NotFound, pl.Replaced, pl.InUse}
 	for _, change := range pl.ReplacedByScan {
 		if !lowerSHA256.MatchString(change.By) || change.Address == "" || len(change.Address) > 300 {
@@ -49,7 +61,7 @@ func ValidateCertificatePresenceChanged(pl CertificatePresenceChanged) error {
 		}
 		lists = append(lists, []string{change.Fingerprint})
 	}
-	named := make(map[string]bool, len(pl.NotFound)+len(pl.Replaced)+len(pl.InUse)+len(pl.ReplacedByScan))
+	named := make(map[string]bool, count)
 	for _, list := range lists {
 		for _, fingerprint := range list {
 			if !lowerSHA256.MatchString(fingerprint) || named[fingerprint] {
@@ -57,9 +69,6 @@ func ValidateCertificatePresenceChanged(pl CertificatePresenceChanged) error {
 			}
 			named[fingerprint] = true
 		}
-	}
-	if len(named) == 0 || len(named) > MaxCertificatePresenceChanges {
-		return fmt.Errorf("a change of presence names 1 to %d certificates", MaxCertificatePresenceChanges)
 	}
 	return nil
 }

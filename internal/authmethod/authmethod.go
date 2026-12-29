@@ -337,10 +337,9 @@ func (t TokenMethod) Authenticate(_ context.Context, credential []byte) (string,
 		// Verify the MAC over principal+"."+expStr BEFORE trusting the expiry, so a
 		// tampered expiry fails the constant-time MAC check rather than extending the
 		// token's life.
-		covered := make([]byte, 0, len(principalBytes)+1+len(expBytes))
-		covered = append(covered, principalBytes...)
-		covered = append(covered, '.')
-		covered = append(covered, expBytes...)
+		// Three fields guarantee a final separator. Its prefix already
+		// contains the exact bytes covered by the MAC.
+		covered := credential[:bytes.LastIndexByte(credential, '.')]
 		want := crypto.HMACSHA256(t.Secret, covered)
 		if !crypto.ConstantTimeEqual(mac, want) {
 			return "", nil, fmt.Errorf("invalid token")

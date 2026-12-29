@@ -720,7 +720,7 @@ func firstNonEmpty(vals ...string) string {
 }
 
 func (s *Server) buildSCEPChallengeProfileValidator(cfg config.SCEPIntuneChallenge, tenantID string, keyWrapper sealKeyWrapper) (scep.ChallengeProfileValidator, error) {
-	trust := make([][]byte, 0, len(cfg.TrustAnchorsDER)+len(cfg.TrustAnchorFiles))
+	trust := make([][]byte, 0, max(len(cfg.TrustAnchorsDER), len(cfg.TrustAnchorFiles)))
 	for _, der := range cfg.TrustAnchorsDER {
 		trust = append(trust, append([]byte(nil), der...))
 	}

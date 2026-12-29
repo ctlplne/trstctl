@@ -2,7 +2,10 @@
 
 package crypto
 
-import "encoding/binary"
+import (
+	"bytes"
+	"encoding/binary"
+)
 
 // PermuteBits is the width of the numbers Permute52 scrambles.
 const PermuteBits = 52
@@ -29,11 +32,10 @@ func Permute52(key, tweak []byte, n uint64, invert bool) (uint64, bool) {
 			round = rounds - 1 - i
 			left, right = right, left
 		}
-		message := make([]byte, 0, len(tweak)+16)
-		message = append(message, "trstctl.permute52.v1\x00"...)
-		message = append(message, byte(round))
-		message = binary.BigEndian.AppendUint32(message, right)
-		message = append(message, tweak...)
+		var header [5]byte
+		header[0] = byte(round)
+		binary.BigEndian.PutUint32(header[1:], right)
+		message := bytes.Join([][]byte{[]byte("trstctl.permute52.v1\x00"), header[:], tweak}, nil)
 		f := binary.BigEndian.Uint32(HMACSHA256(key, message)[:4]) & permuteHalf
 		left, right = right, left^f
 		if invert {

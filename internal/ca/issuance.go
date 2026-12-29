@@ -1074,8 +1074,9 @@ func resolveExternalProfile(req *IssueRequest, record store.ProfileRecord) error
 // tenant's profile suffix policy. Validating the union means every name that
 // could reach a certificate, by either route, has to satisfy the profile.
 func profileDNSNames(info crypto.CSRInfo, fallback []string) []string {
-	seen := make(map[string]struct{}, len(info.DNSNames)+len(fallback))
-	out := make([]string, 0, len(info.DNSNames)+len(fallback))
+	hint := max(len(info.DNSNames), len(fallback))
+	seen := make(map[string]struct{}, hint)
+	out := make([]string, 0, hint)
 	for _, group := range [][]string{info.DNSNames, fallback} {
 		for _, name := range group {
 			key := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(name), "."))
