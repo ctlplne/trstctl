@@ -182,6 +182,34 @@ func TestTenantReadIsOneRoundTripUnderTheTenantFenceAndRole(t *testing.T) {
 	noSessionInTransaction(t, s)
 }
 
+// A full first page of the inventory needs the total number of matches. The
+// count is one read, including the tenant setup and the commit.
+func TestCountMatchingCertificatesUsesOneBatch(t *testing.T) {
+	s, tracer := tracedStore(t)
+	seedTwoTenants(t, s)
+	ctx := t.Context()
+	if _, err := s.UpsertCertificate(ctx, store.Certificate{
+		TenantID: tenantA, Subject: "inventory.example.test", Issuer: "CN=local", Serial: "a1",
+		Fingerprint: strings.Repeat("a", 64), Source: "discovery:network", Status: "active",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	count := func(tenant string, want int) {
+		t.Helper()
+		got, err := s.CountMatchingCertificates(ctx, tenant, nil, nil, "", nil, "")
+		if err != nil || got != want {
+			t.Fatalf("tenant %s count = %d, %v, want %d", tenant, got, err, want)
+		}
+	}
+	count(tenantB, 0) // prepare the statements and check isolation
+	tracer.take()
+	count(tenantA, 1)
+	if sent := tracer.take(); len(sent) != 1 || sent[0] != "[batch]" {
+		t.Fatalf("certificate count sent %q; want one batch", sent)
+	}
+	noSessionInTransaction(t, s)
+}
+
 // A new rotation looks for a receipt and a fence before reading the secret.
 // Each standalone lookup keeps its missing-row contract in one round trip.
 func TestSecretRotationLookupsUseOneBatchEach(t *testing.T) {

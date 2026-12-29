@@ -851,9 +851,8 @@ func (s *Store) CountMatchingCertificates(ctx context.Context, tenantID string, 
 		clauses += heldByClause(len(args))
 	}
 	var total int
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT count(*) FROM certificates WHERE tenant_id = $1`+clauses, args...).Scan(&total)
-	})
+	err := s.tenantQueryRow(ctx, tenantID, `SELECT count(*) FROM certificates WHERE tenant_id = $1`+clauses,
+		args, func(row pgx.Row) error { return row.Scan(&total) })
 	return total, err
 }
 
