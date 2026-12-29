@@ -133,6 +133,16 @@ const (
 	protocolRAFallbackUnavailable = "unavailable"
 )
 
+// sameGeneration compares the three public certificates issued together.
+// A missing file and a legacy file both require an initial issuance.
+func (id *protocolRAIdentity) sameGeneration(other *protocolRAIdentity) bool {
+	if id == nil || other == nil {
+		return id == other
+	}
+	return bytes.Equal(id.EncCertDER, other.EncCertDER) &&
+		bytes.Equal(id.SCEPSignCertDER, other.SCEPSignCertDER) && bytes.Equal(id.CMPSignCertDER, other.CMPSignCertDER)
+}
+
 func (id *protocolRAIdentity) certificates() [][]byte {
 	return [][]byte{id.EncCertDER, id.SCEPSignCertDER, id.CMPSignCertDER}
 }
@@ -353,8 +363,7 @@ func (st *protocolRAState) adopt(ctx context.Context, id *protocolRAIdentity) bo
 		return false
 	}
 	id.scepIssuer, id.cmpIssuer = scep, cmp
-	if current := st.current.Load(); current != nil && bytes.Equal(current.EncCertDER, id.EncCertDER) &&
-		bytes.Equal(current.SCEPSignCertDER, id.SCEPSignCertDER) && bytes.Equal(current.CMPSignCertDER, id.CMPSignCertDER) {
+	if current := st.current.Load(); current.sameGeneration(id) {
 		secret.Wipe(id.EncKeyPKCS8)
 		if current.scepIssuer.same(scep) && current.cmpIssuer.same(cmp) {
 			return true
@@ -410,7 +419,7 @@ func (st *protocolRAState) boundSigner(ctx context.Context, handle string, certD
 
 // replace issues a new identity and writes it over the shared file. Only one
 // replica replaces at a time: it first creates a claim file that only one can
-// create. done is false when another replica holds the claim.
+// create. done is false when a peer is replacing or has replaced it.
 func (st *protocolRAState) replace(ctx context.Context, previous *protocolRAIdentity, revoked bool) (id *protocolRAIdentity, done bool, err error) {
 	claim := st.keyFile + ".rotating"
 	if err := os.MkdirAll(filepath.Dir(st.keyFile), 0o700); err != nil {
@@ -428,6 +437,22 @@ func (st *protocolRAState) replace(ctx context.Context, previous *protocolRAIden
 	}
 	_ = f.Close()
 	defer func() { _ = os.Remove(claim) }()
+
+	// A peer may have finished between our first read and this claim.
+	// Never apply a stale renewal or revocation decision to its generation.
+	// Let ensure reload and validate the winner, including its signer handles.
+	current, err := loadProtocolRAIdentity(st.keyFile, st.wrapper)
+	switch {
+	case err == nil:
+		secret.Wipe(current.EncKeyPKCS8)
+	case errors.Is(err, os.ErrNotExist), errors.Is(err, errProtocolRALegacy):
+		current = nil
+	default:
+		return nil, false, err
+	}
+	if !current.sameGeneration(previous) {
+		return nil, false, nil
+	}
 
 	id, err = st.issue(ctx, previous, revoked)
 	if err != nil {

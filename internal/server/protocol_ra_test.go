@@ -252,6 +252,48 @@ func TestC0153ProtocolRAPersistsAndIsSharedByReplicas(t *testing.T) {
 	}
 }
 
+// A replica can read the old generation, then pause until another replica
+// has finished replacing it and released the claim. Reproduce that ordering
+// without relying on goroutine scheduling.
+func TestProtocolRAStaleClaimDoesNotOverwriteWinner(t *testing.T) {
+	bed := newRATestBed(t)
+	ctx := context.Background()
+	first, err := bed.state().ensure(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := bed.state()
+	check := func(previous, winner *protocolRAIdentity, revoked bool) {
+		t.Helper()
+		before, err := os.ReadFile(bed.keyFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if id, done, err := stale.replace(ctx, previous, revoked); err != nil || done || id != nil {
+			t.Fatalf("late replica replaced a newer generation: done=%t err=%v", done, err)
+		}
+		after, err := os.ReadFile(bed.keyFile)
+		if err != nil || !bytes.Equal(before, after) {
+			t.Fatalf("winner's sealed file changed: %v", err)
+		}
+		got, err := stale.ensure(ctx)
+		if err != nil || !bytes.Equal(got.EncCertDER, winner.EncCertDER) ||
+			!bytes.Equal(got.SCEPSignCertDER, winner.SCEPSignCertDER) || !bytes.Equal(got.CMPSignCertDER, winner.CMPSignCertDER) {
+			t.Fatalf("late replica did not adopt the winner: %v", err)
+		}
+	}
+	// The loser saw no file when it started.
+	check(nil, first, false)
+	// Both replicas then saw the same revoked certificate. Only the first
+	// may issue a replacement and change the signer handles.
+	bed.revoked[raFingerprint(t, first.SCEPSignCertDER)] = true
+	second, err := bed.state().ensure(ctx)
+	if err != nil || bytes.Equal(second.SCEPSignCertDER, first.SCEPSignCertDER) {
+		t.Fatalf("failed to replace revoked generation: %v", err)
+	}
+	check(first, second, true)
+}
+
 func TestProtocolRARequiresSealedStoreAndIssuingCA(t *testing.T) {
 	bed := newRATestBed(t)
 	st := bed.state()
