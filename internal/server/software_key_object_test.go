@@ -91,4 +91,21 @@ func TestThePermissionOfOneObjectDoesNotOpenAnother(t *testing.T) {
 	if err := dispatch.controlPlaneDeliveryKey(t.Context(), &delivery); err != nil || delivery.SoftwareKeyAllowed || delivery.SoftwareKeyObject != "lab-certkey" {
 		t.Errorf("control plane delivery = %t %q, %v", delivery.SoftwareKeyAllowed, delivery.SoftwareKeyObject, err)
 	}
+	// Only the matching object AND the matching device may use the
+	// permission. A diagnostic object name cannot stand in for either.
+	for _, tc := range []struct {
+		name, object string
+		config       json.RawMessage
+		allowed      bool
+	}{
+		{"approved object without settings", "lab-certkey", nil, false},
+		{"same device, different object", bound, destination.Config, false},
+		{"approved device and object", "lab-certkey", destination.Config, true},
+	} {
+		p := connector.DeployPayload{TenantID: f.h.tenant, TargetID: destination.ID, Connector: "netscaler",
+			Target: tc.object, TargetConfig: tc.config, SoftwareKeyAllowed: true, SoftwareKeyObject: "stale"}
+		if err := dispatch.controlPlaneDeliveryKey(t.Context(), &p); err != nil || p.SoftwareKeyAllowed != tc.allowed || p.SoftwareKeyObject == "stale" {
+			t.Errorf("%s: allowed=%t, object=%q, err=%v", tc.name, p.SoftwareKeyAllowed, p.SoftwareKeyObject, err)
+		}
+	}
 }

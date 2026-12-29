@@ -144,11 +144,13 @@ func (d *issuanceDispatcher) previewKeyStorage(ctx context.Context, m orchestrat
 	if err := d.orch.RecordKeyStorage(ctx, m.TenantID, p.TargetID, "test", m.IdempotencyKey, *installed.Key); err != nil {
 		return "", err
 	}
+	// A preview names the destination. Check the object its own settings
+	// address, and never treat a name in a refusal as permission.
+	p.Target = connector.PermissionObject(p.Connector, p.TargetConfig, p.Target)
 	if err := d.controlPlaneDeliveryKey(ctx, &p); err != nil {
 		return "", err
 	}
-	// The test names the destination, not the object that a delivery changes.
-	if connector.CheckKeyStorage(*installed.Key, p.SoftwareKeyAllowed || p.SoftwareKeyObject != "") != nil {
+	if connector.CheckKeyStorage(*installed.Key, p.SoftwareKeyAllowed) != nil {
 		return installed.Key.Words(), nil
 	}
 	return "", nil
@@ -196,7 +198,9 @@ func (d *issuanceDispatcher) controlPlaneDeliveryKey(ctx context.Context, p *con
 	known, err := d.store.TargetKeyStorage(ctx, p.TenantID, p.TargetID)
 	here := known.SameKeyPlace(p.Connector, p.TargetConfig)
 	p.SoftwareKeyAllowed, p.SoftwareKeyObject = here && known.SoftwareKeyAllowedFor(p.Target), ""
-	if here && known.SoftwareKeyAllowed() {
+	// NoteOtherObject uses this name only to explain the refusal. Even
+	// when the queued settings are stale, name the object approved today.
+	if known.SoftwareKeyAllowed() {
 		p.SoftwareKeyObject = known.Object
 	}
 	return err
