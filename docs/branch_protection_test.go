@@ -263,7 +263,6 @@ var branchProtectionExemptCIJobs = map[string]string{
 	"core from source / build":                          "a part of the required check core from source (without ee/), which fails unless every part passed",
 	"core from source / vet and performance":            "a part of the required check core from source (without ee/), which fails unless every part passed",
 	"core from source / console":                        "a part of the required check core from source (without ee/), which fails unless every part passed",
-	"branch protection / live policy drift":             "scheduled/manual-only drift verifier; it audits the live GitHub branch-protection settings outside the PR path",
 	"captured soak / leak gate":                         "scheduled/manual-only endurance verifier; it publishes captured soak trend evidence outside the PR path and cannot be required on pull_request",
 	"spine burst / replay-outbox gate":                  "scheduled/manual-only event-spine capacity verifier; it boots embedded datastores, publishes replay/outbox trend evidence, and cannot be required on pull_request",
 	"perf live / served hot-path load gate":             "scheduled/manual-only served-load verifier; too load-sensitive for shared per-PR runners. The release workflow runs it on the tagged commit",
@@ -779,38 +778,36 @@ func TestReleasePublishesChaosEvidence(t *testing.T) {
 	}
 }
 
-func TestBranchProtectionDriftCheckIsScheduled(t *testing.T) {
-	ci := read(t, "../.github/workflows/ci.yml")
-	for _, want := range []string{
-		"workflow_dispatch:",
-		"branch-protection-drift:",
-		"name: branch protection / live policy drift",
-		"if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'",
-		"secrets.TRSTCTL_BRANCH_PROTECTION_READ_TOKEN || github.token",
-		"TRSTCTL_BRANCH_PROTECTION_RECEIPT: ${{ runner.temp }}/branch-protection-drift-receipt.json",
-		"run: scripts/ci/verify-branch-protection.sh",
-		"name: Upload live branch-protection drift receipt",
-		"name: branch-protection-live-drift-receipt",
-		"path: ${{ runner.temp }}/branch-protection-drift-receipt.json",
-		"if-no-files-found: error",
-		"bash scripts/ci/verify-branch-protection_selftest.sh",
-	} {
-		if !strings.Contains(ci, want) {
-			t.Errorf("ci.yml must contain %q so TEST-001 live branch protection drift is watched", want)
+func TestLiveBranchProtectionAuditIsManual(t *testing.T) {
+	for _, file := range []string{"ci.yml", "release.yml"} {
+		workflow := read(t, "../.github/workflows/"+file)
+		for _, forbidden := range []string{
+			"branch-protection-drift:",
+			"branch protection / live policy drift",
+			"TRSTCTL_BRANCH_PROTECTION_READ_TOKEN",
+			"scripts/ci/verify-branch-protection.sh",
+			"branch-protection-live-drift-receipt",
+			"/branches/main/protection",
+		} {
+			if strings.Contains(workflow, forbidden) {
+				t.Errorf("%s must leave live branch protection to the manual audit, found %q", file, forbidden)
+			}
 		}
 	}
-
+	ci := read(t, "../.github/workflows/ci.yml")
+	if !strings.Contains(ci, "bash scripts/ci/verify-branch-protection_selftest.sh") {
+		t.Error("keep testing the manual verifier offline with fixture policies")
+	}
 	body := read(t, "branch-protection.md")
 	for _, want := range []string{
-		"branch protection / live policy drift",
-		"branch-protection-live-drift-receipt",
-		"branch-protection-drift-receipt.json",
+		"TRSTCTL_BRANCH_PROTECTION_REPO",
+		"TRSTCTL_BRANCH_PROTECTION_RECEIPT",
 		"scripts/ci/verify-branch-protection.sh",
-		"TRSTCTL_BRANCH_PROTECTION_READ_TOKEN",
+		"scripts/ci/verify-required-checks.sh",
 		"TEST-001",
 	} {
 		if !strings.Contains(body, want) {
-			t.Errorf("branch-protection.md must document %q for TEST-001 live enforcement evidence", want)
+			t.Errorf("branch-protection.md must explain the manual audit and release checks, missing %q", want)
 		}
 	}
 }

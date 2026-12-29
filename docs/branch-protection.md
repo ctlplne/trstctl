@@ -122,22 +122,18 @@ Scheduled CI measures endurance, replay bursts and live throughput on `main`.
 Full releases run those three tests on the tagged commit. A v0.7 beta tag
 instead repeats the installer checks and Compose PKI conformance. Both profiles
 require the same green main checks, including all 29 privileged access and
-secrets results. The live branch-protection drift check reports repository
-settings in the nightly run.
+secrets results. The repository owner can [audit live branch protection manually](#manual-branch-protection-audit).
 
 CodeQL (`codeql.yml`) also runs on every PR. Its check name is a build-matrix
 template (`analyze (<language>)`), so it's recommended as required but set in the
 GitHub UI, not pinned here by literal name — the sync-test omits matrix-expanded
 names to stay robust.
 
-Three scheduled/manual jobs are intentionally **not** required PR checks — none
-run on pull requests: `branch protection / live policy drift` audits live GitHub
-settings; `captured soak / leak gate` captures a sustained-load series and verifies
-an induced leak fails the analyzer; `spine burst / replay-outbox gate` boots
-embedded PostgreSQL/JetStream and analyzes a cap-small replay/outbox burst via
-`scripts/perf/soak.sh --in`. All three publish evidence outside the pull-request
-path, and `docs/branch_protection_test.go` pins each as an explicit exemption with
-a reason, so no CI job silently escapes the merge gate.
+The scheduled endurance and replay tests run outside the pull-request path.
+`captured soak / leak gate` records sustained load and verifies that the analyzer
+detects an induced leak. `spine burst / replay-outbox gate` starts embedded
+PostgreSQL and JetStream and checks a replay burst with `scripts/perf/soak.sh --in`.
+Both publish evidence. Each exemption has a reason in `docs/branch_protection_test.go`.
 
 To run the full endurance check on the current `main` commit, use
 `gh workflow run ci.yml --ref main -f release_gates=true`. GitHub records the
@@ -256,19 +252,23 @@ jobs on a public release because draft creation will refuse it. While the
 release is private, the draft is reused, and a
 `concurrency` group per tag stops two runs for one tag from interleaving. Evidence collection, preflight and the selected qualification jobs run in parallel.
 
-### Drift detection
+### Manual branch protection audit
 
-The scheduled/manual CI job `branch protection / live policy drift` runs
-`scripts/ci/verify-branch-protection.sh` against the GitHub API and fails if live
-`main` protection differs from `.github/branch-protection.json` (TEST-001) — a
-watched control, not a one-time admin click. Each run uploads
-`branch-protection-live-drift-receipt`, containing
-`branch-protection-drift-receipt.json`; release review attaches the latest green
-receipt so the shipped tag is backed by live GitHub state, not only committed
-policy.
-If the default workflow token can't read branch-protection settings, set repository
-secret `TRSTCTL_BRANCH_PROTECTION_READ_TOKEN` to one with admin/branch-protection
-read access.
+The repository owner can compare GitHub’s classic protection settings for `main`
+with `.github/branch-protection.json` (TEST-001). From the checkout root, use a
+GitHub CLI account with permission to read the repository’s protection settings.
+
+```bash
+TRSTCTL_BRANCH_PROTECTION_REPO=ctlplne/trstctl \
+TRSTCTL_BRANCH_PROTECTION_RECEIPT=branch-protection-drift-receipt.json \
+  scripts/ci/verify-branch-protection.sh
+```
+
+The command writes a local receipt and exits with an error if the settings differ
+or GitHub cannot return them. It leaves the settings unchanged. CI tests the
+verifier with local fixtures. The release workflow checks the actual CI results
+on the tagged commit with `scripts/ci/verify-required-checks.sh` independently
+of the manual audit.
 
 ## Code ownership
 

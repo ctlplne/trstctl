@@ -101,8 +101,8 @@ else
 		exit 2
 	fi
 	if ! live_json="$(gh api "repos/${repo}/branches/${branch}/protection")"; then
-		# The policy was never observed. Preserve the failed lookup for the
-		# always-upload step without treating absent values as live settings.
+		# Record a failed lookup in the optional receipt. Missing values
+		# cannot tell the operator which rules GitHub enforces.
 		live_json=null
 		write_receipt "failed" "GitHub did not return the classic branch-protection policy"
 		exit 1

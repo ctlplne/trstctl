@@ -94,8 +94,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-    secrets:
-      TRSTCTL_BRANCH_PROTECTION_READ_TOKEN: ${{ secrets.TRSTCTL_BRANCH_PROTECTION_READ_TOKEN }}
 
   # The one place the GitHub release is created, as a draft. Every publisher
   # below only uploads to it; `publish-release` (last) is the only job that
