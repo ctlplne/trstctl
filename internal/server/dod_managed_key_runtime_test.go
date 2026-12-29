@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
@@ -319,11 +320,14 @@ func dodBuildManagedKeyArtifacts(t *testing.T, platform string) dodManagedKeyArt
 	runtimeBase := dodPinnedBaseImage(t, "debian:bookworm-slim", "debian", platform, "DEBIAN_BOOKWORM_SLIM")
 	dodRunCommandAt(t, repo, "build shipped cgo signer image", "docker", "build", "--platform", platform, "-f", "deploy/docker/Dockerfile.signer-hsm", "--build-arg", "BUILD_IMAGE="+buildBase, "--build-arg", "BASE_IMAGE="+runtimeBase, "--build-arg", "LDFLAGS="+signerLDFlags, "--build-arg", "LICENSE_KEYS_B64="+trustedKey, "-t", "trstctl-signer-hsm:dod", ".")
 	signerImage := dodBuiltImageID(t, "trstctl-signer-hsm:dod", platform)
+	// Run the shipped image first. Libraries in the verifier must never hide
+	// a missing loader or a broken entrypoint in the minimal signer image.
+	dodRunCommand(t, "start the shipped signer without verifier tools", "docker", "run", "--rm", "--network=none", "--platform", platform, "--read-only", "--security-opt=no-new-privileges", "--cap-drop=ALL", signerImage, "--version")
 	// BuildKit resolves a bare sha256 image ID as a registry repository name.
 	// Docker's local image-ID resolver is the path that can consume these exact
 	// just-built bytes without falling back to a mutable local tag or registry.
 	t.Setenv("DOCKER_BUILDKIT", "0")
-	dodRunCommandAt(t, repo, "build independent device-reader image", "docker", "build", "--platform", platform, "-f", "tools/dodcensus/Dockerfile.managed-key-runtime", "--build-arg", "SIGNER_IMAGE="+signerImage, "-t", "trstctl-managed-key-runtime:dod", ".")
+	dodRunCommandAt(t, repo, "build independent device-reader image", "docker", "build", "--platform", platform, "-f", "tools/dodcensus/Dockerfile.managed-key-runtime", "--build-arg", "SIGNER_IMAGE="+signerImage, "--build-arg", "BASE_IMAGE="+runtimeBase, "-t", "trstctl-managed-key-runtime:dod", ".")
 	runtimeImage := dodBuiltImageID(t, "trstctl-managed-key-runtime:dod", platform)
 	network := "trstctl-dod-hsm-" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	dodRunCommand(t, "create isolated managed-key proof network", "docker", "network", "create", network)
@@ -858,7 +862,7 @@ func dodRunManagedKeyProvider(t *testing.T, artifacts dodManagedKeyArtifacts, en
 	control := proof.BuildShippedProcess(t, entryID, artifacts.licensePublicKey)
 	runtime := &dodManagedKeyRuntime{
 		t: t, entryID: entryID, provider: provider, external: external,
-		artifacts: artifacts, dir: t.TempDir(), serverPort: dodFreePort(t), control: control,
+		artifacts: artifacts, dir: t.TempDir(), control: control,
 	}
 	runtime.containerName = "trstctl-dod-hsm-" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	if artifacts.signerNetwork == "" {
@@ -1105,7 +1109,10 @@ func (r *dodManagedKeyRuntime) configure(endpoint string) {
 func dodManagedKeyControlEnv(r *dodManagedKeyRuntime, providerEnv map[string]string) []string {
 	signerAddress, _ := r.signerRoute()
 	values := map[string]string{
-		"TRSTCTL_SERVER_ADDR":     "127.0.0.1:" + strconv.Itoa(r.serverPort),
+		// Let the child choose and hold its port in one bind. A probe socket
+		// closed before signer setup leaves a race with the other listeners.
+		"TRSTCTL_SERVER_ADDR": "127.0.0.1:0",
+		"TRSTCTL_LOG_FORMAT":  "json", "TRSTCTL_LOG_LEVEL": "info",
 		"TRSTCTL_SERVER_TLS_MODE": "disabled", "TRSTCTL_DEV_ALLOW_PLAINTEXT": "true",
 		"TRSTCTL_POSTGRES_MODE": "external", "TRSTCTL_POSTGRES_DSN": r.artifacts.postgresDSN,
 		// The proof database is a throwaway container on the proof network with no
@@ -1264,6 +1271,46 @@ func TestDODManagedKeyControlEnvKeepsSignerStateInsideRuntimeDir(t *testing.T) {
 	for key, expected := range want {
 		if got := values[key]; got != expected {
 			t.Errorf("%s = %q, want runtime-scoped %q", key, got, expected)
+		}
+	}
+}
+
+func TestDODManagedKeyControlKeepsItsBoundPort(t *testing.T) {
+	// Another process has taken the port the old fixture picked before startup.
+	occupied, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = occupied.Close() }()
+	r := &dodManagedKeyRuntime{
+		t: t, dir: t.TempDir(), signerPort: 19443, serverPort: occupied.Addr().(*net.TCPAddr).Port,
+		mtlsMaterial: &mtls.SignerPeerMaterial{},
+	}
+	var requested string
+	for _, setting := range dodManagedKeyControlEnv(r, nil) {
+		if addr, ok := strings.CutPrefix(setting, "TRSTCTL_SERVER_ADDR="); ok {
+			requested = addr
+		}
+	}
+	if requested != "127.0.0.1:0" {
+		t.Fatalf("fixture reserved a port before the control plane launched: %q", requested)
+	}
+	bound, err := net.Listen("tcp4", requested)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = bound.Close() }()
+	before := fmt.Sprintf(`{"msg":"another listener","addr":%q}`, occupied.Addr().String()) + "\n"
+	event := fmt.Sprintf(`{"msg":"control plane listener bound","addr":%q}`, bound.Addr().String())
+	if port, err := dodManagedKeyBoundPort(before + event[:len(event)-1]); err != nil || port != 0 {
+		t.Fatalf("unrelated or incomplete record selected port %d: %v", port, err)
+	}
+	if port, err := dodManagedKeyBoundPort(before + event); err != nil || port != bound.Addr().(*net.TCPAddr).Port {
+		t.Fatalf("bound listener %s reported port %d: %v", bound.Addr(), port, err)
+	}
+	for _, bad := range []string{"0.0.0.0:8443", "localhost:8443", "127.0.0.1:0", "127.0.0.1:65536", "127.0.0.1:8080/path"} {
+		if _, err := dodManagedKeyBoundPort(fmt.Sprintf(`{"msg":"control plane listener bound","addr":%q}`, bad)); err == nil {
+			t.Errorf("accepted invalid control address %q", bad)
 		}
 	}
 }
@@ -1718,10 +1765,39 @@ func (r *dodManagedKeyRuntime) bootstrapToken() {
 	r.ownToken = seedServedAPIToken(r.t, ctx, database, tenant, "dod-hsm-operator", []string{"keys:approve"})
 }
 
+// serveRuntime reports the address after the kernel has bound the listener.
+// A log snapshot can end partway through a record. Wait for the complete
+// event before probing health, and never accept a different host.
+func dodManagedKeyBoundPort(logs string) (int, error) {
+	for line := range strings.SplitSeq(logs, "\n") {
+		var record struct{ Msg, Addr string }
+		if json.Unmarshal([]byte(line), &record) != nil || record.Msg != "control plane listener bound" {
+			continue
+		}
+		addr, err := netip.ParseAddrPort(record.Addr)
+		if err != nil || addr.Addr().String() != "127.0.0.1" || addr.Port() == 0 {
+			return 0, fmt.Errorf("expected a bound control listener on 127.0.0.1")
+		}
+		return int(addr.Port()), nil
+	}
+	return 0, nil
+}
+
 func (r *dodManagedKeyRuntime) waitControlPlane() {
 	r.t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
+		if r.serverPort == 0 {
+			port, err := dodManagedKeyBoundPort(r.control.Logs())
+			if err != nil {
+				r.t.Fatal(err)
+			}
+			if port == 0 {
+				time.Sleep(200 * time.Millisecond)
+				continue
+			}
+			r.serverPort = port
+		}
 		response, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/healthz", r.serverPort))
 		if err == nil {
 			_ = response.Body.Close()

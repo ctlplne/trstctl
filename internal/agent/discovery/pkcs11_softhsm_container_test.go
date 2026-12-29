@@ -119,7 +119,20 @@ func TestAgentPKCS11ImageShipsModuleLoading(t *testing.T) {
 	script := strings.Join([]string{
 		"set -eu",
 		"test \"$(id -u)\" = 65532",
-		"ldd /usr/local/bin/trstctl-agent | grep -q libc.so",
+		// Use glibc directly. The reduced image has no Bash or ldd wrapper.
+		"set -- /usr/lib/*-linux-gnu/ld-linux-*.so.*",
+		"test \"$#\" -eq 1",
+		"\"$1\" --list /usr/local/bin/trstctl-agent | grep -q 'libc[.]so[.]6 => /'",
+		"test ! -d /usr/lib/gconv",
+		"test ! -d /usr/lib/*-linux-gnu/gconv",
+		"test ! -e /usr/bin/dpkg",
+		"test -s /etc/debian_version",
+		"test -s /var/lib/dpkg/status",
+		"test -s /usr/lib/*-linux-gnu/libpcsclite.so.1",
+		"grep -q '^Package: libc6$' /var/lib/dpkg/status",
+		"grep -q '^Package: opensc-pkcs11$' /var/lib/dpkg/status",
+		"test -s /usr/share/doc/opensc-pkcs11/copyright",
+		"test -s /usr/share/licenses/trstctl/OS_PACKAGES.txt",
 		"test -f /usr/lib/softhsm/libsofthsm2.so",
 		"ls /usr/lib/*/opensc-pkcs11.so >/dev/null",
 		// Go's flag package prints single-dash names in --help.

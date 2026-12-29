@@ -8,6 +8,7 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,6 +23,8 @@ var managedKeyIdentityClosure = []string{
 	".github/base-image-digests.env",
 	".github/workflows/release.yml",
 	"deploy/docker/Dockerfile.signer-hsm",
+	"deploy/docker/apt-closure.signer-hsm.txt",
+	"deploy/docker/hsm-runtime.sh",
 	"go.mod",
 	"go.sum",
 	"internal/server/dod_managed_key_runtime_test.go",
@@ -81,8 +84,14 @@ func inspectManagedKeyRuntimeClosure(repo string, substrate Substrate) error {
 	if err := requireNoDefaultDockerArg(overlayDockerfile, "SIGNER_IMAGE"); err != nil {
 		return fmt.Errorf("managed-key verifier parent: %w", err)
 	}
+	if err := requireNoDefaultDockerArg(overlayDockerfile, "BASE_IMAGE"); err != nil {
+		return fmt.Errorf("managed-key verifier tool base: %w", err)
+	}
 	if err := requirePinnedAptSnapshot(overlayDockerfile); err != nil {
 		return fmt.Errorf("managed-key verifier packages: %w", err)
+	}
+	if err := requireShippedSignerOverlay(overlayDockerfile); err != nil {
+		return err
 	}
 
 	workflow, err := read(".github/workflows/release.yml")
@@ -156,12 +165,12 @@ func inspectManagedKeyRuntimeClosure(repo string, substrate Substrate) error {
 		`"docker", "pull", "--platform", platform, ref`,
 		`strings.TrimSpace(string(output)) != wantArch`,
 		`"docker", "build", "--platform", platform, "-f", "deploy/docker/Dockerfile.signer-hsm"`,
-		`"BUILD_IMAGE="+buildBase`,
-		`"BASE_IMAGE="+runtimeBase`,
+		`"BUILD_IMAGE="+buildBase, "--build-arg", "BASE_IMAGE="+runtimeBase`,
 		`signerImage := dodBuiltImageID(t, "trstctl-signer-hsm:dod", platform)`,
+		`"docker", "run", "--rm", "--network=none", "--platform", platform, "--read-only", "--security-opt=no-new-privileges", "--cap-drop=ALL", signerImage, "--version"`,
 		`t.Setenv("DOCKER_BUILDKIT", "0")`,
 		`"docker", "build", "--platform", platform, "-f", "tools/dodcensus/Dockerfile.managed-key-runtime"`,
-		`"SIGNER_IMAGE="+signerImage`,
+		`"SIGNER_IMAGE="+signerImage, "--build-arg", "BASE_IMAGE="+runtimeBase, "-t", "trstctl-managed-key-runtime:dod", "."`,
 		`runtimeImage := dodBuiltImageID(t, "trstctl-managed-key-runtime:dod", platform)`,
 		`"--platform", r.artifacts.platform,`,
 		`dodManagedKeyPostgresImage                 = "postgres:16.15-alpine@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685"`,
@@ -223,7 +232,7 @@ func inspectManagedKeyRuntimeClosure(repo string, substrate Substrate) error {
 		`"docker", "network", "connect", network, r.containerName`,
 		`fmt.Sprintf("127.0.0.1:%d:9443", r.signerPort)`,
 		`func (r *dodManagedKeyRuntime) provisionVerdictTrust()`,
-		`"--network", "none"`,
+		`"--cap-drop", "ALL", "--network", "none"`,
 		`"--mount", "type=bind,src=" + bindingMount + ",dst=/runtime/agid-verdict-trust.json,readonly"`,
 		`"--entrypoint", "/usr/local/bin/trstctl-signer-hsm", r.artifacts.runtimeImage`,
 		`"--keystore", "/runtime/keystore", "--agid-provision-trust", "/runtime/agid-verdict-trust.json"`,
@@ -232,8 +241,8 @@ func inspectManagedKeyRuntimeClosure(repo string, substrate Substrate) error {
 			return fmt.Errorf("managed-key runtime omits content-addressed image dataflow %q", required)
 		}
 	}
-	if count := strings.Count(runtimeSource, `"--platform", platform`); count != 4 {
-		return fmt.Errorf("managed-key runtime pins the profile platform at %d run/pull/build sites, want four", count)
+	if count := strings.Count(runtimeSource, `"--platform", platform`); count != 5 {
+		return fmt.Errorf("managed-key runtime pins the profile platform at %d run/pull/build sites, want five", count)
 	}
 	if count := strings.Count(runtimeSource, `"--platform", r.artifacts.platform`); count != 2 {
 		return fmt.Errorf("managed-key runtime pins the profile platform at %d signer/provisioning run sites, want two", count)
@@ -1039,6 +1048,31 @@ func managedKeyExpressionPath(expression ast.Expr) string {
 		return managedKeyExpressionPath(value.X)
 	}
 	return ""
+}
+
+// The first stage must expose exactly the shipped bytes. No RUN or COPY may
+// change that stage before the reader tools are installed in the second stage.
+// Make the signer and its trust store the last files written to the verifier.
+func requireShippedSignerOverlay(source string) error {
+	instructions := dockerInstructions(source)
+	first := []string{"ARG SIGNER_IMAGE", "ARG BASE_IMAGE", "FROM ${SIGNER_IMAGE} AS shipped", "FROM ${BASE_IMAGE}"}
+	last := []string{
+		`RUN install -d /etc/ssl/certs && test -z "$(ls -A /etc/ssl/certs)"`,
+		"COPY --from=shipped /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt",
+		"COPY --from=shipped /usr/local/bin/trstctl-signer-hsm /usr/local/bin/trstctl-signer-hsm",
+		"USER 65532:65532",
+		`ENTRYPOINT ["/usr/local/bin/dod-managed-key-signer"]`,
+	}
+	if len(instructions) < len(first)+len(last) || !slices.Equal(instructions[:len(first)], first) ||
+		!slices.Equal(instructions[len(instructions)-len(last):], last) {
+		return fmt.Errorf("managed-key verifier must copy the shipped signer and trust bundle unchanged onto the pinned tool base")
+	}
+	for _, instruction := range instructions[len(first) : len(instructions)-len(last)] {
+		if strings.EqualFold(strings.Fields(instruction)[0], "FROM") {
+			return fmt.Errorf("managed-key verifier has an additional image stage")
+		}
+	}
+	return nil
 }
 
 func requireNoDefaultDockerArg(source, name string) error {

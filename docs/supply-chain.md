@@ -185,16 +185,19 @@ $ bash scripts/ci/npm-audit-dependency-surfaces.sh
 
 ### embedded-postgres binary — committed checksum pin (CI and runtime) + Trivy
 
-The external PostgreSQL runtime used by Docker Compose, the demo, and the disaster
-recovery rehearsal is built from the exact official PostgreSQL 16.15 Alpine
-digest in `deploy/docker/Dockerfile.postgres`. The upstream Alpine packages scan
-clean, but its unused `gosu` helper was built with a vulnerable Go toolchain. Our
-three-line derivative removes that helper and starts directly as the existing
-non-root `postgres` account (UID/GID 70, preserving earlier Compose volumes); it
-downloads and installs nothing else. That does not repair or conceal the bundled
-path described below. Its vendor wrapper is pinned independently, and the
-supply-chain gate stays red whenever the official PostgreSQL catalog reports a
-HIGH/CRITICAL advisory fixed after that exact pin.
+The evaluation and demo Compose stacks and the disaster recovery rehearsal use
+PostgreSQL 16.16 on Alpine 3.24. The recipe in `deploy/docker/Dockerfile.postgres`
+pins the official image by digest, patches BusyBox and Kerberos, and removes the
+unused `gosu` helper. PostgreSQL starts as the existing `postgres` account
+(UID/GID 70), so it keeps access to earlier Compose volumes.
+The NATS image in `deploy/docker/Dockerfile.nats` also uses Alpine 3.24 and
+patches BusyBox and zlib. Both images install only checksum-pinned Alpine
+packages offline on AMD64 and ARM64. The final package database supplies the
+inventory and the list of corresponding GPL and LGPL sources for the release.
+
+The bundled database has its own version and checksum checks. Its supply-chain
+gate fails when the official PostgreSQL catalog lists a HIGH or CRITICAL
+advisory fixed after that exact version.
 
 The served single-node/evaluation path downloads the pinned PostgreSQL 16.16.0
 archive from Maven Central, outside `go.sum`. Its committed checksum is a runtime
@@ -272,10 +275,35 @@ the release stops before publication when the server advisory decision is red.
 This binary is not bundled in the shipped distroless image (Go binaries
 only); it is fetched on first run of the bundled single-node/eval path.
 
+### What the two HSM images contain
+
+The signer and the PKCS#11 inventory agent take their libraries from a pinned
+Debian 12 build. Each build checks the exact package versions, then copies the
+files it uses into an empty filesystem. Both images keep the Debian version,
+package records, copyright notices and a list in
+`/usr/share/licenses/trstctl/OS_PACKAGES.txt`. The signer has no shell.
+The agent keeps the SoftHSM tools and rebuilds OpenSC from Debian's signed
+source without the desktop notification or readline libraries. The release
+source archive includes the build scripts alongside the OpenSC source.
+
+Two scanner matches refer to parts of the source packages that these images
+exclude. Keep both findings in the raw report and check the files when
+reviewing a new image.
+
+- [CVE-2026-146838](https://security-tracker.debian.org/tracker/CVE-2026-146838)
+  affects glibc conversion for CP1255 and CP1258. The image build rejects
+  external locales and character conversion modules, including the affected
+  encodings. Mounting a host's locale data or conversion modules changes that
+  assessment.
+- [CVE-2023-45853](https://security-tracker.debian.org/tracker/CVE-2023-45853)
+  concerns MiniZip. Debian 12 packages MiniZip separately from zlib. The agent
+  needs zlib to read compressed objects. The build checks for zlib's version
+  function and fails if it finds MiniZip files or the affected function.
+
 ### Alpine package inputs — committed manifest and a local mirror
 
-The images patch their bases with a few Alpine packages (OpenSSL's libraries,
-libuuid, the CA bundle the trust store is filtered from), each fetched as
+The image builds fetch Alpine packages for BusyBox, OpenSSL, libuuid, Kerberos,
+zlib and the CA bundle used to build the trust store. Each file is fetched with
 `ADD --checksum=sha256:<digest> ${ALPINE_MIRROR}/<path>` and listed with its
 digest in `deploy/supply-chain/alpine-packages.json` (TOOL-O1). Alpine removes a
 package from its CDN when it rebuilds it, so a pinned fetch then 404s and an

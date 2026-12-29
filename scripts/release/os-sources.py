@@ -10,13 +10,14 @@ fetches the exact source of that version:
   * Debian: the files of the source package from the dated Debian snapshot that
     the images are built from, checked against the SHA-256 of its index. The
     index is taken only when the Release file that names it carries a signature
-    of Debian's archive keys;
+    of Debian's archive keys. For OpenSC, also include the local build and
+    installation scripts that produce the agent's libraries;
   * Alpine: the build folder of the package at the commit that the package
     records, taken with git, which checks every file against that commit's
     identifier, and the upstream files it names, checked against the SHA-512 in
     that folder.
 
-Everything is read over https. Debian's archive keys come from the Debian image
+External files are read over https. Debian's archive keys come from the Debian image
 that .github/base-image-digests.env pins, or from --debian-keyring. The script
 needs docker, git and gpgv.
 
@@ -109,7 +110,7 @@ def debian_packages(members: dict[str, bytes], links: dict[str, str]) -> dict:
         text = members.get(resolve(f"usr/share/doc/{package}/copyright", links))
         # A package without a readable copyright file is taken: its source costs
         # less than a wrong guess.
-        if text is None or copyleft(text.decode("utf-8", "replace")):
+        if source == "opensc" or text is None or copyleft(text.decode("utf-8", "replace")):
             found[("debian", source, version)] = {"system": "debian", "source": source, "version": version}
     return found
 
@@ -274,14 +275,27 @@ def earlier_entry(key: tuple[str, str], keyring: Path, seen: dict) -> tuple | No
     return None
 
 
+def opensc_recipe(version: str, files: dict[str, str]) -> list[tuple[str, bytes]]:
+    """Bind the image's source version and signed Debian index to the offline rebuild."""
+    folder = Path(__file__).resolve().parents[2] / "deploy/docker"
+    recipe = {name: (folder / name).read_bytes()
+              for name in ("build-opensc.sh", "Dockerfile.agent-pkcs11", "hsm-runtime.sh")}
+    pins = {name: digest for digest, name in re.findall(
+        r"(?m)^([0-9a-f]{64})  (opensc_\S+)$", recipe["build-opensc.sh"].decode())}
+    if f"opensc_{version}.dsc" not in pins or pins != files:
+        raise SystemExit(f"the signed OpenSC {version} source files differ from the agent build inputs")
+    return [(f"deploy/docker/{name}", body) for name, body in recipe.items()]
+
+
 def debian_files(package: dict, index: dict, keyring: Path, seen: dict) -> list[tuple[str, bytes]]:
     key = (package["source"], package["version"])
     entry = index.get(key) or earlier_entry(key, keyring, seen)
     if not entry:
         raise SystemExit(f"no signed Debian index names {key[0]} {key[1]}: its source cannot be checked")
     folder, files = entry
+    recipe = opensc_recipe(key[1], files) if key[0] == "opensc" else []
     return [(name, checked(f"{folder}/{name}", "sha256", digest))
-            for name, digest in sorted(files.items())]
+            for name, digest in sorted(files.items())] + recipe
 
 
 def git(repository: Path, *arguments: str) -> bytes:
@@ -379,6 +393,7 @@ def archive(version: str, packages: list[dict], destination: Path, keyring: Path
                 f"Source of the GPL and LGPL packages in the images of trstctl v{version}.\n\n"
                 "MANIFEST.txt names each package, its version and the SHA-256 of each file.\n"
                 "A Debian folder holds the source package (.dsc, original archive, Debian changes).\n"
+                "For OpenSC, deploy/docker/ in that folder also holds the agent's build recipe.\n"
                 "An Alpine folder holds the build folder (aports) and the upstream files it builds from.\n"
             ).encode())
 

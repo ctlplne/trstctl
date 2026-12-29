@@ -12,10 +12,12 @@ import lzma
 import os
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import zlib
 from pathlib import Path
+from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("os_sources", Path(__file__).parent / "os-sources.py")
@@ -70,6 +72,49 @@ def refused(what, call) -> None:
         print(f"refused: {what}: {err}")
         return
     raise AssertionError(f"accepted: {what}")
+
+
+def opensc(work: Path) -> None:
+    # The reduced agent has two locally rebuilt binaries from one Debian source.
+    version = "0.23.0-0.3+deb12u2"
+    status = "".join(f"Package: {name}\nStatus: install ok installed\nArchitecture: arm64\n"
+                     f"Source: opensc ({version})\nVersion: {version}+trstctl1\n\n"
+                     for name in ("opensc", "opensc-pkcs11"))
+    status += ("Package: libc6\nStatus: install ok installed\nArchitecture: arm64\n"
+               "Source: glibc (2.36-9)\nVersion: 2.36-9\n\n")
+    members = {"var/lib/dpkg/status": status.encode()}
+    for name in ("opensc", "opensc-pkcs11", "libc6"):
+        members[f"usr/share/doc/{name}/copyright"] = b"LGPL-2.1"
+    packages = tool.debian_packages(members, {})
+    assert set(packages) == {("debian", "opensc", version), ("debian", "glibc", "2.36-9")}
+    pins = {
+        f"opensc_{version}.dsc": "76f2ac02b702ef0ab7b520ff199e4cc3709d56022e6d436bc1c55f3d1e36102a",
+        "opensc_0.23.0.orig.tar.gz": "a08b475834e3c3b0efd9bfc46adfcc3440d3975c2fb3ab2ef29342b879d41370",
+        f"opensc_{version}.debian.tar.xz": "ac259b36979e9d8cb5677c79865116a759f473fd7cbd97548d7828b358a95a5a",
+    }
+    index = {("opensc", version): ("fixture", pins), ("glibc", "2.36-9"): ("fixture", {"glibc.tar": "0" * 64})}
+    destination = work / "image-source.tar.gz"
+    # Only stand in for the signed download path exercised below by debian().
+    with patch.object(tool, "debian_index", return_value=index), patch.object(tool, "checked", return_value=GOOD):
+        tool.archive("0.7.6", list(packages.values()), destination, work / "unused")
+        with tarfile.open(destination) as archive:
+            prefix = "trstctl_0.7.6_os-source/"
+            manifest = archive.extractfile(prefix + "MANIFEST.txt").read().decode()
+            assert manifest.count(f"debian opensc {version}\n") == 1 and "+trstctl1" not in manifest
+            assert "debian glibc 2.36-9\n" in manifest
+            for recipe in ("build-opensc.sh", "Dockerfile.agent-pkcs11", "hsm-runtime.sh"):
+                name = f"deploy/docker/{recipe}"
+                path = f"debian/opensc_{version}/{name}"
+                body = (Path(__file__).resolve().parents[2] / name).read_bytes()
+                assert archive.extractfile(prefix + path).read() == body
+                assert f"  {hashlib.sha256(body).hexdigest()}  {path}\n" in manifest
+                assert sum(item.endswith("/" + recipe) for item in archive.getnames()) == 1
+        wrong = {**packages[("debian", "opensc", version)], "version": version + "x"}
+        index[("opensc", wrong["version"])] = ("fixture", pins)
+        refused("a different OpenSC source version", lambda: tool.archive("0.7.6", [wrong], destination, work))
+        pins[f"opensc_{version}.debian.tar.xz"] = "0" * 64
+        refused("an OpenSC patch archive different from the build",
+                lambda: tool.archive("0.7.6", list(packages.values()), destination, work))
 
 
 def debian(work: Path) -> None:
@@ -135,6 +180,7 @@ def alpine(work: Path) -> None:
 assert tool.SNAPSHOT_URL.startswith("https://") and tool.APORTS.startswith("https://")
 assert tool.DISTFILES.startswith("https://")
 with tempfile.TemporaryDirectory(dir="/tmp", prefix="os-sources-") as folder:
+    opensc(Path(folder))
     debian(Path(folder))
     alpine(Path(folder))
     for home in ("archive", "stranger"):

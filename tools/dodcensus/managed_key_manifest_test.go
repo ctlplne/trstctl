@@ -188,6 +188,18 @@ func TestManagedKeyClosureRejectsRehashedMutableBuildInputs(t *testing.T) {
 	}{
 		{"default builder tag", "deploy/docker/Dockerfile.signer-hsm", "ARG BUILD_IMAGE\n", "ARG BUILD_IMAGE=golang:latest\n"},
 		{"default signer parent tag", "tools/dodcensus/Dockerfile.managed-key-runtime", "ARG SIGNER_IMAGE\n", "ARG SIGNER_IMAGE=trstctl-signer-hsm:dod\n"},
+		{"default verifier tools tag", "tools/dodcensus/Dockerfile.managed-key-runtime", "ARG BASE_IMAGE\n", "ARG BASE_IMAGE=debian:bookworm-slim\n"},
+		{"verifier substitutes signer stage", "tools/dodcensus/Dockerfile.managed-key-runtime", "FROM ${SIGNER_IMAGE} AS shipped", "FROM ${BASE_IMAGE} AS shipped"},
+		{"verifier modifies shipped bytes", "tools/dodcensus/Dockerfile.managed-key-runtime", "FROM ${BASE_IMAGE}", "COPY other /usr/local/bin/trstctl-signer-hsm\nFROM ${BASE_IMAGE}"},
+		{"verifier uses moving tool base", "tools/dodcensus/Dockerfile.managed-key-runtime", "FROM ${BASE_IMAGE}", "FROM debian:bookworm-slim"},
+		{"verifier shadows pinned tool base", "tools/dodcensus/Dockerfile.managed-key-runtime", "FROM ${BASE_IMAGE}", "FROM ${BASE_IMAGE}\nFROM debian:bookworm-slim"},
+		{"verifier uses moving apt repository", "tools/dodcensus/Dockerfile.managed-key-runtime", "http://snapshot.debian.org/archive/debian/20261201T000000Z", "http://deb.debian.org/debian"},
+		{"verifier copies another executable", "tools/dodcensus/Dockerfile.managed-key-runtime", "COPY --from=shipped /usr/local/bin/trstctl-signer-hsm ", "COPY --from=shipped /usr/local/bin/other "},
+		{"verifier overrides shipped signer", "tools/dodcensus/Dockerfile.managed-key-runtime", "ENTRYPOINT [", "COPY replacement /usr/local/bin/trstctl-signer-hsm\nENTRYPOINT ["},
+		{"verifier loses filtered trust", "tools/dodcensus/Dockerfile.managed-key-runtime", "COPY --from=shipped /etc/ssl/certs/ca-certificates.crt ", "COPY other.crt "},
+		{"verifier inherits extra roots", "tools/dodcensus/Dockerfile.managed-key-runtime", `test -z "$(ls -A /etc/ssl/certs)"`, "true"},
+		{"verifier uses builder instead of runtime", "internal/server/dod_managed_key_runtime_test.go", `"SIGNER_IMAGE="+signerImage, "--build-arg", "BASE_IMAGE="+runtimeBase`, `"SIGNER_IMAGE="+signerImage, "--build-arg", "BASE_IMAGE="+buildBase`},
+		{"verifier probes a different signer", "internal/server/dod_managed_key_runtime_test.go", `signerImage, "--version"`, `"other-image", "--version"`},
 		{"moving apt repository", "deploy/docker/Dockerfile.signer-hsm", "http://snapshot.debian.org/archive/debian/20261201T000000Z", "http://deb.debian.org/debian"},
 		{"release drops pinned builder", ".github/workflows/release.yml", "BUILD_IMAGE=${{ steps.hsm_basedigest.outputs.build_ref }}", "BUILD_IMAGE=golang:latest"},
 		{"runtime uses signer tag", "internal/server/dod_managed_key_runtime_test.go", `"SIGNER_IMAGE="+signerImage`, `"SIGNER_IMAGE=trstctl-signer-hsm:dod"`},
@@ -200,7 +212,7 @@ func TestManagedKeyClosureRejectsRehashedMutableBuildInputs(t *testing.T) {
 		{"base returns moving tag", "internal/server/dod_managed_key_runtime_test.go", `ref := repository + "@" + digest`, `ref := taggedImage`},
 		{"arm64 profile changes its frozen platform", "internal/server/dod_managed_key_runtime_test.go", `dodManagedKeyArm64RuntimePlatform          = "linux/arm64"`, `dodManagedKeyArm64RuntimePlatform          = "linux/amd64"`},
 		{"signer run pins a literal platform", "internal/server/dod_managed_key_runtime_test.go", `"--platform", r.artifacts.platform,`, `"--platform", "linux/amd64",`},
-		{"operator provisioning loses isolated network", "internal/server/dod_managed_key_runtime_test.go", `"--network", "none"`, `"--network", "host"`},
+		{"operator provisioning loses isolated network", "internal/server/dod_managed_key_runtime_test.go", `"--cap-drop", "ALL", "--network", "none"`, `"--cap-drop", "ALL", "--network", "host"`},
 		{"operator provisioning gives signer a writable binding", "internal/server/dod_managed_key_runtime_test.go", `",dst=/runtime/agid-verdict-trust.json,readonly"`, `",dst=/runtime/agid-verdict-trust.json"`},
 		{"operator provisioning stops using its one-shot entrypoint", "internal/server/dod_managed_key_runtime_test.go", `"--agid-provision-trust", "/runtime/agid-verdict-trust.json"`, `"--mtls-listen", ":9443"`},
 		{"artifacts accept any platform", "internal/server/dod_managed_key_runtime_test.go", `if platform != dodManagedKeyRuntimePlatform && platform != dodManagedKeyArm64RuntimePlatform {`, `if platform == "" {`},
@@ -372,8 +384,9 @@ func TestManagedKeyRuntimeUsesContentAddressedImageAtBothRunSites(t *testing.T) 
 		`"docker", "build", "--platform", platform, "-f", "deploy/docker/Dockerfile.signer-hsm"`,
 		`"docker", "run", "--rm", "--network", "none", "--platform", platform, "--entrypoint", "/bin/uname", ref, "-m"`,
 		`signerImage := dodBuiltImageID(t, "trstctl-signer-hsm:dod", platform)`,
+		`"docker", "run", "--rm", "--network=none", "--platform", platform, "--read-only", "--security-opt=no-new-privileges", "--cap-drop=ALL", signerImage, "--version"`,
 		`"docker", "build", "--platform", platform, "-f", "tools/dodcensus/Dockerfile.managed-key-runtime"`,
-		`"SIGNER_IMAGE="+signerImage`,
+		`"SIGNER_IMAGE="+signerImage, "--build-arg", "BASE_IMAGE="+runtimeBase`,
 		`runtimeImage := dodBuiltImageID(t, "trstctl-managed-key-runtime:dod", platform)`,
 		`"--format={{.Id}} {{.Os}}/{{.Architecture}}"`,
 		`len(fields) != 2 || fields[1] != platform`,
@@ -394,8 +407,8 @@ func TestManagedKeyRuntimeUsesContentAddressedImageAtBothRunSites(t *testing.T) 
 			t.Errorf("managed-key runtime source omits content-addressed image dataflow %q", required)
 		}
 	}
-	if count := strings.Count(source, `"--platform", platform`) + strings.Count(source, `"--platform", r.artifacts.platform`); count != 6 {
-		t.Errorf("managed-key runtime pins the profile's run/pull/build/signer/provisioning platform %d times, want six", count)
+	if count := strings.Count(source, `"--platform", platform`) + strings.Count(source, `"--platform", r.artifacts.platform`); count != 7 {
+		t.Errorf("managed-key runtime pins the profile's run/pull/build/smoke/signer/provisioning platform %d times, want seven", count)
 	}
 	for _, forbidden := range []string{
 		`t.Setenv("TRSTCTL_HSM_PROOF_IMAGE", "trstctl-managed-key-runtime:dod")`,
