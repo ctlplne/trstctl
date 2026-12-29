@@ -814,3 +814,22 @@ func TestBranchProtectionDriftCheckIsScheduled(t *testing.T) {
 		}
 	}
 }
+
+// The same commit must have both security checks before the main merge and on publication.
+func TestSecurityScansOnReleaseBranches(t *testing.T) {
+	var workflow struct {
+		On struct {
+			Push struct {
+				Branches []string `yaml:"branches"`
+			} `yaml:"push"`
+		} `yaml:"on"`
+	}
+	if err := yaml.Unmarshal([]byte(read(t, "../.github/workflows/security.yml")), &workflow); err != nil {
+		t.Fatal(err)
+	}
+	for _, branch := range []string{"main", "dev"} {
+		if !slices.Contains(workflow.On.Push.Branches, branch) {
+			t.Errorf("security scans must run on pushes to %s", branch)
+		}
+	}
+}

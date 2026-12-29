@@ -7,7 +7,7 @@ name: Security scans
 # SAST by codeql.yml.
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
 
 permissions:
