@@ -65,6 +65,47 @@ with tempfile.TemporaryDirectory() as tmp:
     assert any("no known kind" in line for line in findings("surprise.bin", {"body": b"x"}))
     assert any("not in the release" in line for line in findings("SHA256SUMS", {"body": b"0" * 64 + b"  gone\n"}))
 
+# An official agent has one Enterprise package, including in the archives
+# used for fleet upgrades. It must carry the exact terms for that package.
+with tempfile.TemporaryDirectory() as tmp:
+    directory = Path(tmp)
+    agent = directory / "trstctl-agent"
+    terms = directory / "licenses/LICENSE.ee"
+    terms.parent.mkdir()
+    terms.write_bytes((root / "ee/LICENSE").read_bytes())
+    compiled = b"\x7fELF" + manifest.EE_PACKAGE + b"appliancehsm/device"
+    expected = compiled + b".Relay\x00" + compiled + b"/relay.go\x00"
+    agent.write_bytes(expected)
+
+    def issues(kind):
+        found = manifest.Findings()
+        manifest.paid_findings("fixture", kind, directory, found)
+        return list(found)
+
+    for filename in ("trstctl-agent_9.9.9_linux_amd64.tar.gz", "trstctl-agent_9.9.9_arm64.deb",
+                     "trstctl-agent-9.9.9-1.aarch64.rpm", "trstctl-agent_9.9.9_darwin_universal.pkg",
+                     "trstctl-agent-releases_9.9.9.tar.gz", "trstctl-agent.msi"):
+        assert manifest.classify(filename)[0] == "agent", filename
+    assert not issues("agent"), issues("agent")
+    assert issues("nopaid") and issues("client") and issues("agent-terms")
+    for bad in (b"\x7fELFcore only", compiled + b"other.Relay", compiled + b"/child.Relay",
+                expected + manifest.EE_PACKAGE + b"agenthsm.Driver"):
+        agent.write_bytes(bad)
+        assert issues("agent"), bad
+    agent.write_bytes(expected)
+    terms.write_bytes(b"wrong license")
+    assert issues("agent")
+    terms.unlink()
+    assert issues("agent")
+    terms.write_bytes((root / "ee/LICENSE").read_bytes())
+    agent.rename(directory / "unexpected")
+    assert issues("agent")
+    (directory / "unexpected").unlink()
+    assert not issues("agent-terms")
+    assert issues("agent")
+    (directory / "feature.go").write_bytes(b"// SPDX-License-Identifier: LicenseRef-trstctl-EE\n")
+    assert issues("agent-terms")
+
 # A Debian image: the GNU licensed source is taken, a permissive one is not, and
 # a copyright file behind a linked folder is read through the link.
 status = "".join(f"Package: {n}\nStatus: install ok installed\nVersion: 1-{n}\n{extra}\n\n" for n, extra in (

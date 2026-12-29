@@ -52,6 +52,8 @@ P = r"(?P<platform>(?:linux|darwin|windows)_(?:amd64|arm64))"
 # Pattern, kind. The kind says what the file has to carry:
 #   core    license files of the repository and notices of its programs
 #   nopaid  the same, and no paid code
+#   agent   official relay, with only the BIG-IP device package under ee/
+#   agent-terms  the corresponding license archive for the Windows executable
 #   client  the terms of clients/ only, and no paid code
 #   beside  a plain program whose license files are in another file (named)
 #   record  a checksum list, inventory, manifest or evidence: nothing to carry
@@ -65,22 +67,22 @@ KINDS = (
     (rf"trstctl_{V}_os-source_SHA256SUMS", "record"),
     (rf"trstctl-cli_{V}_{P}\.(?:tar\.gz|zip)", "nopaid"),
     (rf"trstctl-cli_{V}_(?:manifest\.json|SHA256SUMS)", "record"),
-    (rf"trstctl-agent_{V}_{P}\.tar\.gz", "nopaid"),
+    (rf"trstctl-agent_{V}_{P}\.tar\.gz", "agent"),
     (rf"trstctl-agent_{V}_(?:manifest\.json|SHA256SUMS)", "record"),
-    (rf"trstctl-agent_{V}_darwin_(?P<platform>universal)\.pkg", "nopaid"),
+    (rf"trstctl-agent_{V}_darwin_(?P<platform>universal)\.pkg", "agent"),
     (rf"trstctl-agent-macos_{V}_(?:manifest\.json|SHA256SUMS)", "record"),
-    (rf"trstctl-agent_{V}_(?P<platform>amd64|arm64)\.deb", "nopaid"),
+    (rf"trstctl-agent_{V}_(?P<platform>amd64|arm64)\.deb", "agent"),
     (rf"trstctl_{V}_(?P<platform>amd64|arm64)\.deb", "core"),
-    (rf"trstctl-agent-{V}-1\.(?P<platform>x86_64|aarch64)\.rpm", "nopaid"),
+    (rf"trstctl-agent-{V}-1\.(?P<platform>x86_64|aarch64)\.rpm", "agent"),
     (rf"trstctl-{V}-1\.(?P<platform>x86_64|aarch64)\.rpm", "core"),
     (rf"trstctl-packages_{V}_(?:manifest\.json|SHA256SUMS)", "record"),
-    (rf"trstctl-agent-releases_{V}\.tar\.gz", "nopaid"),
+    (rf"trstctl-agent-releases_{V}\.tar\.gz", "agent"),
     (rf"trstctl-github-action-v{V}\.tar\.gz", "client"),
     (r"trstctl-github-action-SHA256SUMS", "record"),
     (r"trstctl-compose\.yaml", "record"),
     (r"trstctl-agent\.exe", "beside:trstctl-agent-windows-licenses.zip"),
-    (r"trstctl-agent\.msi", "nopaid"),
-    (r"trstctl-agent-windows-licenses\.zip", "nopaid"),
+    (r"trstctl-agent\.msi", "agent"),
+    (r"trstctl-agent-windows-licenses\.zip", "agent-terms"),
     (r"SHA256SUMS", "record"),
     (r"trstctl-spire-upstream-authority-(?P<platform>linux-(?:amd64|arm64))",
      "beside:trstctl-spire-upstream-authority-licenses.tar.gz"),
@@ -324,7 +326,46 @@ def source_commits(legal: Path) -> set[str]:
     return commits
 
 
+# The official agent links exactly ee/appliancehsm/device. Go programs
+# contain the package name, symbols and the source paths of their methods.
+# A subpackage or another package with a common prefix is not this one.
+AGENT_PACKAGE = re.compile(re.escape(EE_PACKAGE) + rb"appliancehsm/device(?=\x00|\.|/[a-zA-Z0-9_]+\.go\x00)")
+AGENT_NAME = re.compile(r"trstctl-agent(?:_(?:darwin|linux|windows)_(?:amd64|arm64))?(?:\.exe)?")
+
+
+def agent_findings(name: str, kind: str, folder: Path, findings: Findings) -> None:
+    """Check the actual release binaries in addition to the build's go list gate."""
+    terms, agents = 0, 0
+    for path in folder.rglob("*"):
+        if not path.is_file():
+            continue
+        relative = path.relative_to(folder).as_posix()
+        body = path.read_bytes()
+        if re.search(r"(^|/)ee/", relative) or EE_HEADER.search(body[:2000]):
+            findings.add(name, f"unexpected paid source in {relative}")
+        if path.name == "LICENSE.ee":
+            terms += 1
+            if body != (ROOT / "ee/LICENSE").read_bytes():
+                findings.add(name, f"wrong Enterprise license in {relative}")
+        if not body.startswith(PROGRAM_MAGIC):
+            continue
+        if kind != "agent" or not AGENT_NAME.fullmatch(path.name):
+            findings.add(name, f"unexpected program {relative}")
+            continue
+        agents += 1
+        matches = list(AGENT_PACKAGE.finditer(body))
+        if not matches or len(matches) != body.count(EE_PACKAGE):
+            findings.add(name, f"{relative} must link exactly ee/appliancehsm/device under ee/")
+    if not terms:
+        findings.add(name, "missing Enterprise license for the agent")
+    if kind == "agent" and not agents:
+        findings.add(name, "no agent program")
+
+
 def paid_findings(name: str, kind: str, folder: Path, findings: Findings) -> None:
+    if kind in ("agent", "agent-terms"):
+        agent_findings(name, kind, folder, findings)
+        return
     for path in folder.rglob("*"):
         if not path.is_file():
             continue
@@ -373,7 +414,7 @@ def check_artifact(path: Path, kind: str, work: Path, notices: Notices, findings
     folder = work / "opened" / path.name
     row = {"licenses": [], "notices": "not needed", "commits": set(), "components": 0}
     try:
-        if kind in ("core", "nopaid", "client"):
+        if kind in ("core", "nopaid", "client", "agent", "agent-terms"):
             unpack(path, folder)
             if path.name.startswith("trstctl-sdk-registry_"):
                 return check_registry(path.name, folder, work, notices, findings)
@@ -510,7 +551,9 @@ def manifest(folder: Path, images: list[str], commit: str) -> tuple[list[dict], 
                     opened = work / "beside" / path.name
                     unpack(beside, opened)
                     shutil.copyfile(path, opened / path.name)
-                    row.update(check_tree(path.name, "nopaid", opened, notices, findings))
+                    program_kind = "agent" if path.name == "trstctl-agent.exe" else "nopaid"
+                    row.update(check_tree(path.name, program_kind, opened, notices, findings))
+                    paid_findings(path.name, program_kind, opened, findings)
                     row["notices"] += f" in {beside.name}"
                 else:
                     findings.add(path.name, f"its license files ({beside.name}) are not in the release")
