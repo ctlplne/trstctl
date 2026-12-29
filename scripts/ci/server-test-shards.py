@@ -155,6 +155,11 @@ def partition_selected(selected, index, slices):
             loads[worker] += weight(name)
             if worker == 0:
                 first.add(name)
+        # The 64 MiB loopback transfer has a 362.5 ms budget. Run it in
+        # the same sequential process as cold builds (CI 52586712434).
+        # Assign it after balancing so no other test changes worker.
+        if "TestASlowDownloadIsEnded" in ordinary:
+            first.add("TestASlowDownloadIsEnded")
         # Preserve the census order within each process.
         groups = [[name for name in ordinary if (name in first) == chosen]
                   for chosen in (True, False)]

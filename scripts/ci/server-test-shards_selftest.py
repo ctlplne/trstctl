@@ -415,6 +415,20 @@ class ProcessTests(unittest.TestCase):
         self.assertTrue(any(set(agents + builders) <= set(g) for g in groups))
         self.assertCountEqual([n for g in groups for n in g], selected)
 
+    def test_timed_download_does_not_compete_with_cold_builds(self):
+        # Core server slice 2 of CI 52586712434 exercised the fast reader
+        # while a separate worker could compile the control plane.
+        download = 'TestASlowDownloadIsEnded'
+        for build in (*runner.BUILDER_CASES, *runner.AGENT_CASES):
+            for count in (6, 12):
+                with self.subTest(build=build, count=count):
+                    selected = sorted([build, download, 'TestAFleetBehindOneAddressGetsItsBuild',
+                                       'TestServedDownloadsDoNotTakeThePublicPool', 'TestOther'])
+                    groups = runner.partition_selected(selected, 2, count)
+                    self.assertEqual(len(groups), 2)
+                    self.assertCountEqual([name for group in groups for name in group], selected)
+                    self.assertTrue(any(download in group and build in group for group in groups))
+
     def test_cold_host_and_build_share_one_worker_with_room_for_the_remaining_cases(self):
         # Reproduce the simultaneous full build and multi-restart job in
         # slice 4 of run 50666072191. Every selected name remains mandatory.
