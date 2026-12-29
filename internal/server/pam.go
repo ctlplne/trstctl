@@ -863,7 +863,7 @@ func (s *pamService) RequestPAMSession(ctx context.Context, tenantID, requester 
 		FromState: "attested", ToState: "active", TargetVersion: 0,
 		Reason:            req.Reason,
 		EvidenceRefs:      evidenceRefs,
-		Facts:             recordingFacts(req.ResolvedUnrecorded),
+		Facts:             sessionRecordingFacts(req.TargetType, req.ResolvedUnrecorded),
 		RequiredApprovals: requiredApprovals, TTL: s.approvalTTL,
 	}, pamAutoApprovalRequest{Kind: "session", TargetType: req.TargetType, TargetID: req.TargetID, Role: req.Role, RunID: req.RunID, Reason: originalReason, TTLSeconds: int(s.ttl(req.TTLSeconds) / time.Second)}, req.RequestID)
 	if err != nil {
@@ -2246,7 +2246,7 @@ func pamSessionFromStore(rec store.PAMSession) api.PAMSession {
 		RevocationFailure:     rec.RevocationFailure, RevocationFailedAt: rec.RevocationFailedAt,
 		Attestation:      verified,
 		Audit:            jsonMap(rec.Audit),
-		UnrecordedReason: pamUnrecordedReason(rec.Audit),
+		UnrecordedReason: pamUnrecordedReason(rec),
 		Delivery:         pamDeliveryName(rec.Delivery),
 		GatewayEnd:       pamGatewayEnd(rec), UncertainUntil: pamUncertainUntil(rec),
 		// A278: revoked because the pooled gateway that owned it was lost.
@@ -2257,8 +2257,14 @@ func pamSessionFromStore(rec store.PAMSession) api.PAMSession {
 // pamAuditUnrecorded is where a session's start keeps why it is not recorded.
 const pamAuditUnrecorded = "unrecorded"
 
-func pamUnrecordedReason(audit json.RawMessage) string {
-	reason, _ := jsonMap(audit)[pamAuditUnrecorded].(string)
+func pamUnrecordedReason(session store.PAMSession) string {
+	reason, _ := jsonMap(session.Audit)[pamAuditUnrecorded].(string)
+	// Earlier builds stored this scope notice as a missing recording.
+	// Preserve the original event and keep real recording gaps visible.
+	const legacyHandoffNotice = "the AWS console runs in the browser: the handoff to it is recorded, what happens in the console is not"
+	if session.TargetType == pamTargetAWSConsole && session.Delivery == "gateway" && reason == legacyHandoffNotice {
+		return ""
+	}
 	return reason
 }
 

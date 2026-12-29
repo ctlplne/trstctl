@@ -48,8 +48,6 @@ func (s *pamService) sessionRecording(ctx context.Context, tenantID, targetType,
 		return "", err
 	}
 	switch {
-	case target.TargetType == pamTargetAWSConsole:
-		return "the AWS console runs in the browser: the handoff to it is recorded, what happens in the console is not", nil
 	case target.GatewayAgentID == "":
 		return "the target has no access gateway, so the session goes straight to it", nil
 	case s.recordings != nil:
@@ -82,7 +80,7 @@ func (s *Server) recordingReadable(ctx context.Context, tenantID, sessionID stri
 		if err != nil && !store.IsNotFound(err) {
 			return err
 		}
-		if why := pamUnrecordedReason(session.Audit); why != "" {
+		if why := pamUnrecordedReason(session); why != "" {
 			return fmt.Errorf("%w: this session was not recorded: %s", api.ErrPAMNotRecorded, why)
 		}
 	}
@@ -90,6 +88,17 @@ func (s *Server) recordingReadable(ctx context.Context, tenantID, sessionID stri
 		return fmt.Errorf("%w: this control plane cannot read recordings: %s", api.ErrPAMNotRecorded, gap)
 	}
 	return nil
+}
+
+// A handoff is a recorded gateway operation even though the browser activity
+// that follows it is outside the gateway. Keep that distinction in the review.
+func sessionRecordingFacts(targetType, unrecorded string) []string {
+	if targetType != pamTargetAWSConsole || unrecorded != "" {
+		return recordingFacts(unrecorded)
+	}
+	var asked approvalresource.Asked
+	asked.Add(recordingAskedName, "the gateway records the AWS sign-in handoff only. Activity in the browser is outside the recording.")
+	return asked
 }
 
 // recordingFacts is what a reviewer reads about an unrecorded session.

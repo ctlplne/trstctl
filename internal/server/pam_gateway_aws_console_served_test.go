@@ -23,7 +23,35 @@ import (
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/store"
 )
+
+func TestAWSConsoleRecordingScopeAndLegacyAudit(t *testing.T) {
+	facts := sessionRecordingFacts(pamTargetAWSConsole, "")
+	if len(facts) != 1 || !strings.Contains(facts[0], "handoff") || !strings.Contains(facts[0], "browser") || strings.Contains(facts[0], "session will not be recorded") {
+		t.Fatalf("the reviewer must see the handoff-only scope, got %v", facts)
+	}
+	const gap = "storage is disabled"
+	if got := sessionRecordingFacts(pamTargetAWSConsole, gap); len(got) != 1 || !strings.Contains(got[0], gap) || strings.Contains(got[0], "handoff") {
+		t.Fatalf("a missing recording must not promise a handoff, got %v", got)
+	}
+	// The original event keeps its text, but this particular warning did
+	// not mean the gateway skipped recording the handoff.
+	legacy := store.PAMSession{TargetType: pamTargetAWSConsole, Delivery: "gateway",
+		Audit: json.RawMessage(`{"unrecorded":"the AWS console runs in the browser: the handoff to it is recorded, what happens in the console is not"}`)}
+	if got := pamSessionFromStore(legacy); got.UnrecordedReason != "" || got.Audit[pamAuditUnrecorded] == nil {
+		t.Fatal("the handoff was hidden or its original audit evidence was discarded")
+	}
+	legacy.TargetType = pamTargetPostgres
+	if pamSessionFromStore(legacy).UnrecordedReason == "" {
+		t.Fatal("the AWS exception affected another target")
+	}
+	legacy.TargetType = pamTargetAWSConsole
+	legacy.Audit = json.RawMessage(`{"unrecorded":"storage is disabled"}`)
+	if pamSessionFromStore(legacy).UnrecordedReason != gap {
+		t.Fatal("a real recording gap was ignored")
+	}
+}
 
 // Native federation/login is a strict stand-in; STS/IAM wire calls use LocalStack.
 func TestServedGatewayAWSConsoleHandoffA263(t *testing.T) {
@@ -83,6 +111,9 @@ func TestServedGatewayAWSConsoleHandoffA263(t *testing.T) {
 		t.Fatalf("register native AWS console account = %d %s", status, strings.TrimSpace(string(body)))
 	}
 	session := f.open("a263-console", map[string]any{"target_type": "aws-console", "target_id": "aws-console", "role": "reader", "ttl_seconds": 900})
+	if status, body := secretsReq(t, f.h.servedHarness, http.MethodGet, "/api/v1/access/sessions/"+session.ID, f.requester, nil); status != http.StatusOK || bytes.Contains(body, []byte(`"unrecorded_reason":`)) {
+		t.Fatal("a recorded console handoff was marked unrecorded")
+	}
 	if session.Gateway == nil || session.Delivery != "gateway" {
 		t.Fatal("native console lease escaped gateway custody")
 	}
