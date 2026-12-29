@@ -586,8 +586,13 @@ func markAlreadyKnown(out *certificateResponse, prior store.Certificate, request
 		return
 	}
 	out.OwnerChange = "This certificate was already in the inventory, so the import kept its recorded owner. " +
-		"To change the owner, run: trstctl-cli owners assign -f assignment.json, with " +
-		`{"owner_id":"` + requestedOwner + `","inventory_ids":["certificate/` + prior.ID + `"],"reason":"<why>"}.`
+		"To change the owner, run trstctl-cli owners assign -f assignment.json."
+	example, err := json.Marshal(ownershipAssignmentRequest{
+		OwnerID: requestedOwner, InventoryIDs: []string{"certificate/" + prior.ID}, Reason: "Why the owner is changing",
+	})
+	if err == nil {
+		out.OwnerChange += " Save the following as assignment.json and replace the example reason before running the command.\n" + string(example)
+	}
 }
 
 func (a *API) getCertificate(w http.ResponseWriter, r *http.Request) {

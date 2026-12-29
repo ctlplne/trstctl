@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
+
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 )
@@ -157,7 +159,9 @@ func (b *CassandraBackend) CreateCredential(ctx context.Context, req GenerateReq
 		return "", nil, err
 	}
 	defer admin.Close()
-	quoted := `"` + user + `"`
+	// CQL uses SQL's double-quoted identifiers. Quote each validated role as
+	// one name to preserve its case, including when the name is a keyword.
+	quoted := pgx.Identifier{user}.Sanitize()
 	for _, statement := range []string{
 		"CREATE ROLE IF NOT EXISTS " + quoted + " WITH HASHED PASSWORD = '" + string(hash) + "' AND LOGIN = true AND SUPERUSER = false",
 		"ALTER ROLE " + quoted + " WITH HASHED PASSWORD = '" + string(hash) + "' AND LOGIN = true",
@@ -167,7 +171,7 @@ func (b *CassandraBackend) CreateCredential(ctx context.Context, req GenerateReq
 		}
 	}
 	for _, grant := range grants {
-		err := admin.Exec(ctx, "GRANT "+`"`+grant+`"`+" TO "+quoted)
+		err := admin.Exec(ctx, "GRANT "+pgx.Identifier{grant}.Sanitize()+" TO "+quoted)
 		if err != nil && !cassandraAlreadyMember(err) {
 			if cleanup := admin.Exec(ctx, "DROP ROLE IF EXISTS "+quoted); cleanup != nil {
 				return "", nil, fmt.Errorf("dynsecret cassandra: grant %s to %s failed (%s), and dropping the new role failed (%s)",
@@ -207,7 +211,7 @@ func (b *CassandraBackend) Revoke(ctx context.Context, ref string) error {
 		return err
 	}
 	defer admin.Close()
-	if err := admin.Exec(ctx, `DROP ROLE IF EXISTS "`+user+`"`); err != nil {
+	if err := admin.Exec(ctx, "DROP ROLE IF EXISTS "+pgx.Identifier{user}.Sanitize()); err != nil {
 		return fmt.Errorf("dynsecret cassandra: drop role %s failed (%s)", user, cassandraErrorCode(err))
 	}
 	return nil

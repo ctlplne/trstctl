@@ -249,10 +249,15 @@ func TestSnowflakeLeaseIsAKeyPairServiceUserA239(t *testing.T) {
 	if err := b.Revoke(context.Background(), ref); err != nil {
 		t.Fatalf("a second revocation of a dropped user: %v", err)
 	}
-	for _, foreign := range []string{"TRSTCTL_ADMIN_X", "ACCOUNTADMIN", "trstctl_analyst_x", `TRSTCTL_"; DROP USER X; --`} {
+	before := len(sf.sqlByUser["TRSTCTL_ADMIN"])
+	for _, foreign := range []string{"TRSTCTL_ADMIN_X", "ACCOUNTADMIN", "trstctl_analyst_x", `TRSTCTL_"; DROP USER X; --`,
+		b.leaseRef(`TRSTCTL_ANA"LYST_0123456789`)} {
 		if err := b.Revoke(context.Background(), foreign); err == nil {
 			t.Errorf("dropped %q, a user this provider did not create", foreign)
 		}
+	}
+	if len(sf.sqlByUser["TRSTCTL_ADMIN"]) != before {
+		t.Fatal("a refused revocation sent SQL to the account")
 	}
 	if _, _, err := b.CreateCredential(context.Background(), GenerateRequest{Role: "broken", LeaseID: "lease-0002", PrincipalSuffix: testPrincipalSuffix("lease-0002")}); err == nil || len(sf.keys) != 1 {
 		t.Fatalf("a failed grant: %v, users %d", err, len(sf.keys))

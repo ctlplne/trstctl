@@ -151,7 +151,8 @@ func TestCassandraRevokeDropsOnlyIssuedRoles(t *testing.T) {
 	if len(fake.statements) != 1 || fake.statements[0] != `DROP ROLE IF EXISTS "`+credential.Username+`"` {
 		t.Fatalf("revoke ran %q", fake.statements)
 	}
-	for _, ref := range []string{"cassandra", "orders_reader", "trstctl_admin", `trstctl_reader" OR 1_0123456789`, "other_reader_0123456789"} {
+	for _, ref := range []string{"cassandra", "orders_reader", "trstctl_admin", `trstctl_reader" OR 1_0123456789`, "other_reader_0123456789",
+		b.leaseRef(`trstctl_read"er_0123456789`)} {
 		if err := b.Revoke(context.Background(), ref); err == nil {
 			t.Errorf("revoked %q", ref)
 		}

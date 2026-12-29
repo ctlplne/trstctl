@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/connector/native/fileaccess"
@@ -59,11 +60,19 @@ func (a *API) ruleOfFirstIssuance(ctx context.Context, tenantID, identityID stri
 	rule, err := a.ruleForUnnamedRequest(ctx, tenantID, "")
 	var several *apiError
 	if errors.As(err, &several) {
-		refusal := errStatus(several.status, "this organization has several certificate rules and "+identity.Name+" names none; choose one on its page or with 'trstctl-cli identities profile "+fileaccess.ShellWord(identityID)+"', then issue again")
+		refusal := errStatus(several.status, firstIssuanceRuleHint(identity))
 		refusal.cause = errRuleNotChosen
 		return "", refusal
 	}
 	return rule, err
+}
+
+// Keep the display name on one line and the command on its own. Only the ID
+// returned by the tenant lookup belongs in the command.
+func firstIssuanceRuleHint(identity store.Identity) string {
+	return "This organization has several certificate rules and " + strconv.Quote(identity.Name) +
+		" names none. Choose one on the identity page and retry issuance. For the CLI, put profile_name and reason in profile.json and run this command before retrying.\n" +
+		"trstctl-cli identities profile " + fileaccess.ShellWord(identity.ID) + " -f profile.json"
 }
 
 // errRuleNotChosen marks the refusal of a first certificate that names no rule while the

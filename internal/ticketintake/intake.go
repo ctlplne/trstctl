@@ -217,7 +217,9 @@ func jiraEndpoint(base *url.URL, intent SyncIntent) (string, error) {
 	if jiraOrderByPattern.MatchString(query) {
 		return "", errors.New("ticket intake: Jira query must not override stable id ordering")
 	}
-	jql := `project = "` + project + `"`
+	// The project alphabet is ASCII letters, digits and underscores only.
+	// Quote the whole key as a JQL string even when it is a keyword such as AND.
+	jql := "project = " + strconv.Quote(project)
 	if query != "" {
 		jql += " AND (" + query + ")"
 	}

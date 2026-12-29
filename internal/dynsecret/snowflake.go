@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/netsec"
@@ -200,10 +202,11 @@ func (b *SnowflakeBackend) CreateCredential(ctx context.Context, req GenerateReq
 	}
 	defer secret.Wipe(privateKeyPEM)
 	publicKey := base64.StdEncoding.EncodeToString(key.Public().DER)
-	quoted := `"` + user + `"`
+	// Snowflake usernames and roles are single SQL identifiers, not string values.
+	quoted := pgx.Identifier{user}.Sanitize()
 	statements := []string{
-		fmt.Sprintf(`CREATE USER IF NOT EXISTS %s TYPE = SERVICE RSA_PUBLIC_KEY = '%s' DEFAULT_ROLE = "%s" DAYS_TO_EXPIRY = %d COMMENT = 'trstctl dynamic secret'`,
-			quoted, publicKey, roles[0], b.expiryDays),
+		fmt.Sprintf(`CREATE USER IF NOT EXISTS %s TYPE = SERVICE RSA_PUBLIC_KEY = '%s' DEFAULT_ROLE = %s DAYS_TO_EXPIRY = %d COMMENT = 'trstctl dynamic secret'`,
+			quoted, publicKey, pgx.Identifier{roles[0]}.Sanitize(), b.expiryDays),
 		fmt.Sprintf(`ALTER USER %s SET RSA_PUBLIC_KEY = '%s' DISABLED = FALSE DAYS_TO_EXPIRY = %d`, quoted, publicKey, b.expiryDays),
 	}
 	for _, statement := range statements {
@@ -212,7 +215,7 @@ func (b *SnowflakeBackend) CreateCredential(ctx context.Context, req GenerateReq
 		}
 	}
 	for _, role := range roles {
-		if err := b.execute(ctx, fmt.Sprintf(`GRANT ROLE "%s" TO USER %s`, role, quoted)); err != nil {
+		if err := b.execute(ctx, fmt.Sprintf(`GRANT ROLE %s TO USER %s`, pgx.Identifier{role}.Sanitize(), quoted)); err != nil {
 			_ = b.dropUser(ctx, user)
 			return "", nil, fmt.Errorf("dynsecret snowflake: grant role %s to %s: %w", role, user, err)
 		}
@@ -254,9 +257,10 @@ func (b *SnowflakeBackend) dropUser(ctx context.Context, ref string) error {
 	if !snowflakeUser.MatchString(ref) || !issuedPrincipalName(b.prefix, ref) {
 		return fmt.Errorf("dynsecret snowflake: refusing to drop %q, which this provider did not create", ref)
 	}
+	quoted := pgx.Identifier{ref}.Sanitize()
 	for _, statement := range []string{
-		fmt.Sprintf(`ALTER USER IF EXISTS "%s" SET DISABLED = TRUE`, ref),
-		fmt.Sprintf(`DROP USER IF EXISTS "%s"`, ref),
+		"ALTER USER IF EXISTS " + quoted + " SET DISABLED = TRUE",
+		"DROP USER IF EXISTS " + quoted,
 	} {
 		if err := b.execute(ctx, statement); err != nil {
 			return fmt.Errorf("dynsecret snowflake: revoke %s: %w", ref, err)

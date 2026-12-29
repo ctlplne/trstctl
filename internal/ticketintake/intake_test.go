@@ -99,6 +99,30 @@ func TestServiceNowPageUsesStrictSysIDKeysetAUD47(t *testing.T) {
 	}
 }
 
+func TestJiraProjectIsOneQuotedKey(t *testing.T) {
+	intent := ticketintake.SyncIntent{
+		System: ticketintake.SystemJira, InstanceURL: "https://example.test", JiraProject: " AND ",
+		SubjectField: "subject", ProfileField: "profile", PageLimit: 1,
+	}
+	endpoint, err := ticketintake.Endpoint(intent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := u.Query().Get("jql"); got != `project = "AND" ORDER BY id ASC` {
+		t.Fatalf("project key was not a single JQL literal: %q", got)
+	}
+	for _, key := range []string{`APP"X`, `APP\X`, "APP\nX", "APP X"} {
+		intent.JiraProject = key
+		if _, err := ticketintake.Endpoint(intent); err == nil {
+			t.Errorf("accepted project key %q", key)
+		}
+	}
+}
+
 func TestJiraEnhancedSearchPageMapsFieldsAndTokenAUD47(t *testing.T) {
 	// #nosec G101 -- TokenRef is a non-secret locator in a deterministic fixture (CWE-798).
 	intent := ticketintake.SyncIntent{
