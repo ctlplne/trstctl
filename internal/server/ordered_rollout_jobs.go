@@ -132,6 +132,22 @@ func (s *Server) doOrderedRolloutWork(ctx context.Context, tenantID string, plan
 		}
 		return apply(sent)
 	case orderedrollout.WorkRenew:
+		// A change since the start is found before a key is made.
+		if run.Step == orderedrollout.StepKey {
+			// A destination that a person left out gets nothing, so it may be off.
+			for _, d := range plan.Destinations() {
+				if run.LeftOutWhole(d.TargetID) {
+					continue
+				}
+				off, err := s.orderedRolloutDestinationOff(ctx, tenantID, plan, d.TargetID, orderedrollout.PhaseSwitch)
+				if err != nil {
+					return err
+				}
+				if off != "" {
+					return apply(orderedrollout.Input{Kind: orderedrollout.InputKeyFailed, Reason: off})
+				}
+			}
+		}
 		// After a retry the job that the agent holds its key for is offered again.
 		found, err := s.releaseKeyHomeJob(ctx, tenantID, run)
 		if err != nil {

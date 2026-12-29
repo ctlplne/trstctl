@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -105,7 +106,9 @@ func (s *Server) reconcileOrderedRolloutJobs(ctx context.Context, tenantID, runI
 
 // orderedRolloutDestinationOff says why nothing may go to a destination of an
 // order now, or "". Switching a destination off stops every delivery to it, also
-// one of a run that is under way.
+// one of a run that is under way. A destination whose settings or agent changed
+// is not the one that was approved, and gets nothing new; what takes a
+// certificate away again still goes to the approved one.
 func (s *Server) orderedRolloutDestinationOff(ctx context.Context, tenantID string, plan orderedrollout.Plan, destinationID string,
 	phase orderedrollout.Phase,
 ) (string, error) {
@@ -123,22 +126,34 @@ func (s *Server) orderedRolloutDestinationOff(ctx context.Context, tenantID stri
 	if !target.Enabled {
 		return "the destination " + approved.TargetName + " is switched off", nil
 	}
-	removed, err := s.orderedRolloutDestinationRemoved(ctx, tenantID, plan, destinationID, phase)
+	if phase == orderedrollout.PhaseUndo || phase == orderedrollout.PhaseRemove {
+		return "", nil
+	}
+	// What is approved is where it is and how, not the revision: switching a
+	// destination off and on again changes nothing about that.
+	if target.Name != approved.TargetName || target.Type != approved.Connector || !sameSettings(target.Config, approved.Config) {
+		return "the settings of the destination " + approved.TargetName + " changed", nil
+	}
+	// An agent that was removed is named by the check of what it can do.
+	if agentID, _, err := orderedRolloutExecutor(ctx, s.store, tenantID, target); err == nil && agentID != approved.AgentID {
+		return "another agent now serves the destination " + approved.TargetName, nil
+	}
+	removed, err := s.orderedRolloutDestinationRemoved(ctx, tenantID, plan, destinationID)
 	if err != nil || !removed {
 		return "", err
 	}
 	return "the destination " + approved.TargetName + " was taken out of the order", nil
 }
 
+// sameSettings compares two settings as JSON, whatever the order of their keys.
+func sameSettings(a, b json.RawMessage) bool {
+	var x, y any
+	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
+}
+
 // orderedRolloutDestinationRemoved says whether the order, as it is saved now,
 // no longer has a destination that a run of an earlier revision still names.
-// What takes a certificate away from it still goes there.
-func (s *Server) orderedRolloutDestinationRemoved(ctx context.Context, tenantID string, plan orderedrollout.Plan, destinationID string,
-	phase orderedrollout.Phase,
-) (bool, error) {
-	if phase == orderedrollout.PhaseUndo || phase == orderedrollout.PhaseRemove {
-		return false, nil
-	}
+func (s *Server) orderedRolloutDestinationRemoved(ctx context.Context, tenantID string, plan orderedrollout.Plan, destinationID string) (bool, error) {
 	saved, err := s.store.GetOrderedRollout(ctx, tenantID, plan.ID)
 	if err != nil {
 		return false, err
@@ -202,6 +217,13 @@ func (s *Server) claimedRolloutJob(ctx context.Context, tenantID, kind string, p
 		if !run.KeyHomeMayWork() {
 			return orderedRolloutKeep, nil
 		}
+		// No key is made at a destination that is not the approved one any more.
+		if run.Step == orderedrollout.StepKey {
+			off, err := s.orderedRolloutDestinationOff(ctx, tenantID, plan, plan.KeyHome, orderedrollout.PhaseSwitch)
+			if err != nil || off != "" {
+				return orderedRolloutKeep, err
+			}
+		}
 		return orderedRolloutHandOut, nil
 	case !run.Awaits(ref.DestinationID, ref.Phase, ref.Generation):
 		return orderedRolloutRecall, nil
@@ -216,8 +238,8 @@ func (s *Server) claimedRolloutJob(ctx context.Context, tenantID, kind string, p
 			return orderedRolloutKeep, nil
 		}
 	}
-	removed, err := s.orderedRolloutDestinationRemoved(ctx, tenantID, plan, ref.DestinationID, ref.Phase)
-	if err != nil || removed {
+	off, err := s.orderedRolloutDestinationOff(ctx, tenantID, plan, ref.DestinationID, ref.Phase)
+	if err != nil || off != "" {
 		return orderedRolloutKeep, err
 	}
 	return orderedRolloutHandOut, nil

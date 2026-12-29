@@ -72,7 +72,7 @@ func (a *agentService) withSoftwareKeyPermission(ctx context.Context, job store.
 	delete(fields, "software_key_object")
 	// A test changes nothing and says what work on the object of the settings
 	// would get.
-	allowed := known.SoftwareKeyAllowed()
+	allowed := known.SoftwareKeyAllowed() && known.SameKeyPlace(jobPlace(job.Destination, fields))
 	if allowed && known.Object != "" && job.Destination != "connector.test" {
 		allowed = known.SoftwareKeyAllowedFor(jobObject(job.Destination, fields))
 		object, err := json.Marshal(known.Object)
@@ -102,6 +102,18 @@ func jobObject(kind string, fields map[string]json.RawMessage) string {
 	}
 	_ = json.Unmarshal(fields["target"], &name)
 	return name
+}
+
+// jobPlace is the connector and the settings that a job was made with.
+func jobPlace(kind string, fields map[string]json.RawMessage) (string, json.RawMessage) {
+	if kind == orderedrollout.JobStep {
+		var target orderedrollout.JobTarget
+		_ = json.Unmarshal(fields["target"], &target)
+		return target.Connector, target.Config
+	}
+	var name string
+	_ = json.Unmarshal(fields["connector"], &name)
+	return name, fields["target_config"]
 }
 
 // softwareKeyNote is what a delivery's record says about a permission that was
@@ -182,8 +194,9 @@ func (d *issuanceDispatcher) controlPlaneDeliveryKey(ctx context.Context, p *con
 		return errors.New("server: " + connector.SoftwareKeyToHSMRefusal)
 	}
 	known, err := d.store.TargetKeyStorage(ctx, p.TenantID, p.TargetID)
-	p.SoftwareKeyAllowed, p.SoftwareKeyObject = known.SoftwareKeyAllowedFor(p.Target), ""
-	if known.SoftwareKeyAllowed() {
+	here := known.SameKeyPlace(p.Connector, p.TargetConfig)
+	p.SoftwareKeyAllowed, p.SoftwareKeyObject = here && known.SoftwareKeyAllowedFor(p.Target), ""
+	if here && known.SoftwareKeyAllowed() {
 		p.SoftwareKeyObject = known.Object
 	}
 	return err

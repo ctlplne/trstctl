@@ -38,7 +38,7 @@ needs an agent version that can seal one and run rollout jobs.
 
 A run stops only where traffic works. It says what happened, where, and what you can do:
 
-- **Retry** the step.
+- **Retry** the step. A unit that was left out stays left out, also when the run starts over.
 - **Leave out** one unit, with a reason. A unit that was not asked to change yet keeps the old
   certificate. One that was may already hold the new certificate and its key. Connections through it can
   fail. A step that was waiting for it is not sent any more. Where a second person decides changes, they approve this too. When every unit of a destination is
@@ -46,9 +46,10 @@ A run stops only where traffic works. It says what happened, where, and what you
   of a run that lost its key, or that overtakes one, keeps what was left out. To bring the unit back, let
   that renewal finish: the renewal after it asks every unit again.
 - **Take back**: also a unit that was changed and then left out is asked to go back; leave it out again if
-  it cannot, and the end of the run names it. Servers return to the old certificate, then the new one leaves the `beside` stages.
+  it cannot, and the end of the run names it. Servers return to the old certificate, then the new one leaves the `beside` stages. A server that holds neither is left as it is, and the run says so.
   Automatic renewal of this certificate then waits until you start a run.
-- **Pause** and **resume**.
+- **Pause** and **resume**. Only **Resume** ends a pause: a paused run takes in the answers of work that
+  an agent already has, and says what stopped since.
 
 ## Set one up
 
@@ -134,7 +135,8 @@ service is refused.
 | 90 days | 30 days |
 
 A change of the order, of a destination's settings or of its agent needs a new approval. A run that
-finds such a change ends before it makes a key and says what changed.
+finds such a change makes no key and sends nothing new to that destination: it says what changed and
+stops or ends. What takes a certificate away again still goes to the approved settings.
 
 The words that a second person approves name where each destination is (its management address or
 listener, and for a firewall its rule) and end with a digest of its settings. A changed destination is

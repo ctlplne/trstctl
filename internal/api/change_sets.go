@@ -546,12 +546,9 @@ func (a *API) changeTargetStep(tenantID string, x BaselineDeploymentTarget) chan
 				return "", "", errWithStatus(http.StatusUnprocessableEntity, err)
 			}
 		}
-		if _, err := a.orch.UpsertDeploymentTarget(ctx, tenantID, store.DeploymentTarget{
+		return a.applyDestination(ctx, tenantID, current, store.DeploymentTarget{
 			ID: id, Name: req.Name, Type: req.Connector, Config: req.Config, Enabled: enabled, EnabledSet: true,
-		}); err != nil {
-			return "", "", err
-		}
-		return createdOrUpdated(current), "", nil
+		})
 	}
 	return changeStep{perm: authz.ConnectorsWrite, step: base,
 		disclose: func(ctx context.Context, state BaselineObjectState, current any, item *ChangePlanItem) error {
@@ -570,7 +567,11 @@ func (a *API) changeTargetStep(tenantID string, x BaselineDeploymentTarget) chan
 				return err
 			}
 			item.Identities = []string{fmt.Sprintf("%d identities deploy to this target", n)}
-			return nil
+			before, err := a.destinationBefore(ctx, tenantID, id)
+			if err == nil && before != nil {
+				item.Approvals, err = a.destinationApprovals(ctx, tenantID, *before, req.Connector, req.Config)
+			}
+			return err
 		},
 		restore: func(current any, rb *ChangeSet) string {
 			got, ok := current.(*store.DeploymentTarget)

@@ -67,6 +67,12 @@ pipelines on a test installation first.
   created counts as theirs.
 - **A new certificate rule can wait for a second person** where two people decide and it allows more than the existing
   rules; a script that creates rules has to handle the `202` answer.
+- **Another place for a certificate can wait for a second person**, when its rule asks for one or a rule protects one of
+  its names. A script that changes destinations then gets `403` with the request; send the same change again after the
+  approval. See [what the approval protects](../guides/profile-authoring.md#what-the-approval-protects). A change set
+  that moves a site now needs `identities:write` and `certs:issue`, like a direct change.
+- **End running moves to another CA before you switch a rule to protect names.** An approval of such a move from 0.7.5
+  counts for its certificates, and its approver did not read every name.
 - **A hand-over command that is sent again after a take-back is refused** (`409`) where two
   people decide. Send it with a new `Idempotency-Key` to ask for a new approval.
 - **An approved command runs under the key of the request.** The same command with another

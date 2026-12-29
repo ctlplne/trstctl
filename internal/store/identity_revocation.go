@@ -53,16 +53,21 @@ var identityRevocationBinding = `(
 // one certificate. Put to each certificate of a tenant it also reads the tenant's jobs each
 // time, and with ten thousand endpoints one identity's page ran into the statement timeout.
 // Here the few jobs, transitions and receipts of the identity look up their certificates.
-var identityCertificatesSQL = identityCertificates(ownDeliverySQL + `
-       OR (r.destination='connector.rollback' AND r.status='rolled_back' AND NOT ` + deliveredByAnotherSQL("$2::uuid") + `)`)
+var identityCertificatesSQL = identityCertificates(ownDeliverySQL+`
+       OR (r.destination='connector.rollback' AND r.status='rolled_back' AND NOT `+deliveredByAnotherSQL("$2::uuid")+`)`, "")
 
 // certificatesOfIdentitySQL is identityCertificatesSQL without what the identity only went back
-// to: that can be a certificate which a host found, or one of somebody else.
-var certificatesOfIdentitySQL = identityCertificates(ownDeliverySQL)
+// to: that can be a certificate which a host found, or one of somebody else. It also counts
+// the identity's own renewals: one that ran by itself has no request key, and its job, which
+// says the same, is gone after a day.
+var certificatesOfIdentitySQL = identityCertificates(ownDeliverySQL, `
+    UNION
+    SELECT c.id FROM lifecycle_rotation_runs run JOIN certificates c ON c.tenant_id=$1 AND c.fingerprint=run.successor_fingerprint
+     WHERE run.tenant_id=$1 AND run.identity_id=$2::uuid AND run.successor_fingerprint<>''`)
 
 const ownDeliverySQL = `(r.destination='connector.deploy' AND r.status IN ('delivered','verified'))`
 
-func identityCertificates(deliveries string) string {
+func identityCertificates(deliveries, further string) string {
 	return `WITH job AS MATERIALIZED (
     SELECT j.id::text AS id, j.destination, j.idempotency_key, ` + agentCSRRefsSQL("j.id::text") + ` AS ref FROM outbox j
      WHERE j.tenant_id=$1 AND j.destination IN ('ca.issue','ca.renew','endpoint.renew')
@@ -89,7 +94,7 @@ func identityCertificates(deliveries string) string {
      WHERE job.destination='endpoint.renew' AND split_part(c.issuance_idempotency_key,':',1)='agentcsr'
     UNION
     SELECT c.id FROM job JOIN certificates c ON c.tenant_id=$1 AND split_part(c.issuance_idempotency_key,':',3)=job.ref
-     WHERE job.destination='endpoint.renew' AND c.issuance_idempotency_key LIKE 'agentcsr:v2:%'
+     WHERE job.destination='endpoint.renew' AND c.issuance_idempotency_key LIKE 'agentcsr:v2:%'` + further + `
   )`
 }
 
@@ -114,6 +119,9 @@ func (s *Store) CertificateBoundToAnotherIdentity(ctx context.Context, tenantID,
            AND c.issuance_idempotency_key='issue:transition:' || t.idempotency_key)
            OR (t.event_type='identity.renewing'
            AND c.issuance_idempotency_key='renew:transition:' || t.idempotency_key)))
+     OR EXISTS (SELECT 1 FROM lifecycle_rotation_runs run
+       WHERE run.tenant_id=$1 AND run.successor_fingerprint=c.fingerprint AND run.successor_fingerprint<>''
+         AND run.identity_id<>$2::uuid)
      OR EXISTS (SELECT 1 FROM outbox j
        WHERE j.tenant_id=$1 AND j.destination IN ('ca.issue','ca.renew','endpoint.renew')
          AND convert_from(j.payload,'UTF8')::jsonb->>'identity_id'<>$2::text

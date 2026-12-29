@@ -94,6 +94,14 @@ list spells them, and the second person reads each of them in the request. In a 
 that was issued for the same identity were judged then. The rules are asked again when the host sends its certificate
 request.
 
+**Another place for the certificate.** Whoever runs the place where a certificate goes has it and its key. So a second
+person decides about each change that sends a certificate with a protected name elsewhere: new settings of its
+destination, its first destination, an ordered rollout, a Kubernetes source with another cluster agent. They read the
+names and each setting that changes. A change set or a tenant baseline reports the step as waiting; apply it again after
+the approval. Until then renewals go to the place of before. A new name for the destination, switching it on or off and
+the address where the certificate is checked need nobody. The same holds for another rule: it changes how long the
+certificate lasts and what it is for.
+
 **A certificate that was only found.** One that a host had on its disk, that a scan saw or that somebody imported proves
 nothing about who may have its names: whoever runs the host can have made it. Its names count as asked for the first
 time, also when you go back to it and then renew. The same holds for a certificate that was issued for another identity,
@@ -118,7 +126,8 @@ enrollment client. An excepted requester may get and renew exactly the listed na
 | An external CA called directly | Refused: ask on the request page |
 | ACME, EST, SCEP, CMP | Refused, except a renewal or an exception |
 | Workload identities from attestation or the broker | Refused only where a rule lists their URI prefix |
-| Renewal of a certificate with the same names | No new approval |
+| Renewal of a certificate with the same names, at the same place | No new approval |
+| Another destination, or another rule, for a certificate that has the name | Waits for a second person |
 | Offline emergency issuance, SSH certificates | Their own quorum and rules; this setting does not apply |
 
 **The installation setting.** `ca.policy.require_approval` asks a second person for **every** issuance and revocation

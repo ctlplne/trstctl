@@ -245,6 +245,26 @@ func (d *serverDestination) installedKeyIsDeviceBound() bool {
 	return bytes.Contains(key, []byte("-----BEGIN "+"TSS2 PRIVATE KEY-----"))
 }
 
+// installedFingerprint is the fingerprint of the certificate in the files of
+// the service on this host, or "" where they cannot be read.
+func (d *serverDestination) installedFingerprint() string {
+	var target HostTargetConfig
+	if !ExecutesOnHost(d.target.Connector) || json.Unmarshal(d.target.Config, &target) != nil {
+		return ""
+	}
+	cert, key, err := readInstalledHostPredecessor(d.profile, d.target.Connector, target)
+	if err != nil {
+		return ""
+	}
+	secret.Wipe(key)
+	defer secret.Wipe(cert)
+	info, err := certinfo.Inspect(cert)
+	if err != nil {
+		return ""
+	}
+	return info.SHA256Fingerprint
+}
+
 // splitChain returns the leaf and the certificates after it.
 func splitChain(chainPEM []byte) (leaf, rest []byte) {
 	block, after := pem.Decode(chainPEM)
@@ -332,8 +352,19 @@ func (d *serverDestination) undo(ctx context.Context, request orderedrollout.Req
 		newFingerprint = request.New.Fingerprint
 	}
 	served, probeErr := d.served(ctx)
-	installed := newFingerprint != "" && d.ledger != nil && ExecutesOnHost(d.target.Connector) &&
-		d.ledger.retains(d.target.Connector, d.target.TargetID, newFingerprint)
+	onDisk := d.installedFingerprint()
+	// Somebody may have put a certificate here by hand since this run changed the
+	// server. It is theirs, with a key that may be nowhere else.
+	ours := func(fingerprint string) bool {
+		return sameHostRollbackFingerprint(fingerprint, old) || sameHostRollbackFingerprint(fingerprint, newFingerprint)
+	}
+	if (probeErr == nil && !ours(served)) || (onDisk != "" && !ours(onDisk)) {
+		refusedUnit(unit, "this server holds neither the certificate from before nor the new one of this run; nothing was changed",
+			"Keep what is there and leave this server out, or put the certificate from before there by hand, then retry.")
+		return nil
+	}
+	installed := newFingerprint != "" && (sameHostRollbackFingerprint(onDisk, newFingerprint) ||
+		d.ledger != nil && ExecutesOnHost(d.target.Connector) && d.ledger.retains(d.target.Connector, d.target.TargetID, newFingerprint))
 	if probeErr == nil && sameHostRollbackFingerprint(served, old) && !installed {
 		unit.State, unit.Active = orderedrollout.UnitDone, []string{served}
 		return nil

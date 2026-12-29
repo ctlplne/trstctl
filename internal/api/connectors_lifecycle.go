@@ -723,16 +723,9 @@ func (a *API) updateConnectorTarget(w http.ResponseWriter, r *http.Request) {
 		// C0087: re-pointing a target that issued identities deliver to moves
 		// their next renewal (certificate and key) just as a rebind would, so it
 		// needs the same authority.
-		if connectorTargetDestinationChanged(current, req.Connector, req.Config) {
-			bound, err := a.store.IdentityIDsBoundToDeploymentTarget(ctx, tenantID, id)
-			if err != nil {
-				return 0, nil, err
-			}
-			if len(bound) > 0 {
-				if err := requireTargetRepointAuthority(ctx, tenantID); err != nil {
-					return 0, nil, err
-				}
-			}
+		bound, err := a.destinationIdentities(ctx, tenantID, current, req.Connector, req.Config)
+		if err != nil {
+			return 0, nil, err
 		}
 		enabled := current.Enabled
 		if req.Enabled != nil {
@@ -746,10 +739,12 @@ func (a *API) updateConnectorTarget(w http.ResponseWriter, r *http.Request) {
 		if err := a.checkApplianceHSM(req.Connector, req.Config); err != nil {
 			return 0, nil, err
 		}
-		target, err := a.orch.UpsertDeploymentTarget(ctx, tenantID, store.DeploymentTarget{
-			ID: id, Name: req.Name, Type: req.Connector, Config: req.Config,
-			Enabled: enabled, EnabledSet: true,
-		})
+		next := store.DeploymentTarget{ID: id, Name: req.Name, Type: req.Connector, Config: req.Config, Enabled: enabled, EnabledSet: true}
+		decided, err := a.decideDestinationChange(ctx, tenantID, &current, next, bound...)
+		if err != nil {
+			return 0, nil, err
+		}
+		target, err := a.orch.UpsertDeploymentTarget(decided, tenantID, next)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -818,7 +813,13 @@ func (a *API) bindIdentityConnectorTarget(w http.ResponseWriter, r *http.Request
 		if err := requireNoRouteOverwrite(identity, target.ID); err != nil {
 			return 0, nil, err
 		}
-		identity, err = a.orch.BindIdentityDeploymentTarget(ctx, tenantID, identityID, target)
+		decided := ctx
+		if orchestrator.State(identity.Status) != orchestrator.StateRequested && identityDeploymentTargetID(identity) != target.ID {
+			if decided, err = a.decideDestinationChange(ctx, tenantID, nil, target, identity.ID); err != nil {
+				return 0, nil, err
+			}
+		}
+		identity, err = a.orch.BindIdentityDeploymentTarget(decided, tenantID, identityID, target)
 		if err != nil {
 			return 0, nil, err
 		}

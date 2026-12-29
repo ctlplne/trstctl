@@ -35,6 +35,7 @@ func (a *API) writeError(w http.ResponseWriter, err error) {
 	var nameHeld *store.TenantNameHeldError
 	var scopeHeld *store.RoutingScopeHeldError
 	var stopped *tenancy.Stopped
+	var undecidedPlace *orchestrator.PlaceUndecidedError
 	switch {
 	case errors.Is(err, orchestrator.ErrDecisionRequired):
 		a.writeProblem(w, problem.New(http.StatusForbidden, orchestrator.ErrDecisionRequired.Error()).WithExtension("code", "approval_required"))
@@ -69,6 +70,9 @@ func (a *API) writeError(w http.ResponseWriter, err error) {
 		writeDatastoreBusy(a, w)
 	case store.IsUnavailable(err):
 		writeDatastoreUnavailable(a, w)
+	case errors.As(err, &undecidedPlace):
+		// The caller may be unable to read the identities bound to this destination.
+		a.writeProblem(w, problem.New(http.StatusConflict, "A second person must approve this destination change. Request approval on the Connectors page before retrying.").WithExtension("code", "place_needs_approval"))
 	case errors.Is(err, crypto.ErrSignerUnavailable):
 		// No signature came back; the request is retryable once trstctl-signer
 		// answers again. The control plane restarts a child signer itself.

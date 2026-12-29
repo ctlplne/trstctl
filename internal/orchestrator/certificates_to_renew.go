@@ -5,6 +5,7 @@ package orchestrator
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/profile"
@@ -47,8 +48,10 @@ func HoldsNames(ctx context.Context, st *store.Store, tenantID, identityID strin
 // renewal asks again for every name of the certificate that it replaces.
 //
 // Owner plus DNS name is a compatibility fallback, not an identity key: retained estates can
-// contain several endpoints with both. A certificate that it finds counts only when it has no
-// name that this identity does not hold.
+// contain several endpoints with both. A certificate with further names that it finds counts
+// unless the records tie it to another identity and not to this one. That they tie it to
+// nobody is no reason to end a renewal: a finished job, often the only record of a renewal
+// that ran by itself, stays for a day. Which names need a second person is asked elsewhere.
 func CertificatesToRenew(ctx context.Context, st *store.Store, tenantID string, ident store.Identity) ([]store.Certificate, error) {
 	one := func(what, fingerprint string) ([]store.Certificate, error) {
 		certificate, err := st.GetCertificateByFingerprint(ctx, tenantID, fingerprint)
@@ -93,21 +96,30 @@ func CertificatesToRenew(ctx context.Context, st *store.Store, tenantID string, 
 	if err != nil {
 		return nil, fmt.Errorf("orchestrator: find the issued certificates of identity %s: %w", ident.ID, err)
 	}
-	own, held, out := profile.AskedFromNames(ident.Name), map[string]bool{}, issued[:0]
+	own := profile.AskedFromNames(ident.Name)
+	var further []string
 	for _, c := range issued {
-		names := CertificateNames(c)
-		key := store.ApprovedNamesEvidence(names.All())
-		if _, asked := held[key]; !asked {
-			held[key] = names.Within(own)
-			if !held[key] {
-				if held[key], err = HoldsNames(ctx, st, tenantID, ident.ID, names, c.ID); err != nil {
-					return nil, fmt.Errorf("orchestrator: read which names identity %s holds: %w", ident.ID, err)
-				}
+		if !CertificateNames(c).Within(own) {
+			further = append(further, c.ID)
+		}
+	}
+	if len(further) == 0 {
+		return issued, nil
+	}
+	mine, err := st.CertificatesIssuedForIdentity(ctx, tenantID, ident.ID, further...)
+	if err != nil {
+		return nil, fmt.Errorf("orchestrator: find the certificates issued for identity %s: %w", ident.ID, err)
+	}
+	out := issued[:0]
+	for _, c := range issued {
+		if slices.Contains(further, c.ID) && !slices.ContainsFunc(mine, func(m store.Certificate) bool { return m.ID == c.ID }) {
+			if another, err := st.CertificateBoundToAnotherIdentity(ctx, tenantID, ident.ID, c.Fingerprint); err != nil {
+				return nil, fmt.Errorf("orchestrator: find whose certificate %s is: %w", c.ID, err)
+			} else if another {
+				continue
 			}
 		}
-		if held[key] {
-			out = append(out, c)
-		}
+		out = append(out, c)
 	}
 	return out, nil
 }

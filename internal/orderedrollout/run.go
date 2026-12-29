@@ -137,6 +137,15 @@ type LeftOutUnit struct {
 	// AfterTakeBack says that the unit was left out of the take-back itself, so it
 	// may keep the new certificate and its private key.
 	AfterTakeBack bool `json:"after_take_back,omitempty"`
+	// Undoing says that the run is being taken back only to start over, and asks
+	// this unit to undo like the others. It stays left out of what comes after.
+	Undoing bool `json:"undoing,omitempty"`
+}
+
+// Stop is why a run stopped, and what a person can do about it.
+type Stop struct {
+	Why  string `json:"why"`
+	Next string `json:"next"`
 }
 
 // Run is one renewal that goes through a plan. It is the whole state: what is
@@ -188,6 +197,9 @@ type Run struct {
 	// Rekey says that the run is being taken back only to start over with a new
 	// key.
 	Rekey bool `json:"rekey,omitempty"`
+	// PausedStop is a stop that happened while a person had the run paused. It
+	// shows when the person resumes; no answer ends a pause.
+	PausedStop *Stop `json:"paused_stop,omitempty"`
 	// Past keeps the generation of jobs that were dropped, so that no job is ever
 	// queued twice under one name.
 	Past map[string]int `json:"past,omitempty"`
@@ -334,8 +346,9 @@ func backoff(attempt int) time.Duration {
 // that was left out whole is not asked anything.
 func (r *Run) TakeOver(before Run) {
 	for _, d := range before.LeftOut {
+		d.Undoing, d.AfterTakeBack = false, false
 		r.LeftOut = append(r.LeftOut, d)
-		if before.leftOutWhole(d.DestinationID) {
+		if before.LeftOutWhole(d.DestinationID) {
 			if j := r.job(d.DestinationID, PhaseCheck); j != nil {
 				j.State = JobDone
 			}
@@ -384,16 +397,16 @@ func (r Run) done(destination string, phase Phase) bool {
 func (r Run) LeftOutUnits(destination string) []string {
 	var out []string
 	for _, l := range r.LeftOut {
-		if l.DestinationID == destination {
+		if l.DestinationID == destination && !l.Undoing {
 			out = append(out, l.UnitID)
 		}
 	}
 	return out
 }
 
-// leftOutWhole says whether every unit that the run knows of a destination was
+// LeftOutWhole says whether every unit that the run knows of a destination was
 // left out. Such a destination is asked nothing more and gets no key.
-func (r Run) leftOutWhole(destination string) bool {
+func (r Run) LeftOutWhole(destination string) bool {
 	left := r.LeftOutUnits(destination)
 	if len(left) == 0 {
 		return false
@@ -418,17 +431,58 @@ func (r Run) leftOutWhole(destination string) bool {
 // Copies lists the destinations of the order that this run still sends a copy of
 // the private key to.
 func (r Run) Copies(p Plan) []Target {
-	return slices.DeleteFunc(p.Copies(), func(d Target) bool { return r.leftOutWhole(d.TargetID) })
+	return slices.DeleteFunc(p.Copies(), func(d Target) bool { return r.LeftOutWhole(d.TargetID) })
+}
+
+const (
+	whyPaused  = "paused by a person"
+	nextPaused = "resume when you want it to go on"
+)
+
+// pauseWords says that the run is paused and what stopped beneath the pause.
+func (r *Run) pauseWords() {
+	r.Why, r.Next = whyPaused, nextPaused
+	if r.PausedStop != nil {
+		r.Why, r.Next = whyPaused+", and since then: "+r.PausedStop.Why, "resume, then retry or take the run back"
+	}
+}
+
+// stoppedJob says whether some job of the run still needs a person.
+func (r Run) stoppedJob() bool {
+	return slices.ContainsFunc(slices.Collect(maps.Values(r.Jobs)), func(j *Job) bool { return j.State == JobStopped })
+}
+
+// afterKeyHome sets what an answer of the key home leaves as it is: a pause
+// stays until a person resumes, and another place that stopped the run keeps
+// saying so.
+func (r *Run) afterKeyHome(before Run) {
+	switch {
+	case r.Status == StatusPaused:
+		if !r.stoppedJob() {
+			r.PausedStop = nil
+		}
+		r.pauseWords()
+	case before.Status == StatusStopped && r.stoppedJob():
+		r.Status, r.Why, r.Next = StatusStopped, before.Why, before.Next
+	default:
+		r.Status, r.Why, r.Next = StatusRunning, "", ""
+	}
 }
 
 func (r *Run) stop(now time.Time, why, next string) {
+	if r.Status == StatusPaused {
+		r.PausedStop = &Stop{Why: why, Next: next}
+		r.pauseWords()
+		return
+	}
 	r.Status, r.Why, r.Next, r.StoppedAt, r.Reminded, r.WasStopped = StatusStopped, why, next, now, 0, true
 }
 
 func (r *Run) goTo(step Step, now time.Time) {
 	r.Step, r.Stage, r.Index, r.StepSince, r.Why, r.Next = step, 0, 0, now, "", ""
 	if step.Over() {
-		r.EndedAt, r.Status = now, StatusRunning
+		r.EndedAt, r.Status, r.PausedStop = now, StatusRunning, nil
+		r.stayLeftOut()
 	}
 }
 
@@ -485,8 +539,8 @@ func Apply(p Plan, current Run, in Input, now time.Time) (Run, error) {
 		if j := r.job(p.KeyHome, phaseKey); j != nil {
 			j.State = JobDone
 		}
-		r.Status = StatusRunning
 		r.goTo(StepAdd, now)
+		r.afterKeyHome(current)
 	case InputKeyFailed:
 		var j *Job
 		switch r.Step {
@@ -507,10 +561,14 @@ func Apply(p Plan, current Run, in Input, now time.Time) (Run, error) {
 			return current, nil
 		}
 		j.Closed = true
+		next := "correct it and retry, which starts over with a new key, or take the run back"
 		if len(r.Switched) > 0 {
-			r.Next = "take the run back, then renew again: a retry cannot help, because the renewal job that made this key has ended"
+			next = "take the run back, then renew again: a retry cannot help, because the renewal job that made this key has ended"
+		}
+		if r.PausedStop != nil {
+			r.PausedStop.Next = next
 		} else {
-			r.Next = "correct it and retry, which starts over with a new key, or take the run back"
+			r.Next = next
 		}
 	case InputRenewal:
 		if r.Step != StepKey || len(in.Renewal) == 0 {
@@ -528,7 +586,7 @@ func Apply(p Plan, current Run, in Input, now time.Time) (Run, error) {
 		j.State = JobDone
 		r.markSwitched(p.KeyHome)
 		r.keyHomeServes(p, j, now)
-		r.Status = StatusRunning
+		r.afterKeyHome(current)
 	case InputRevoked:
 		r.Revoked = true
 	case InputRetry:
@@ -541,7 +599,13 @@ func Apply(p Plan, current Run, in Input, now time.Time) (Run, error) {
 			}
 			if r.Step == StepSwitch {
 				// What was put beside the old certificate leaves first.
+				leftOut := slices.Clone(r.LeftOut)
 				r.takeBack(p, now)
+				// What takeBack counts in again is asked to undo, and no more.
+				for i := range leftOut {
+					leftOut[i].Undoing = leftOut[i].Undoing || r.mayBeChanged(leftOut[i].DestinationID)
+				}
+				r.LeftOut = leftOut
 				r.Rekey, r.Why = true, "starting over with a new key"
 				break
 			}
@@ -560,6 +624,7 @@ func Apply(p Plan, current Run, in Input, now time.Time) (Run, error) {
 	case InputTakeBack:
 		if r.Step == StepUndo && r.Rekey {
 			r.Rekey, r.Why = false, ""
+			r.LeftOut = slices.DeleteFunc(r.LeftOut, func(l LeftOutUnit) bool { return l.Undoing })
 			break
 		}
 		if r.Step == StepUndo {
@@ -573,12 +638,16 @@ func Apply(p Plan, current Run, in Input, now time.Time) (Run, error) {
 		if r.Status != StatusRunning {
 			return current, notNow("only a running run can be paused")
 		}
-		r.Status, r.Why, r.Next = StatusPaused, "paused by a person", "resume when you want it to go on"
+		r.Status, r.Why, r.Next = StatusPaused, whyPaused, nextPaused
 	case InputResume:
 		if r.Status != StatusPaused {
 			return current, notNow("only a paused run can be resumed")
 		}
 		r.Status, r.Why, r.Next = StatusRunning, "", ""
+		if held := r.PausedStop; held != nil {
+			r.PausedStop = nil
+			r.stop(now, held.Why, held.Next)
+		}
 	case InputOvertaken:
 		switch r.Step {
 		case StepCheck, StepKey:
@@ -835,10 +904,12 @@ func (r *Run) leaveOut(p Plan, in Input, now time.Time) error {
 	if slices.Contains(r.LeftOutUnits(in.DestinationID), in.UnitID) {
 		return notNow("this unit is left out already")
 	}
+	// One entry for one unit: what is said now takes the place of what was said.
+	r.LeftOut = slices.DeleteFunc(r.LeftOut, func(l LeftOutUnit) bool { return l.DestinationID == in.DestinationID && l.UnitID == in.UnitID })
 	r.LeftOut = append(r.LeftOut, LeftOutUnit{DestinationID: in.DestinationID, UnitID: in.UnitID, Name: name, Reason: in.Reason, At: now,
 		AfterTakeBack: r.Step == StepUndo})
 	resume := r.Status == StatusStopped
-	whole := r.leftOutWhole(in.DestinationID)
+	whole := r.LeftOutWhole(in.DestinationID)
 	for _, j := range r.Jobs {
 		if j.DestinationID != in.DestinationID || j.State == JobDone {
 			continue
@@ -851,13 +922,13 @@ func (r *Run) leaveOut(p Plan, in Input, now time.Time) error {
 		// Ask again without it, also where a job is queued that still names it.
 		r.want(j.DestinationID, j.Phase, now)
 	}
-	if resume {
-		for _, j := range r.Jobs {
-			if j.State == JobStopped {
-				return nil
-			}
-		}
+	if resume && !r.stoppedJob() {
 		r.Status, r.Why, r.Next = StatusRunning, "", ""
+	}
+	// What stopped beneath a pause may have been this unit.
+	if r.PausedStop != nil && !r.stoppedJob() {
+		r.PausedStop = nil
+		r.pauseWords()
 	}
 	return nil
 }
@@ -948,7 +1019,7 @@ func (r *Run) takeBack(p Plan, now time.Time) {
 		}
 	}
 	r.goTo(StepUndo, now)
-	r.Status = StatusRunning
+	r.Status, r.PausedStop = StatusRunning, nil
 }
 
 // keyJob is the job of the key home that the current step waits for.
@@ -979,8 +1050,22 @@ func (r *Run) startOver(p Plan, now time.Time) {
 			r.drop(key)
 		}
 	}
+	r.stayLeftOut()
+	for i := range r.LeftOut {
+		r.LeftOut[i].AfterTakeBack = false
+	}
 	r.New, r.Copied, r.Switched, r.Added, r.Probe, r.Rekey = nil, nil, nil, nil, nil, false
 	r.goTo(StepCheck, now)
+}
+
+// stayLeftOut leaves out again whatever a person left out of this run, also
+// what was asked to undo so that the run could start over.
+func (r *Run) stayLeftOut() {
+	for i := range r.LeftOut {
+		if r.LeftOut[i].Undoing {
+			r.LeftOut[i].Undoing, r.LeftOut[i].AfterTakeBack = false, false
+		}
+	}
 }
 
 // advance moves through every step whose work is complete.
@@ -995,7 +1080,7 @@ func (r *Run) advance(p Plan, now time.Time) {
 }
 
 func (r *Run) need(destination string, phase Phase, now time.Time) bool {
-	if r.leftOutWhole(destination) {
+	if r.LeftOutWhole(destination) {
 		return true
 	}
 	if j := r.job(destination, phase); j != nil {

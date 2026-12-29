@@ -181,6 +181,24 @@ func (s *Store) GetDeploymentTargetRevision(ctx context.Context, tenantID, targe
 	return d, err
 }
 
+// LastDeploymentTarget is GetDeploymentTarget, and for a deleted destination how it was last.
+// An identity keeps the ID of its destination, so a destination that is made again under the
+// same ID gets the identity's certificates.
+func (s *Store) LastDeploymentTarget(ctx context.Context, tenantID, id string) (DeploymentTarget, error) {
+	target, err := s.GetDeploymentTarget(ctx, tenantID, id)
+	if !IsNotFound(err) || !isUUIDText(id) {
+		return target, err
+	}
+	var revision string
+	if err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT revision_id FROM deployment_target_revisions
+			WHERE tenant_id = $1 AND target_id = $2 ORDER BY created_at DESC, revision_id DESC LIMIT 1`, tenantID, id).Scan(&revision)
+	}); err != nil {
+		return target, err
+	}
+	return s.GetDeploymentTargetRevision(ctx, tenantID, id, revision)
+}
+
 // PredecessorCertificate is the certificate the current one replaced.
 type PredecessorCertificate struct {
 	Serial      string

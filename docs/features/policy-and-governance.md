@@ -1818,6 +1818,7 @@ themselves.
 | Release a report or archive legal hold (`?reason=`) | Yes |
 | Change an audit feed that is on | Yes, every change except its name and a shorter interval |
 | Change a certificate profile that requires approval | Yes, as before |
+| Send a certificate to another place, or put it under another rule, when its rule asks for approval or a rule protects its name | Yes, also where the installation asks for nobody. See [what the approval protects](../guides/profile-authoring.md#what-the-approval-protects) |
 | Privileged-access templates and standing approvals | As before; regulated governance refuses a self-approval |
 | Retention periods | Set only in the server's configuration |
 | Single-operator mode | Not available in regulated governance |

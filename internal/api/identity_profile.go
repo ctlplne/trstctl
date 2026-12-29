@@ -83,9 +83,21 @@ func (a *API) changeIdentityProfile(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
+		why := "because the present profile or the deployment asks for approval."
+		if !review && identity.Status != string(orchestrator.StateRequested) {
+			// A renewal at its set time asks nobody for the names that the identity has. How long
+			// they last and what they are for would otherwise change without a second person.
+			sites, err := a.orch.ProtectedSites(ctx, tenantID, changeRequester(ctx), identity.ID)
+			if err != nil {
+				return 0, nil, err
+			}
+			if review = len(sites) > 0; review {
+				why = "because of the names on its certificate. " + sites[0].Why
+			}
+		}
 		if review {
 			resp.ChangeApprovalRequired = true
-			resp.Steps = append(resp.Steps, "Somebody else must approve this change before it applies, because the present profile or the deployment asks for approval.")
+			resp.Steps = append(resp.Steps, "Somebody else must approve this change before it applies, "+why)
 		}
 		if !req.Preview {
 			var use *store.OperationApprovalUse

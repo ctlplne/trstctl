@@ -223,7 +223,8 @@ func (authority DiscoveryDiagnosticAuthority) classifyDetail(detail string) stri
 		return detail
 	}
 	switch {
-	case detail == "owner_id names no owner in this tenant", detail == k8stls.IdentityOwnerMismatch, detail == k8stls.ListenerVerificationFailure:
+	case detail == "owner_id names no owner in this tenant", detail == k8stls.IdentityOwnerMismatch, detail == k8stls.ListenerVerificationFailure,
+		detail == k8stls.PlaceNeedsSecondPerson:
 		return detail
 	case strings.HasPrefix(detail, discoveryRelayCountMismatch):
 		return discoveryRelayCountMismatch + "; no findings imported; rerun discovery"

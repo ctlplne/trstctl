@@ -50,20 +50,6 @@ func (s *Store) RevokedButServedCertificate(ctx context.Context, tenantID, ident
 	return out, err == nil, err
 }
 
-// HasRenewalPredecessor reports whether a renewal of the identity has a certificate to
-// start from: the one in service, revoked or not, or else an active one that was issued
-// for its owner and name.
-func (s *Store) HasRenewalPredecessor(ctx context.Context, tenantID string, identity Identity) (bool, error) {
-	if _, deployed, err := s.LatestDeployedCertificateFingerprintForIdentity(ctx, tenantID, identity.ID); err != nil || deployed {
-		return deployed, err
-	}
-	if _, revoked, err := s.RevokedButServedCertificate(ctx, tenantID, identity.ID); err != nil || revoked {
-		return revoked, err
-	}
-	active, err := s.ListActiveIssuedCertificatesForIdentity(ctx, tenantID, identity.OwnerID, identity.Name)
-	return len(active) > 0, err
-}
-
 // ReplacedWhenRevoked reports whether a certificate revoked for this reason is replaced
 // where it is still served; see replacedWhenRevokedSQL.
 func ReplacedWhenRevoked(reason string) bool {

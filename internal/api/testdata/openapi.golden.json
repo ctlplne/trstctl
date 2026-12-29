@@ -13121,6 +13121,7 @@
               "redirect",
               "enable",
               "approve",
+              "change",
               "allow",
               "publish",
               "advance",
@@ -13129,7 +13130,6 @@
               "rotate",
               "revoke",
               "sign",
-              "change",
               "revoke_certificates",
               "revoke_identities",
               "hand_over_identities",
@@ -13232,6 +13232,7 @@
               "redirect",
               "enable",
               "approve",
+              "change",
               "allow",
               "publish",
               "advance",
@@ -13240,7 +13241,6 @@
               "rotate",
               "revoke",
               "sign",
-              "change",
               "revoke_certificates",
               "revoke_identities",
               "hand_over_identities",
@@ -57421,6 +57421,9 @@
                 "reason": {
                   "type": "string"
                 },
+                "undoing": {
+                  "type": "boolean"
+                },
                 "unit_id": {
                   "type": "string"
                 }
@@ -57710,6 +57713,9 @@
                       },
                       "reason": {
                         "type": "string"
+                      },
+                      "undoing": {
+                        "type": "boolean"
                       },
                       "unit_id": {
                         "type": "string"
@@ -67873,6 +67879,7 @@
               "redirect",
               "enable",
               "approve",
+              "change",
               "allow",
               "publish",
               "advance",
@@ -67881,7 +67888,6 @@
               "rotate",
               "revoke",
               "sign",
-              "change",
               "revoke_certificates",
               "revoke_identities",
               "hand_over_identities",
@@ -68050,6 +68056,7 @@
               "audit_feed",
               "cmdb_sync_instance",
               "ordered_rollout",
+              "deployment_target",
               "software_key_permission",
               "policy_release",
               "policy_rollout",
@@ -68158,6 +68165,9 @@
             "enable_key",
             "create_key",
             "exchange_key"
+          ],
+          "deployment_target": [
+            "change"
           ],
           "ephemeral": [
             "issue"

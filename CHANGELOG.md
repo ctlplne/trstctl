@@ -1476,8 +1476,12 @@ in the areas below.
 - A certificate rule that needs approval now protects the names it covers, whichever rule or way asks for them; renewals
   with the same names need no new approval. A renewal, a move to another CA and a move to a post-quantum key are asked
   about every name on the certificate that they replace, and a certificate that was only found, or issued for another
-  identity, gives no right to a name.
+  identity, gives no right to a name. A second person also decides before such a certificate goes to another place or
+  under another rule.
   Rules from before keep what they did and say which other ways are open.
+- A change set, or another cluster agent on a Kubernetes source, no longer sends the certificates of a destination to
+  another machine for somebody who may not issue certificates. It needs `identities:write` and `certs:issue`, as a direct
+  change of the destination does.
 - Where two people are required, switching on a sign-in whose groups give a role that decides or administers
   waits for a second person, and the other administrators are told.
 - A provider's work session can no longer make a deployment or privileged access target, a DNS provider, a

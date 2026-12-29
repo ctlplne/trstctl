@@ -719,8 +719,14 @@ func (a *API) saveOrderedRollout(ctx context.Context, tenantID, command string, 
 		return none, err
 	}
 	principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
+	// Each destination of the order gets the certificate and its key, so a rule that protects
+	// a name asks for the second person also where the installation does not.
+	protected, err := a.orch.ProtectedSites(ctx, tenantID, principal.Subject, draft.plan.IdentityID)
+	if err != nil {
+		return none, err
+	}
 	if err := a.decideGovernanceChange(ctx, tenantID, principal.Subject, command, governedChange{
-		Change: "ordered_rollout.save", ResourceKind: "ordered_rollout", Action: "approve", ResourceID: draft.plan.IdentityID,
+		Change: "ordered_rollout.save", ResourceKind: "ordered_rollout", Action: "approve", ResourceID: draft.plan.IdentityID, ByRule: len(protected) > 0,
 		// The request names this rollout and this command: an approval that was spent for one
 		// does not answer for the next one.
 		Name: draft.plan.Name, From: fmt.Sprintf("rollout:%s revision:%d %s", id, revision-1, command), Reason: req.Reason, Statement: draft.statement,
@@ -1043,7 +1049,7 @@ func orderedRolloutSchemas() map[string]*Schema {
 	runDestination := object(map[string]*Schema{"target_id": str(), "name": str(), "mode": str(), "phase": str(), "state": str(), "why": str()}, "target_id", "name", "mode")
 	unit := object(map[string]*Schema{"run_id": str(), "destination_id": str(), "unit_id": str(), "name": str(), "kind": str(), "version": str(),
 		"phase": str(), "state": str(), "active": list(str()), "why": str(), "next": str(), "seen_at": when()}, "destination_id", "unit_id", "state")
-	leftOut := object(map[string]*Schema{"destination_id": str(), "unit_id": str(), "name": str(), "reason": str(), "at": when(), "after_take_back": boolean()}, "destination_id", "unit_id")
+	leftOut := object(map[string]*Schema{"destination_id": str(), "unit_id": str(), "name": str(), "reason": str(), "at": when(), "after_take_back": boolean(), "undoing": boolean()}, "destination_id", "unit_id")
 	probe := object(map[string]*Schema{"from": str(), "to": str(), "server_name": str(), "fingerprint": str(), "at": when()})
 	keyCopy := object(map[string]*Schema{"run_id": str(), "destination_id": str(), "rollout_id": str(), "agent_id": str(), "fingerprint": str(),
 		"offer_sha256": str(), "sealed_sha256": str(), "made_at": when()}, "destination_id", "agent_id")

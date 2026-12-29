@@ -360,6 +360,13 @@ func (a *agentService) ClaimJobs(ctx context.Context, req *transport.ClaimJobsRe
 					return nil, status.Error(codes.Unavailable, "a job that nobody waits for cannot be taken back")
 				}
 			}
+			// A job that stays on the queue holds no lease: it would count against
+			// what this agent may hold, and keep the work that ends its wait away.
+			if verdict == orderedRolloutKeep {
+				if err := a.store.ReleaseAgentJobClaim(ctx, info.TenantID, job.IdempotencyKey, time.Now().Add(lease)); err != nil {
+					return nil, status.Error(codes.Unavailable, "a job that has to wait cannot be set back")
+				}
+			}
 			if verdict != orderedRolloutHandOut {
 				continue
 			}

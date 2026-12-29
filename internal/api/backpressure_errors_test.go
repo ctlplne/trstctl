@@ -4,6 +4,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -111,5 +113,22 @@ func TestHandlersKeepTheCauseOfTheErrorsTheyClassify(t *testing.T) {
 	(&API{}).writeError(response, errStatusFrom(http.StatusInternalServerError, busy))
 	if response.Code != http.StatusServiceUnavailable {
 		t.Fatalf("errStatusFrom around a busy store: status=%d, want 503", response.Code)
+	}
+}
+
+func TestDestinationApprovalDoesNotMaskStoreBackpressure(t *testing.T) {
+	refused := &orchestrator.PlaceUndecidedError{Destination: "internal-only-site"}
+	for _, tc := range []struct {
+		err  error
+		want int
+	}{{refused, http.StatusConflict}, {errors.Join(refused, store.ErrDatastoreBusy), http.StatusServiceUnavailable}} {
+		w := httptest.NewRecorder()
+		(&API{}).writeError(w, tc.err)
+		if w.Code != tc.want || strings.Contains(w.Body.String(), refused.Destination) {
+			t.Fatalf("approval response %d: %s", w.Code, w.Body)
+		}
+		if tc.want == http.StatusConflict && !strings.Contains(w.Body.String(), "place_needs_approval") {
+			t.Fatal("approval response lacks a machine-readable code")
+		}
 	}
 }

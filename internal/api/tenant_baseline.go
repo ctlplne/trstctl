@@ -778,12 +778,9 @@ func (a *API) baselineTargetStep(tenantID, scope string, x BaselineDeploymentTar
 					return "", "", err
 				}
 			}
-			if _, err := a.orch.UpsertDeploymentTarget(ctx, tenantID, store.DeploymentTarget{
+			return a.applyDestination(ctx, tenantID, current, store.DeploymentTarget{
 				ID: id, Name: req.Name, Type: req.Connector, Config: req.Config, Enabled: enabled, EnabledSet: true,
-			}); err != nil {
-				return "", "", err
-			}
-			return createdOrUpdated(current), "", nil
+			})
 		},
 	}
 }

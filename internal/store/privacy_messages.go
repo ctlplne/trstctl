@@ -45,7 +45,8 @@ var privacyMessageStatements = map[string]struct{ page, update string }{
 	},
 	"outbox.payload": {
 		page: `SELECT id::text, payload, split_part(destination, '.', 1) IN
-			('endpoint', 'connector', 'ca', 'external-ca', 'rollout', 'trust', 'migration', 'incident', 'inspection', 'vdec') FROM outbox
+			('endpoint', 'connector', 'ca', 'external-ca', 'rollout', 'trust', 'migration', 'incident', 'inspection', 'vdec',
+			 'discovery', 'revocation', 'pqc', 'ssh', 'adcs', 'licensed_crypto') FROM outbox
 			WHERE tenant_id = $1 AND ($2::text IS NULL OR id > $2::text::bigint) ORDER BY outbox.id LIMIT $3`,
 		update: `UPDATE outbox SET payload = $3 WHERE tenant_id = $1 AND id = $2::text::bigint`,
 	},

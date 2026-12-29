@@ -91,6 +91,10 @@ func (d *issuanceDispatcher) deliverKubernetesTLSResource(ctx context.Context, t
 			ID: targetID, Name: "k8s:" + f.Namespace + "/" + f.TLSSecretName, Type: relay.KubernetesSecretConnector,
 			Config: rawConfig, Enabled: true, EnabledSet: true,
 		})
+		var undecided *orchestrator.PlaceUndecidedError
+		if errors.As(err, &undecided) {
+			return kubernetesTLSNotDelivered, k8stls.PlaceNeedsSecondPerson, nil
+		}
 		if err != nil {
 			return "", "", err
 		}

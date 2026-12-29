@@ -1937,6 +1937,8 @@ func (o *Orchestrator) UpsertDeploymentTarget(ctx context.Context, tenantID stri
 	id := strings.TrimSpace(in.ID)
 	if id == "" {
 		id = uuid.NewString()
+	} else if err := o.requireDecidedSettings(ctx, tenantID, store.DeploymentTarget{ID: id, Type: in.Type, Config: in.Config}); err != nil {
+		return store.DeploymentTarget{}, err
 	}
 	enabled := in.Enabled
 	if !in.EnabledSet {
@@ -1988,6 +1990,9 @@ func (o *Orchestrator) BindIdentityDeploymentTarget(ctx context.Context, tenantI
 	}
 	if target.ID == "" || target.Type == "" || target.Name == "" {
 		return store.Identity{}, fmt.Errorf("orchestrator: deployment target requires id, connector, and name")
+	}
+	if err := o.requireDecidedBinding(ctx, tenantID, identityID, target); err != nil {
+		return store.Identity{}, err
 	}
 	payload, err := json.Marshal(projections.IdentityConnectorTargetBound{
 		IdentityID: identityID, TargetID: target.ID, Connector: target.Type, Target: target.Name, Route: deploymentRoute(target),

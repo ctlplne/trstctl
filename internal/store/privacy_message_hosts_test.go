@@ -47,3 +47,44 @@ func TestErasureOfAShortNameLeavesTheHostsOfAWaitingRenewal(t *testing.T) {
 		t.Errorf("the waiting job after the erasure: %s\nwant %s", after, want)
 	}
 }
+
+// The same holds for all other waiting work that machines read.
+func TestErasureOfAShortNameLeavesTheHostsOfAllWaitingWork(t *testing.T) {
+	s, ctx := newStore(t), t.Context()
+	if err := s.UpsertTenant(ctx, store.Tenant{TenantID: tenantA, Name: "Short names"}); err != nil {
+		t.Fatal(err)
+	}
+	const job = `{"target":"sam-dev","address":"sam-dev.example.test:443","names":["sam-dev.example.test"]}`
+	work := []string{"external-ca.issue", "connector.deploy", "discovery.run", "revocation.probe", "pqc.posture", "ssh.trust.apply", "adcs.revoke",
+		"licensed_crypto.migration.reissue", "rollout.step"}
+	if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		for _, destination := range work {
+			if _, err := tx.Exec(ctx, `INSERT INTO outbox (tenant_id, destination, payload, idempotency_key, status) VALUES ($1, $2, $3, $2, 'pending')`,
+				tenantA, destination, []byte(job)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	erasure, err := s.SelectPrivacySubjectErasure(ctx, tenantA, "sam")
+	if err != nil {
+		t.Fatal(err)
+	}
+	named := store.WithErasedSubject(ctx, "sam")
+	if err := s.WithTenant(named, tenantA, func(tx pgx.Tx) error { return s.ApplyPrivacySubjectErasedTx(named, tx, erasure) }); err != nil {
+		t.Fatal(err)
+	}
+	for _, destination := range work {
+		var after string
+		if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT convert_from(payload, 'UTF8') FROM outbox WHERE tenant_id = $1 AND idempotency_key = $2`, tenantA, destination).Scan(&after)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if after != job {
+			t.Errorf("%s: the erasure of the person sam changed a host's name: %s", destination, after)
+		}
+	}
+}

@@ -1006,6 +1006,15 @@ func (a *API) createDiscoverySource(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
+		// A source with the same name is replaced.
+		if stored, err := a.store.GetDiscoverySourceByName(ctx, tenantID, in.Name); err == nil {
+			err = requireClusterMoveAuthority(ctx, tenantID, stored, in)
+			if err != nil {
+				return 0, nil, err
+			}
+		} else if !store.IsNotFound(err) {
+			return 0, nil, err
+		}
 		src, err := a.orch.CreateDiscoverySource(ctx, tenantID, in)
 		if err != nil {
 			return 0, nil, discoverySourceWriteError(err)
@@ -1048,6 +1057,9 @@ func (a *API) updateDiscoverySource(w http.ResponseWriter, r *http.Request) {
 		}
 		in, err := a.admitDiscoverySource(ctx, r, tenantID, req)
 		if err != nil {
+			return 0, nil, err
+		}
+		if err := requireClusterMoveAuthority(ctx, tenantID, stored, in); err != nil {
 			return 0, nil, err
 		}
 		in.ID = stored.ID
@@ -1144,6 +1156,20 @@ func keepHiddenFields(was, now any) {
 			keepHiddenFields(w[i], n[i])
 		}
 	}
+}
+
+// requireClusterMoveAuthority holds another cluster agent of a Kubernetes TLS source to the
+// authority of a changed destination: the next renewal of each of its certificates goes there.
+func requireClusterMoveAuthority(ctx context.Context, tenantID string, stored, next store.DiscoverySource) error {
+	if stored.Kind != k8stls.SourceKind {
+		return nil
+	}
+	before, beforeErr := k8stls.DeliverySettings(stored.Config)
+	after, err := k8stls.DeliverySettings(next.Config)
+	if err != nil || beforeErr == nil && (before.ClusterAgentID == "" || strings.EqualFold(before.ClusterAgentID, after.ClusterAgentID)) {
+		return err
+	}
+	return requireTargetRepointAuthority(ctx, tenantID)
 }
 
 // admitDiscoverySource applies every check that saving a discovery source needs, for a new

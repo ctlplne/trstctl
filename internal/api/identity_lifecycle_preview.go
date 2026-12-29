@@ -516,9 +516,13 @@ func (a *API) nothingToRenew(ctx context.Context, tenantID string, identity stor
 	if identity.Kind != store.KindX509Certificate && identity.Kind != "x509" {
 		return "", nil
 	}
-	found, err := a.store.HasRenewalPredecessor(ctx, tenantID, identity)
-	if err != nil || found {
+	// The worker reads the same list, so that a renewal which is accepted has one to start from.
+	certificates, err := orchestrator.CertificatesToRenew(ctx, a.store, tenantID, identity)
+	if err != nil && !store.IsNotFound(err) {
 		return "", err
+	}
+	if len(certificates) > 0 {
+		return "", nil
 	}
 	return "This identity has no certificate to renew: none is active, and none is known to be in service. Authorize a new one for its destination: preview an endpoint binding with replace_identity_id set to this identity, or revoke and retire it.", nil
 }

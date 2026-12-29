@@ -44,6 +44,9 @@ type governedChange struct {
 	// Approvals is how many people decide it where the requester is no person; zero means
 	// the installation's number.
 	Approvals int
+	// ByRule says that a certificate rule asks for the second person, also where the
+	// installation does not.
+	ByRule bool
 }
 
 // governsChanges reports whether such a change needs a second person here.
@@ -59,7 +62,7 @@ func (a *API) decideGovernanceChange(ctx context.Context, tenantID, requester, c
 	record := projections.GovernanceChangeAuthorized{Change: change.Change, ResourceID: change.ResourceID,
 		Reason: strings.TrimSpace(change.Reason), Statement: change.Statement,
 		CommandDigest: crypto.SHA256Hex([]byte(tenantID + "\x00" + requester + "\x00" + command))}
-	if !a.governsChanges() {
+	if !change.ByRule && !a.governsChanges() {
 		return a.orch.RecordGovernanceChange(ctx, tenantID, record)
 	}
 	if record.Reason == "" {

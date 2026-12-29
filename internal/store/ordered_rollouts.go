@@ -345,6 +345,17 @@ func (s *Store) ParkAgentJob(ctx context.Context, tenantID, idempotencyKey strin
 	})
 }
 
+// ReleaseAgentJobClaim gives a claimed job back to the queue, to be offered
+// again from notBefore.
+func (s *Store) ReleaseAgentJobClaim(ctx context.Context, tenantID, idempotencyKey string, notBefore time.Time) error {
+	return s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE outbox SET claimed_by_agent_id = NULL, claim_expires_at = NULL, agent_next_attempt_at = $3
+			WHERE tenant_id = $1 AND idempotency_key = $2 AND status = 'pending' AND claim_completed_at IS NULL`,
+			tenantID, idempotencyKey, notBefore.UTC())
+		return err
+	})
+}
+
 // ReleaseParkedAgentJob offers a parked job again and says whether there is one
 // that is still open.
 func (s *Store) ReleaseParkedAgentJob(ctx context.Context, tenantID, idempotencyKey string) (bool, error) {

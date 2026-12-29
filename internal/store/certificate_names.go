@@ -33,14 +33,24 @@ const maxCertificatesOfIdentity = 100
 // certificate prove nothing: whoever makes an identity writes both. also holds certificate IDs.
 func (s *Store) CertificatesIssuedForIdentity(ctx context.Context, tenantID, identityID string, also ...string) ([]Certificate, error) {
 	also = slices.DeleteFunc(slices.Clone(also), func(id string) bool { return id == "" })
+	return s.certificatesIssuedForIdentity(ctx, tenantID, identityID, false, also)
+}
+
+// EveryCertificateIssuedForIdentity is CertificatesIssuedForIdentity for every state: a
+// certificate that ended or was revoked can still be the one that a renewal replaces.
+func (s *Store) EveryCertificateIssuedForIdentity(ctx context.Context, tenantID, identityID string) ([]Certificate, error) {
+	return s.certificatesIssuedForIdentity(ctx, tenantID, identityID, true, nil)
+}
+
+func (s *Store) certificatesIssuedForIdentity(ctx context.Context, tenantID, identityID string, everyState bool, also []string) ([]Certificate, error) {
 	var out []Certificate
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		if err := agentCSRRefsForIdentityTx(ctx, tx, tenantID, identityID); err != nil {
 			return err
 		}
 		rows, err := tx.Query(ctx, certificatesOfIdentitySQL+` SELECT `+certificateColumns+` FROM certificates
-			WHERE tenant_id=$1 AND id IN (SELECT bound.id FROM bound) AND (status='active' OR id=ANY($3::uuid[]))
-			ORDER BY id=ANY($3::uuid[]) DESC, created_at DESC, id DESC LIMIT $4`, tenantID, identityID, append([]string{}, also...), maxCertificatesOfIdentity)
+			WHERE tenant_id=$1 AND id IN (SELECT bound.id FROM bound) AND ($5 OR status='active' OR id=ANY($3::uuid[]))
+			ORDER BY id=ANY($3::uuid[]) DESC, created_at DESC, id DESC LIMIT $4`, tenantID, identityID, append([]string{}, also...), maxCertificatesOfIdentity, everyState)
 		if err != nil {
 			return err
 		}

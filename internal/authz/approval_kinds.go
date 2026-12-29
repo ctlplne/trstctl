@@ -108,6 +108,8 @@ var approvalOperations = []ApprovalOperation{
 	{"cmdb_sync_instance", []string{"enable"}, ApprovalAccessChanges},
 	// The order in which a renewed certificate and copies of its key reach destinations.
 	{"ordered_rollout", []string{"approve"}, ApprovalCertificates},
+	// Where the next certificates of a destination go, when a rule asks a second person for them.
+	{"deployment_target", []string{"change"}, ApprovalCertificates},
 	// Letting a renewal replace a key whose place a device does not tell.
 	{"software_key_permission", []string{"allow"}, ApprovalCertificates},
 	// Rules that other installations are asked to apply.

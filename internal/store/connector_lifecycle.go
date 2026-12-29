@@ -1173,7 +1173,8 @@ func (s *Store) ConnectorRollbackProjectionNeedsRebuild(ctx context.Context) (bo
 
 // IdentityIDsBoundToDeploymentTarget lists the active X.509 identities whose
 // endpoint binding names this deployment target (A46). Requested identities
-// are not bound yet; retired and revoked ones no longer are.
+// are not bound yet; retired and revoked ones no longer are. The list is whole: a rule that
+// protects one of them decides about the destination.
 func (s *Store) IdentityIDsBoundToDeploymentTarget(ctx context.Context, tenantID, targetID string) ([]string, error) {
 	if strings.TrimSpace(targetID) == "" {
 		return nil, nil
@@ -1182,9 +1183,9 @@ func (s *Store) IdentityIDsBoundToDeploymentTarget(ctx context.Context, tenantID
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT id::text FROM identities
 			WHERE tenant_id = $1 AND kind IN ('x509_certificate', 'x509')
-			  AND attributes->>'deployment_target_id' = $2
+			  AND lower(btrim(attributes->>'deployment_target_id')) = lower(btrim($2))
 			  AND status IN ('issued', 'deployed', 'renewing', 'renewal_failed')
-			ORDER BY created_at, id LIMIT 50`, tenantID, targetID)
+			ORDER BY created_at, id`, tenantID, targetID)
 		if err != nil {
 			return err
 		}

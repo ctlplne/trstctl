@@ -36,6 +36,7 @@ type TargetKeyStorage struct {
 	// Object is the object that a permission is for, as the settings name it
 	// now, and empty where every work of the destination changes the same place.
 	Object string
+	place  string
 }
 
 // SoftwareKeyAllowed reports whether a permission is in effect.
@@ -52,6 +53,13 @@ var keyAddressFields = []string{"endpoint", "peer_endpoint", "client_ssl_profile
 // that changes this object.
 func (s TargetKeyStorage) SoftwareKeyAllowedFor(object string) bool {
 	return s.SoftwareKeyAllowed() && (s.Object == "" || s.Object == strings.TrimSpace(object))
+}
+
+// SameKeyPlace reports whether work made with these settings changes what the
+// destination's settings name now. A permission is given for what they name now,
+// and does not count for work that was made for another device or profile.
+func (s TargetKeyStorage) SameKeyPlace(connectorName string, config json.RawMessage) bool {
+	return s.place != "" && s.place == KeyAddressDigest(connectorName, config)
 }
 
 // TargetKeyAddress is keyAddress of a destination.
@@ -112,6 +120,7 @@ func (s *Store) TargetKeyStorage(ctx context.Context, tenantID, targetID string)
 		return out, err
 	}
 	out.Object = connector.PermissionObject(connectorName, config, targetName)
+	out.place = KeyAddressDigest(connectorName, config)
 	if storage != "" && readAt != nil {
 		reading.Storage = connector.KeyStorage(storage)
 		out.Reading, out.ReadAt = &reading, *readAt
