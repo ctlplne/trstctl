@@ -1746,7 +1746,7 @@ not this file.
 | `internal/server/pam_served_test.go:755` | bounded fixture/corpus value packing inside a test (CWE-190) |
 | `internal/server/protocol_mounts.go:1165` | DER lengths of certificates/keys are orders of magnitude under the uint32 bound (CWE-190) |
 | `internal/server/protocol_mounts.go:1167` | DER lengths of certificates/keys are orders of magnitude under the uint32 bound (CWE-190) |
-| `internal/server/protocol_ra.go:606` | certificate, key and handle lengths are far below the uint32 bound (CWE-190) |
+| `internal/server/protocol_ra.go:631` | certificate, key and handle lengths are far below the uint32 bound (CWE-190) |
 | `internal/server/recovery_projection_factory_test.go:178` | event test sequence is PostgreSQL bigint-bounded. |
 | `internal/server/restore_outbox_pairs.go:105` | positive int64 is representable. |
 | `internal/server/restore_outbox_pairs.go:109` | positive int64 is representable. |
@@ -2656,8 +2656,8 @@ not this file.
 | `internal/server/pam_discovery_ad_served_test.go:47` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/pam_discovery_import_served_test.go:34` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/pam_discovery_served_test.go:72` | test executes a fixed local tool or fixture it built itself (CWE-78) |
-| `internal/server/pam_gateway_aws_console_served_test.go:35` | fixed local tool and already-approved fixture image (CWE-78) |
-| `internal/server/pam_gateway_aws_console_served_test.go:168` | stock curl is confined to owned loopback gateway/federation fixtures; private body travels on stdin (CWE-78) |
+| `internal/server/pam_gateway_aws_console_served_test.go:63` | fixed local tool and already-approved fixture image (CWE-78) |
+| `internal/server/pam_gateway_aws_console_served_test.go:199` | stock curl is confined to owned loopback gateway/federation fixtures; private body travels on stdin (CWE-78) |
 | `internal/server/pam_gateway_aws_served_test.go:67` | pinned local fixture image, fixed script, host-owned credentials file (CWE-78) |
 | `internal/server/pam_gateway_aws_served_test.go:73` | fixed docker tool, test-owned container and CLI-written credentials file (CWE-78) |
 | `internal/server/pam_gateway_aws_served_test.go:126` | fixed local Docker tool and approved fixture image (CWE-78) |
@@ -3890,8 +3890,8 @@ not this file.
 | `internal/server/protect_correct102_guard_test.go:122` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `internal/server/protocol_mounts.go:1018` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/server/protocol_mounts.go:1118` | operator-configured local file path from deployment config (CWE-22) |
-| `internal/server/protocol_ra.go:419` | sibling of the operator-configured RA key file (CWE-22) |
-| `internal/server/protocol_ra.go:559` | operator-configured local file path from deployment config (CWE-22) |
+| `internal/server/protocol_ra.go:428` | sibling of the operator-configured RA key file (CWE-22) |
+| `internal/server/protocol_ra.go:584` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/server/protocols_served_spiffe_ssh_test.go:615` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/server/protocols_served_stock_clients_test.go:240` | test reads its own tempdir fixture (CWE-22) |
 | `internal/server/protocols_served_stock_clients_test.go:244` | test reads its own tempdir fixture (CWE-22) |
@@ -4553,7 +4553,7 @@ not this file.
 | `internal/server/pam_command_mongo_served_test.go:71` | stock Mongo shell against this test's owned tunnel (CWE-78) |
 | `internal/server/pam_command_mysql_served_test.go:66` | stock client against this test's owned tunnel (CWE-78) |
 | `internal/server/pam_command_redis_served_test.go:58` | stock Redis client against this test's owned tunnel (CWE-78) |
-| `internal/server/pam_gateway_aws_console_served_test.go:168` | stock curl is confined to owned loopback gateway/federation fixtures; private body travels on stdin (CWE-78) |
+| `internal/server/pam_gateway_aws_console_served_test.go:199` | stock curl is confined to owned loopback gateway/federation fixtures; private body travels on stdin (CWE-78) |
 | `internal/server/pam_gateway_aws_served_test.go:67` | pinned local fixture image, fixed script, host-owned credentials file (CWE-78) |
 | `internal/server/pam_gateway_azure_served_test.go:89` | stock curl uses only the test-owned credential-free gateway tunnel (CWE-78) |
 | `internal/server/pam_gateway_clickhouse_served_test.go:143` | the stock curl against the test's own tunnel (CWE-78) |
