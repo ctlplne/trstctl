@@ -94,12 +94,17 @@ func TestNothingFreeIsCalledLicensed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Every sentence uses the same set of license claims.
+	claims := make([]*regexp.Regexp, len(freeSubjects))
+	for i, free := range freeSubjects {
+		claims[i] = claimsLicense(free.subject)
+	}
 	sentences := regexp.MustCompile(`[.!?]["')]?\s+|\n\s*\n|\n[-*|#]|",\n`)
 	for _, file := range repotree.Trees(t, files...) {
 		for _, sentence := range sentences.Split(read(t, file), -1) {
 			sentence = strings.Join(strings.Fields(sentence), " ")
-			for _, free := range freeSubjects {
-				claim := claimsLicense(free.subject).FindString(sentence)
+			for i, free := range freeSubjects {
+				claim := claims[i].FindString(sentence)
 				if claim == "" || (free.except != "" && regexp.MustCompile(`(?i)`+free.except).MatchString(sentence)) {
 					continue
 				}
