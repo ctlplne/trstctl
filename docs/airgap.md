@@ -55,8 +55,8 @@ outbound dependency explicit and auditable.
 On a connected build host, verify the release image first, then build the bundle:
 
 ```bash
-export VERSION=v0.7.6
-export IMAGE=ghcr.io/ctlplne/trstctl:v0.7.6
+export VERSION=v0.7.7
+export IMAGE=ghcr.io/ctlplne/trstctl:v0.7.7
 export PLATFORM=linux/amd64 # or linux/arm64; match the disconnected nodes
 
 scripts/verify-image.sh "$IMAGE"   # last line: verified: <repository>@sha256:<digest>
@@ -108,9 +108,9 @@ Move both the archive and `.sha256` file into the disconnected environment and
 verify them there:
 
 ```bash
-shasum -a 256 -c trstctl-0.7.6-linux-amd64-airgap.tar.gz.sha256
-tar -xzf trstctl-0.7.6-linux-amd64-airgap.tar.gz
-cd trstctl-0.7.6-linux-amd64-airgap
+shasum -a 256 -c trstctl-0.7.7-linux-amd64-airgap.tar.gz.sha256
+tar -xzf trstctl-0.7.7-linux-amd64-airgap.tar.gz
+cd trstctl-0.7.7-linux-amd64-airgap
 shasum -a 256 -c CHECKSUMS.txt
 cat images/trstctl-image.platform # must match the disconnected nodes
 ```
@@ -143,8 +143,8 @@ Load the image into the offline registry or directly onto each node:
 
 ```bash
 docker load -i images/trstctl-image.tar
-docker tag "$(cat images/trstctl-image.ref)" registry.airgap.local/trstctl:v0.7.6
-docker push registry.airgap.local/trstctl:v0.7.6
+docker tag "$(cat images/trstctl-image.ref)" registry.airgap.local/trstctl:v0.7.7
+docker push registry.airgap.local/trstctl:v0.7.7
 ```
 
 Install the separately transferred CLI for the operator host. This example
@@ -153,7 +153,7 @@ The full source commit in its manifest must match both executable versions:
 
 ```bash
 cli_dir=../cli-assets
-version=0.7.6
+version=0.7.7
 platform=linux_amd64
 archive="trstctl-cli_${version}_${platform}.tar.gz"
 manifest="trstctl-cli_${version}_manifest.json"
@@ -190,7 +190,7 @@ helm upgrade --install trstctl charts/trstctl \
   --namespace trstctl --create-namespace \
   -f manifests/values-airgap.yaml \
   --set image.repository=registry.airgap.local/trstctl \
-  --set image.tag=v0.7.6 \
+  --set image.tag=v0.7.7 \
   --set postgres.dsn='postgres://user:pass@pg.internal:5432/trstctl?sslmode=require' \
   --set nats.url='tls://nats.internal:4222' \
   --set nats.existingSecret=trstctl-nats \
@@ -281,7 +281,7 @@ Before opening the service to users, prove the no-phone-home posture:
    ```bash
    helm template trstctl charts/trstctl -f manifests/values-airgap.yaml \
      --set image.repository=registry.airgap.local/trstctl \
-     --set image.tag=v0.7.6 \
+     --set image.tag=v0.7.7 \
      --set postgres.dsn='postgres://user:pass@pg.internal:5432/trstctl?sslmode=require' \
      --set nats.url='tls://nats.internal:4222' \
      --set nats.existingSecret=trstctl-nats \

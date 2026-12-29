@@ -16,6 +16,10 @@ PROGRAMS = {"trstctl", "trstctl-agent", "trstctl-cli", "trstctl-signer"}
 # Every archive carries these beside the programs; LICENSE.ee when they hold paid code.
 LEGAL = {"licenses/LICENSE", "licenses/NOTICE", "licenses/SOURCE.txt", "licenses/THIRD_PARTY_NOTICES.txt"}
 OPTIONAL_LEGAL = {"licenses/LICENSE.ee"}
+EXAMPLE_SOURCE = Path(__file__).resolve().parents[2] / "examples" / "connector-module"
+EXAMPLE = {f"connector-example/{name}" for name in (
+    "example-appliance.manifest.json", "example-appliance.wasm", "main.go",
+    "manifest.schema.json", "stand-in.py")}
 
 
 def digest(stream, copy_to=None):
@@ -33,9 +37,22 @@ def archive_hashes(archive, platform, builds=None):
     system, arch = platform.split("_")
     hashes = {}
     legal = set()
+    examples = set()
     with tarfile.open(archive, "r:gz") as tar:
         for member in tar:
             name = member.name
+            # Syft inventories the four native binaries. Bind the connector
+            # example separately to the files in the checked-out release tag.
+            if name in EXAMPLE:
+                source = EXAMPLE_SOURCE / Path(name).name
+                if (name in examples or not member.isfile() or member.mode != 0o644
+                        or member.size == 0 or member.size != source.stat().st_size):
+                    raise ValueError(f"Unexpected standalone archive member {name}")
+                with tar.extractfile(member) as stream, source.open("rb") as expected:
+                    if digest(stream) != digest(expected):
+                        raise ValueError(f"Standalone example differs from source: {name}")
+                examples.add(name)
+                continue
             if name in LEGAL | OPTIONAL_LEGAL:
                 if name in legal or not member.isfile() or member.mode != 0o644 or member.size == 0:
                     raise ValueError(f"Unexpected standalone archive member {name}")
@@ -74,6 +91,8 @@ def archive_hashes(archive, platform, builds=None):
         raise ValueError("Incomplete standalone archive")
     if LEGAL - legal:
         raise ValueError(f"Standalone archive lacks {sorted(LEGAL - legal)}")
+    if EXAMPLE - examples:
+        raise ValueError(f"Standalone archive lacks {sorted(EXAMPLE - examples)}")
     return hashes
 
 

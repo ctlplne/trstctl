@@ -28,13 +28,13 @@ import http.server
 import json
 import os
 import re
+import runpy
 import shutil
 import signal
 import socket
 import ssl
 import subprocess
 import sys
-import tarfile
 import tempfile
 import textwrap
 import threading
@@ -276,14 +276,24 @@ class Rehearsal:
         prefix = f"trstctl_{self.version}_{platform}"
         self.sh(f'python3 scripts/release/standalone-bundle.py {self.tag} {platform} dist/standalone')
         folder = self.clone / "dist/standalone"
-        with tarfile.open(folder / f"{prefix}.tar.gz") as archive:
-            names = [n for n in ("trstctl", "trstctl-signer", "trstctl-agent", "trstctl-cli")
-                     if n in archive.getnames()]
-        # A stand-in for Syft's inventory: the installer wants the file there.
-        inventory = {"bomFormat": "CycloneDX", "specVersion": "1.5",
-                     "metadata": {"component": {"name": "trstctl", "version": self.tag}},
-                     "components": [{"type": "application", "name": n} for n in names]}
-        (folder / f"{prefix}.cdx.json").write_text(json.dumps(inventory) + "\n")
+        # Always apply the release archive checks, even on a host without Syft.
+        checker = runpy.run_path(str(self.clone / "scripts/release/standalone-inventory.py"))
+        names = checker["archive_hashes"](folder / f"{prefix}.tar.gz", platform)
+        if shutil.which("syft", path=self.env["PATH"]):
+            with tempfile.TemporaryDirectory(dir=self.work / "tmp") as tmp:
+                self.sh('mkdir "$SCAN"\n'
+                        'tar -xzf "dist/standalone/$PREFIX.tar.gz" -C "$SCAN"\n'
+                        'syft scan "dir:$SCAN" -o cyclonedx-json > "dist/standalone/$PREFIX.cdx.json"\n'
+                        'cd dist/standalone\n'
+                        'python3 ../../scripts/release/standalone-inventory.py "$TAG" "$PLATFORM" "$COMMIT" "$PREFIX"',
+                        SCAN=str(Path(tmp) / "standalone-inventory"), SYFT_CHECK_FOR_APP_UPDATE="false",
+                        TAG=self.tag, PLATFORM=platform, COMMIT=self.commit, PREFIX=prefix)
+        else:
+            self.notes.append("Syft unavailable. The installer used a stand-in inventory after archive validation.")
+            inventory = {"bomFormat": "CycloneDX", "specVersion": "1.5",
+                         "metadata": {"component": {"name": "trstctl", "version": self.tag}},
+                         "components": [{"type": "application", "name": n} for n in names]}
+            (folder / f"{prefix}.cdx.json").write_text(json.dumps(inventory) + "\n")
         (folder / f"{prefix}_SHA256SUMS").write_text("".join(
             f"{sha256(folder / name)}  {name}\n" for name in (f"{prefix}.tar.gz", f"{prefix}.cdx.json")))
         self.sh('python3 scripts/release/intel-macos-verifier.py dist/standalone')

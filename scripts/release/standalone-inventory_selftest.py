@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import tarfile
 import tempfile
@@ -25,6 +26,7 @@ assert 'echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"' in job
 assert script.index("standalone-inventory.py") < script.index("shasum -a 256")
 
 programs = ["trstctl", "trstctl-agent", "trstctl-cli", "trstctl-signer"]
+bundle = runpy.run_path(str(repo / "scripts/release/standalone-bundle.py"))
 commit = "abc01234" * 5
 tag = "v1.2.3-beta.1"
 platforms = re.findall(r" - platform: ([a-z0-9_]+)", job)
@@ -64,6 +66,27 @@ cat "build-$program.json"
         lib = library("example.org/dependency", "v1.0.2", "h1:abc", "trstctl", "lib")
         components = [lib]
         with tarfile.open(archive, "w:gz") as tar:
+            # Use the packager's real file list. A new payload must also pass the
+            # independent checks in the release job before it can be signed.
+            for name in bundle["EXAMPLE"]:
+                data = (bundle["EXAMPLE_SOURCE"] / Path(name).name).read_bytes()
+                entry = tarfile.TarInfo(name)
+                entry.mode = 0o644
+                if name.endswith(".wasm"):
+                    if fault == "missing example":
+                        continue
+                    if fault == "altered example":
+                        data = bytes([data[0] ^ 1]) + data[1:]
+                    if fault == "executable example":
+                        entry.mode = 0o755
+                    if fault == "linked example":
+                        entry.type, entry.linkname, data = tarfile.SYMTYPE, "trstctl", b""
+                entry.size = len(data)
+                tar.addfile(entry, io.BytesIO(data))
+                if name.endswith(".wasm") and fault in ("duplicate example", "extra example"):
+                    if fault == "extra example":
+                        entry.name = "connector-example/extra.wasm"
+                    tar.addfile(entry, io.BytesIO(data))
             for name in () if fault == "no license files" else ("LICENSE", "NOTICE", "SOURCE.txt", "THIRD_PARTY_NOTICES.txt"):
                 entry = tarfile.TarInfo("licenses/" + name)
                 entry.size, entry.mode = len(name), 0o644
@@ -187,11 +210,12 @@ for target in platforms:
     run(target, relative=True)
 for problem in ("wrong binary", "wrong architecture", "missing module", "duplicate file",
                 "wrong source", "wrong version", "wrong tag", "no dependencies", "mislabeled archive", "invalid commit",
-                  "no license files"):
+                "no license files", "missing example", "altered example", "executable example",
+                "linked example", "duplicate example", "extra example"):
     run("linux_amd64", problem)
 for problem in ("omit dependency", "dependency version", "dependency location", "dependency checksum",
                 "duplicate dependency", "upstream instead of replacement", "old module instead of replacement",
                 "missing stdlib", "repeated checksum", "unknown module", "wrong command",
                 "missing reader", "wrong stdlib", "mixed file paths", "foreign directory", "unexpected nested path"):
     run("darwin_arm64", problem)
-print("Standalone SBOM verified for two Syft path formats on four release platforms and 26 rejected inputs.")
+print("Standalone SBOM verified for two Syft path formats on four release platforms and 32 rejected inputs.")

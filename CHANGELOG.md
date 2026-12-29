@@ -1,6 +1,10 @@
 ## [Unreleased]
 
-## [0.7.6] - 2026-12-29
+## [0.7.7] - 2026-12-29
+
+This alpha upgrades 0.7.5 directly. The v0.7.6 tag has no published downloads.
+The standalone package check now compares all five connector example files
+with the tagged source before signing. See the [upgrade and rollback steps](docs/release-notes/0.7.7.md#upgrade-from-075).
 
 ### Highlights
 
@@ -16,13 +20,13 @@
 - **Back up and restore on Kubernetes and Compose**, and a production installation from beginning to end. [A production installation](docs/production.md).
 - **Large estates work:** the console counts the whole inventory, and issuing and revoking cost the same after a million certificates as after the first. [Capacity](docs/performance-capacity.md).
 - **An assistant answers everyday questions** with about 40 tools and its own restricted key. [Connect an AI assistant](docs/guides/connect-an-assistant.md).
-- **New Enterprise features**, among them central policy, recurring access reviews, cases for privileged access, one CBOM across several installations, ServiceNow sync, several AD forests and keys in a BIG-IP's HSM. [What needs a license](docs/release-notes/0.7.6.md#features-that-need-a-license-now).
+- **New Enterprise features**, among them central policy, recurring access reviews, cases for privileged access, one CBOM across several installations, ServiceNow sync, several AD forests and keys in a BIG-IP's HSM. [What needs a license](docs/release-notes/0.7.7.md#features-that-need-a-license-now).
 - **Providers take on a customer without a restart**, and their staff work in a customer's workspace under their own names. [Operate as a provider](docs/journeys/operate-as-a-provider.md).
 - **Sign releases from start to verified file**, with or without a transparency log. [Sign a release](docs/guides/sign-a-release.md).
 
 ### Before you upgrade
 
-What to do or decide before, or right after, going from 0.7.5 to 0.7.6. Read [what behaves
+What to do or decide before, or right after, going from 0.7.5 to 0.7.7. Read [what behaves
 differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-075) first. The reasons are
 in the areas below.
 
@@ -77,7 +81,7 @@ in the areas below.
 - **A privileged session through a gateway needs a place for its recording**, or
   `pam.gateway_recording: optional`. `trstctl --check-config` tells you. [Upgrade notes](docs/runbooks/upgrade-rollback.md#appliances-the-gateway-and-clouds).
 - **Some features need a license now.** Read [what
-  changes](docs/release-notes/0.7.6.md#features-that-need-a-license-now). [Upgrade
+  changes](docs/release-notes/0.7.7.md#features-that-need-a-license-now). [Upgrade
   notes](docs/runbooks/upgrade-rollback.md#licenses-and-the-provider-edition).
 - **Upgrade revocation relays that keep the list of a root CA** together with the control plane.
   An older relay refuses the new list. [Upgrade notes](docs/runbooks/upgrade-rollback.md#revocation-relays-that-keep-the-list-of-a-root).
@@ -9550,7 +9554,17 @@ and still gate the spaces IA.*
 ## [0.1] - 2026-05-31
 - Initial tagged development milestone.
 
-[Unreleased]: https://github.com/ctlplne/trstctl/compare/v0.5.4...HEAD
+# Tags without a published release
+
+## [0.7.6] - 2026-12-29
+
+The [standalone package check](https://github.com/ctlplne/trstctl/actions/runs/52584079727)
+rejected the bundled connector example before publication. The tag remains for
+reproducibility. Use the 0.7.7 alpha for installation or upgrade from 0.7.5.
+
+[Unreleased]: https://github.com/ctlplne/trstctl/compare/v0.7.7...HEAD
+[0.7.7]: https://github.com/ctlplne/trstctl/releases/tag/v0.7.7
+[0.7.6]: https://github.com/ctlplne/trstctl/tree/v0.7.6
 [0.6.3]: https://github.com/ctlplne/trstctl/releases/tag/v0.6.3
 [0.7.0]: https://github.com/ctlplne/trstctl/releases/tag/v0.7.0
 [0.6.0]: https://github.com/ctlplne/trstctl/releases/tag/v0.6.0
