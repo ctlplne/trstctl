@@ -2145,7 +2145,7 @@ not this file.
 | Location | Reason |
 |---|---|
 | `internal/connector/a10/a10test/a10test.go:245` | limited in the line above (CWE-400) |
-| `internal/connector/paloalto/paloaltotest/paloaltotest.go:604` | limited in the line above (CWE-400) |
+| `internal/connector/paloalto/paloaltotest/paloaltotest.go:608` | limited in the line above (CWE-400) |
 
 ### G122 — CWE-367 Time-of-check time-of-use race (walk callback) (34 sites)
 
@@ -4952,7 +4952,7 @@ not this file.
 | `internal/ca/letsencrypt/acmefake/acmefake.go:675` | test-support package compiled only into test binaries (CWE-79) |
 | `internal/connector/fortigate/fortigatetest/fortigatetest.go:296` | test-support package compiled only into test binaries (CWE-79) |
 | `internal/connector/fortigate/fortigatetest/fortigatetest.go:357` | test-support package compiled only into test binaries (CWE-79) |
-| `internal/connector/paloalto/paloaltotest/paloaltotest.go:1302` | XML for a program, in a stand-in for tests (CWE-79) |
+| `internal/connector/paloalto/paloaltotest/paloaltotest.go:1311` | XML for a program, in a stand-in for tests (CWE-79) |
 | `internal/dns/akamai/akamai_test.go:139` | test writes fixture bytes to its own recorder/local server (CWE-79) |
 | `internal/dns/route53/r53test/r53test.go:180` | a stand-in answers the test's own client with XML (CWE-79) |
 | `internal/dynsecret/access_test.go:83` | test writes fixture bytes to its own local server (CWE-79) |
@@ -4997,8 +4997,8 @@ not this file.
 
 | Location | Reason |
 |---|---|
-| `internal/connector/paloalto/paloaltotest/paloaltotest.go:958` | a fixed structure, in a stand-in for tests (CWE-502) |
-| `internal/connector/paloalto/paloaltotest/paloaltotest.go:1177` | test double: the op command decodes into a fixed struct, and encoding/xml resolves no external entities (CWE-502) |
+| `internal/connector/paloalto/paloaltotest/paloaltotest.go:962` | a fixed structure, in a stand-in for tests (CWE-502) |
+| `internal/connector/paloalto/paloaltotest/paloaltotest.go:1186` | test double: the op command decodes into a fixed struct, and encoding/xml resolves no external entities (CWE-502) |
 | `internal/connector/paloalto/paloaltotest/tree.go:146` | read token by token, in a stand-in for tests (CWE-502) |
 
 ### G710 — CWE-601 Open redirect (taint) (9 sites)

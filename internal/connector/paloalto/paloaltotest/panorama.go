@@ -190,9 +190,10 @@ func (s *Server) pushByHand(only string) error {
 	defer s.mu.Unlock()
 	s.settle()
 	j := &job{id: len(s.jobs) + 1, kind: "CommitAll", admin: Administrator, push: &pushOrder{serials: slices.Clone(s.panorama.order), only: only},
-		readyAt: s.clock(), done: true, finished: s.now()}
+		readyAt: s.clock()}
 	s.jobs = append(s.jobs, j)
 	s.runPush(j)
+	j.done, j.finished = true, s.now()
 	for _, result := range j.results {
 		if result.result != "OK" {
 			return errors.New(result.serial + ": " + result.detail)
@@ -572,6 +573,7 @@ func (s *Server) materialize(serial string, device *managed, view *node) error {
 	if err := fw.validatePushed(next); err != nil {
 		return err
 	}
+	fw.selecting.Wait()
 	fw.active = next
 	return nil
 }

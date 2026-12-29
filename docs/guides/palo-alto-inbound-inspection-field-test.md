@@ -50,6 +50,20 @@ Only if it applies: a rule with a key on the firewall (18: run a renewal with th
 PAN-OS 12.1.2 or later (22: read the field names of one log entry); older than 10.0 (23: query the traffic
 log for `flags`).
 
+## Check connections that span a commit
+
+In the lab, keep opening TLS connections throughout renewal. Include a client
+that opens TCP before the firewall commit and sends its TLS ClientHello after
+the server switches certificates. Record the certificate fingerprint and the
+inspection log on the member that accepted each connection. Repeat across a
+failover. Count every failed or uninspected connection, including one that
+succeeds on retry.
+
+The stand-in waits for handshakes using the old rule before reporting a
+completed change. A real device may report completion sooner. If it does, stop
+before deploying this order to production and review the timing with the
+firewall operator.
+
 ## What to send back
 
 The version, the table with what you wrote down, the XML of step 2, and for every step whether it matched.

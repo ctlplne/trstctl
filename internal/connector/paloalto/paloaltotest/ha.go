@@ -87,9 +87,10 @@ func (s *Server) receiveSync() {
 	}
 	s.ha.mu.Lock()
 	defer s.ha.mu.Unlock()
-	if s.ha.held {
+	if s.ha.held || len(s.ha.inbox) == 0 {
 		return
 	}
+	s.selecting.Wait()
 	for _, synced := range s.ha.inbox {
 		applyChange(s.active, synced.change)
 		if len(synced.key) > 0 {
@@ -131,35 +132,14 @@ func (s *Server) haState() string {
 // StartPairTraffic puts a pair into the path to backend behind one address:
 // each connection passes the member that is active at that moment.
 func StartPairTraffic(first, second *Server, address, backend, vsys, destination string) (*infratest.InspectingProxy, string, error) {
-	var mu sync.Mutex
-	var handled []*Server
-	member := func() *Server {
-		if first.IsActive() {
-			return first
-		}
-		return second
-	}
 	proxy := &infratest.InspectingProxy{
 		Backend: backend,
-		Match: func() (string, []infratest.InspectionPair, bool) {
-			current := member()
-			current.mu.Lock()
-			current.settle()
-			current.mu.Unlock()
-			mu.Lock()
-			handled = append(handled, current)
-			mu.Unlock()
-			return current.match(vsys, destination)
-		},
-		Record: func(session infratest.InspectedSession) {
-			mu.Lock()
-			current := member()
-			if len(handled) > 0 {
-				current = handled[0]
-				handled = handled[1:]
+		Match: func() (string, []infratest.InspectionPair, func(infratest.InspectedSession)) {
+			current := first
+			if !first.IsActive() {
+				current = second
 			}
-			mu.Unlock()
-			current.record(vsys, session)
+			return current.match(vsys, destination)
 		},
 	}
 	bound, err := proxy.Start(address)

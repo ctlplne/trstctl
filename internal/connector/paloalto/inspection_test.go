@@ -27,15 +27,16 @@ var siteRulePath = "/config/devices/entry[@name='localhost.localdomain']/vsys/en
 
 // site is a web server behind a stand-in firewall that inspects it.
 type site struct {
-	t       *testing.T
-	fw      *paloaltotest.Server
-	server  *infratest.EchoServer
-	address string // where the clients connect: through the firewall
-	current *orderedrollout.Certificate
-	key     []byte
-	config  []byte
-	runs    int
-	retry   time.Duration // before a failed push is tried again
+	t           *testing.T
+	fw          *paloaltotest.Server
+	server      *infratest.EchoServer
+	stopTraffic func()
+	address     string // where the clients connect: through the firewall
+	current     *orderedrollout.Certificate
+	key         []byte
+	config      []byte
+	runs        int
+	retry       time.Duration // before a failed push is tried again
 }
 
 func certificate(chain []byte) *orderedrollout.Certificate {
@@ -66,7 +67,8 @@ func newSite(t *testing.T, options paloaltotest.Options) *site {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(proxy.Close)
+	s.stopTraffic = sync.OnceFunc(proxy.Close)
+	t.Cleanup(s.stopTraffic)
 	s.address = address
 	s.config, err = json.Marshal(map[string]string{"endpoint": s.fw.URL(), "api_key_ref": "secret://connectors/fw",
 		"commit_admin": paloaltotest.Administrator, "inspection_rule": siteRule})
@@ -272,12 +274,17 @@ func TestInspectionRenewsThreeTimesWithoutAFailedConnection(t *testing.T) {
 // Installing on the server first is what breaks inspection: the stand-in shows it.
 func TestAServerChangedByHandBeforeTheFirewallLosesItsSessions(t *testing.T) {
 	s := newSite(t, paloaltotest.Options{})
-	s.switchServer(s.next())
+	r := s.next()
+	s.switchServer(r)
 	if _, _, err := s.connect(); err == nil {
 		t.Fatal("a certificate that the rule does not hold was inspected")
 	}
+	// The client can receive the TLS alert before the firewall records
+	// the failed handshake. Wait for that session to finish before reading.
+	s.stopTraffic()
 	logs := s.fw.Logs()
-	if len(logs) != 1 || !strings.Contains(logs[0].Error, "mismatch") {
+	if len(logs) != 1 || logs[0].Rule != siteRule || logs[0].Fingerprint != r.new.Fingerprint ||
+		!strings.Contains(logs[0].Error, "mismatch") {
 		t.Fatalf("log = %+v", logs)
 	}
 }

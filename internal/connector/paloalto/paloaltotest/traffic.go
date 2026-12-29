@@ -30,8 +30,9 @@ const logTime = "2006/01/02 15:04:05"
 func (s *Server) StartTraffic(address, backend, vsys, destination string) (*infratest.InspectingProxy, string, error) {
 	proxy := &infratest.InspectingProxy{
 		Backend: backend,
-		Match:   func() (string, []infratest.InspectionPair, bool) { return s.match(vsys, destination) },
-		Record:  func(session infratest.InspectedSession) { s.record(vsys, session) },
+		Match: func() (string, []infratest.InspectionPair, func(infratest.InspectedSession)) {
+			return s.match(vsys, destination)
+		},
 	}
 	bound, err := proxy.Start(address)
 	return proxy, bound, err
@@ -39,7 +40,7 @@ func (s *Server) StartTraffic(address, backend, vsys, destination string) (*infr
 
 // match finds the first enabled inbound inspection rule of the active
 // configuration that names destination, and the certificates it holds.
-func (s *Server) match(vsys, destination string) (string, []infratest.InspectionPair, bool) {
+func (s *Server) match(vsys, destination string) (string, []infratest.InspectionPair, func(infratest.InspectedSession)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.settle()
@@ -62,26 +63,27 @@ func (s *Server) match(vsys, destination string) (string, []infratest.Inspection
 					KeyPEM: append([]byte(nil), s.keys[xpath]...)})
 			}
 		}
-		return rule.name, pairs, true
+		// Log each negotiation under the policy it selected, even if the
+		// next commit changes the logging flags or removes this rule.
+		decryption := s.hasDecryptionLog()
+		logSuccess := !decryption || rule.value("log-success") == "yes"
+		logFailure := !decryption || rule.value("log-fail") != "no"
+		s.selecting.Add(1)
+		return rule.name, pairs, func(session infratest.InspectedSession) {
+			// A commit can hold mu while it waits. Release the selection
+			// before taking mu again to write this connection's log.
+			s.selecting.Done()
+			if (session.Error == "" && logSuccess) || (session.Error != "" && logFailure) {
+				s.record(vsys, session)
+			}
+		}
 	}
-	return "", nil, false
+	return "", nil, nil
 }
 
-// record keeps the entry that the rule's log settings ask for: a failed
-// session unless the rule says no, a successful one only when it says yes.
 func (s *Server) record(vsys string, session infratest.InspectedSession) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var rule *node
-	for _, candidate := range s.effectiveRules(vsys) {
-		if candidate.name == session.Rule {
-			rule = candidate
-			break
-		}
-	}
-	if rule == nil || s.hasDecryptionLog() && (session.Error == "" && rule.value("log-success") != "yes" || session.Error != "" && rule.value("log-fail") == "no") {
-		return
-	}
 	session.At = session.At.Add(s.skew).In(s.zone)
 	s.logs = append(s.logs, LogEntry{InspectedSession: session, Vsys: vsys, ID: len(s.logs) + 1})
 }

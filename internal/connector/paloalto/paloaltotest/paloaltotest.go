@@ -113,6 +113,10 @@ type job struct {
 type Server struct {
 	srv *httptest.Server
 
+	// The stand-in applies a rule change between TLS negotiations. Add
+	// and Wait both run under mu. Established streams keep flowing.
+	selecting sync.WaitGroup
+
 	mu      sync.Mutex
 	admins  map[string][]byte
 	serial  string
@@ -1028,31 +1032,36 @@ func (s *Server) settle() {
 		if j.done || s.clock().Before(j.readyAt) {
 			continue
 		}
+		s.finishJob(j)
 		j.done, j.finished = true, s.now()
-		if j.push != nil {
-			s.runPush(j)
-			continue
-		}
-		next := s.active.clone()
-		for _, c := range j.changes {
-			applyChange(next, c)
-		}
-		if err := s.validate(next); err != nil {
-			j.failed = err.Error()
-		}
-		if j.fail {
-			j.failed = "Commit failed: simulated failure"
-		}
-		if j.failed != "" {
-			continue
-		}
-		s.active = next
-		s.history = append(s.history, j.changes...)
-		s.syncToPeer(j.changes)
-		s.pending = slices.DeleteFunc(s.pending, func(c change) bool {
-			return slices.ContainsFunc(j.changes, func(taken change) bool { return &taken.path[0] == &c.path[0] })
-		})
 	}
+}
+
+func (s *Server) finishJob(j *job) {
+	if j.push != nil {
+		s.runPush(j)
+		return
+	}
+	next := s.active.clone()
+	for _, c := range j.changes {
+		applyChange(next, c)
+	}
+	if err := s.validate(next); err != nil {
+		j.failed = err.Error()
+	}
+	if j.fail {
+		j.failed = "Commit failed: simulated failure"
+	}
+	if j.failed != "" {
+		return
+	}
+	s.selecting.Wait()
+	s.active = next
+	s.history = append(s.history, j.changes...)
+	s.syncToPeer(j.changes)
+	s.pending = slices.DeleteFunc(s.pending, func(c change) bool {
+		return slices.ContainsFunc(j.changes, func(taken change) bool { return &taken.path[0] == &c.path[0] })
+	})
 }
 
 // generateCommand is the op command request certificate generate, as far as

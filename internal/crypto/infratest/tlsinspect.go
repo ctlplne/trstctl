@@ -48,8 +48,9 @@ type InspectedSession struct {
 // its session ended.
 type InspectingProxy struct {
 	Backend string
-	Match   func() (rule string, pairs []InspectionPair, matched bool)
-	Record  func(InspectedSession)
+	// Match binds logging to the same device as certificate selection.
+	// A nil callback means the connection passes through uninspected.
+	Match func() (rule string, pairs []InspectionPair, record func(InspectedSession))
 
 	mu       sync.Mutex
 	listener net.Listener
@@ -96,8 +97,8 @@ func (p *InspectingProxy) Close() {
 func (p *InspectingProxy) serve(conn net.Conn) {
 	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
-	rule, pairs, matched := p.Match()
-	if !matched {
+	rule, pairs, record := p.Match()
+	if record == nil {
 		upstream, err := net.DialTimeout("tcp", p.Backend, 5*time.Second)
 		if err != nil {
 			return
@@ -123,7 +124,7 @@ func (p *InspectingProxy) serve(conn net.Conn) {
 	if err != nil && session.Error == "" {
 		session.Error = "Client handshake failed"
 	}
-	p.Record(session)
+	record(session)
 	if upstream == nil {
 		return
 	}
