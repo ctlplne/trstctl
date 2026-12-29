@@ -7,6 +7,33 @@ Reviewed 2026-12-06 at commit `e567263d8`: 75 open alerts, each read from source
 New alerts are triaged the same way: a real defect gets a fix and a test; anything else gets a row here with the guard that makes it safe.
 
 
+## Review for 0.7.6
+
+The Go analysis of `265ba1803e` reported seven Critical and 50 High alerts.
+The numbers below identify that scan's data flows. A passing analysis job
+means the scanner ran. Each finding also needs a disposition.
+
+| Alerts | What was checked or changed |
+|---|---|
+| 162–163 | Both receipt formats now parse attempt numbers at the reader's integer width. A large wire value cannot wrap into a smaller attempt on a 32-bit reader. |
+| 167 | The SCEP challenge page compares the presented Basic credential to a credential from the encrypted store. The two SHA-256 digests make the inputs to the constant-time comparison the same length. Neither digest is saved as a password verifier. The page limits attempts before credential lookup. |
+| 170 | The redemption event contains only credential reference names. The signature verifier accepts a different event, `tenant.event_protection.key_destroyed`. Admission and `ParseDestroyed` both enforce that event type. RS256 hashes the signing input with SHA-256 to verify a signature. It produces no stored password verifier. |
+| 171–205 | The 24 allocation sites now check the total before addition, use a single bounded count or use standard library concatenation with overflow checks. A maximum-size queue previously panicked. An unrepresentable pool now starts closed. The machine-login frame reserves space for the optional replacement session so a second buffer cannot retain a credential. |
+| 206 | `writeCachedResponseContentType` accepts only JSON or problem JSON before writing a replay. The server sets `nosniff`. No cached input can select HTML. |
+| 207 | Only the GET route for `/agent-releases/{version}/{file}` creates a paced writer. The traced MCP and Vault POST requests cannot use that writer. Downloads use a listed file opened through its release folder, `application/octet-stream` and `nosniff`. |
+| 208 | The compression writer is created only for eligible GETs. The traced MCP and Vault POST requests cannot reach it. It preserves the response type, the listener sets `nosniff` and the secret, transit and access APIs are excluded. |
+| 209 | A refused MCP read now forwards JSON and problem JSON with fixed types and sends other content as plain text with `nosniff`. Status and retry information survive. |
+| 210 | `allowedPath` requires an absolute path, cleans it, resolves the existing parent and checks it against approved roots before `checkLinks`. `linksOnTheWay` uses `Lstat` on components to detect changed links. It reads no file contents and grants no file access. File operations use the confined root. |
+| 211 | A plain manifest name could refer to a link outside the release. Verification and serving now open the version under the selected releases root and the file under that version. The server streams the open file handle. |
+| 212–213 | The inspection and rollout logs now use only fixed failure categories and the connector's predefined activation hints. They do not print arbitrary device replies. |
+| 214 | IIS derives the staging path from the import folder and certificate fingerprint. The password is the separate file data argument. The linked-folder notice formats only the folder, link and link target. |
+| 215 | IIS passes the staging path and the file bytes separately. `fileaccess.For` receives a public/private classification, file metadata and a path. `Narrowed` formats only the path and old and new modes. |
+| 216 | The PAN-OS stand-in now reports a fixed setup diagnostic if the initial import fails. It no longer passes that device error to the process log. |
+| 217, 223 | The owner-assignment example is serialized as JSON. The profile command uses a shell-quoted stored ID on a separate line from the quoted display name. |
+| 218–221 | Cassandra and Snowflake keep their identifier allowlists. Each identifier is rendered as one quoted SQL identifier with embedded quotes doubled. |
+| 222 | The Jira search uses one quoted project key after validation of the uppercase letter, digit and underscore alphabet. |
+
+
 ## `go/allocation-size-overflow`
 
 | Alert | File | Closed as | Why |
