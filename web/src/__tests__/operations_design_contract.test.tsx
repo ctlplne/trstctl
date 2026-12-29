@@ -253,6 +253,32 @@ describe("Jobs and queues design contract", () => {
     });
   }
 
+  it("lets a pending approval wrap its full resource ID inside the attention panel", async () => {
+    idleJobs();
+    const id = "93ab4269-8c39-4f31-9f6a-06823b83926a";
+    apiMock.operationsDashboard.mockResolvedValue({ queues: { state: "ok", pending: 9, processing: 0, stranded: 0, failed: 0 } });
+    apiMock.approvalRequests.mockResolvedValue([
+      {
+        id: "approval-1",
+        action: "managedkey.rotate",
+        resource_id: id,
+        status: "pending",
+        approval_count: 0,
+        required_approvals: 1,
+        created_at: "2026-12-29T09:00:00Z",
+      },
+    ]);
+    renderOperations();
+    const panel = await screen.findByRole("region", { name: "Needs attention" });
+    const jobs = await within(panel).findByRole("list", { name: "Jobs needing attention" });
+    const heading = within(jobs).getByRole("heading", { level: 3 });
+    expect(heading).toHaveTextContent(id);
+    expect(heading).toHaveClass("wrap-anywhere");
+    expect(jobs).toHaveClass("grid-cols-1");
+    expect(panel).toHaveClass("grid-cols-1");
+    expect(await within(panel).findByText("9 waiting, 0 running, 0 stranded, 0 failed")).toBeVisible();
+  });
+
   it("shows tenant failures even if recent jobs succeeded and no agent has work", async () => {
     idleJobs();
     apiMock.operationsDashboard.mockResolvedValue({

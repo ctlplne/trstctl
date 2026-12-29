@@ -269,7 +269,7 @@ function ScopedOperations({ scope }: { scope: string }) {
       {!error && loadError && <ErrorState title={translateNow("source.operations.unavailable.b176555a53")}>{loadError}</ErrorState>}
       <FailedInstallations />
 
-      <section aria-labelledby="operations-attention-heading" className="ui-panel grid gap-4 p-comfortable">
+      <section aria-labelledby="operations-attention-heading" className="ui-panel grid grid-cols-1 gap-4 p-comfortable">
         <div className="flex items-start gap-3">
           {checkingAttention ? (
             <RefreshCw className="mt-0.5 h-5 w-5 shrink-0 animate-spin text-muted-foreground" aria-hidden="true" />
@@ -278,7 +278,7 @@ function ScopedOperations({ scope }: { scope: string }) {
           ) : (
             <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-status-success" aria-hidden="true" />
           )}
-          <div>
+          <div className="min-w-0 wrap-anywhere">
             <h2 id="operations-attention-heading" className="text-title font-semibold">
               {t("operations.attention.heading")}
             </h2>
@@ -561,7 +561,7 @@ function OperationWorkList({
 }) {
   const firstFailedIndex = rows.findIndex((row) => isFailureStatus(row.statusKey));
   return (
-    <ul aria-label={ariaLabel} className="grid gap-3">
+    <ul aria-label={ariaLabel} className="grid grid-cols-1 gap-3">
       {rows.map((row, index) => {
         const label = operationLabel(row);
         const isFirstFailed = index === firstFailedIndex;
@@ -570,7 +570,7 @@ function OperationWorkList({
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="min-w-0 break-words font-semibold text-foreground">{label}</h3>
+                  <h3 className="min-w-0 wrap-anywhere font-semibold text-foreground">{label}</h3>
                   <StatusBadge value={row.statusKey} label={humanStatus(row)} tone={statusTone(row.statusKey)} />
                 </div>
                 <p className="mt-1 text-sm text-muted-foreground">{operationSummary(row)}</p>
