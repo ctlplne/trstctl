@@ -482,8 +482,19 @@ func openAPIOperationIDs(t *testing.T, doc map[string]any) map[string]bool {
 	// setting and testing how the source of a sign-in is asked again 1126, and allowing
 	// and withdrawing a software key for one destination 1128.
 	// Keys in an appliance's HSM: the support table, the keys and marking one removed 1131.
-	if len(out) != 1131 {
-		t.Fatalf("OpenAPI operationIds = %d, want 1131", len(out))
+	// Explicit schedules for Core CBOM collection and AD CS forest reads add two.
+	for path, opID := range map[string]string{
+		"/api/v1/estate/installations/{id}/schedule": "setEstateInstallationSchedule",
+		"/api/v1/adcs-forests/forests/{id}/schedule": "setADCSForestSchedule",
+	} {
+		item, _ := paths[path].(map[string]any)
+		post, _ := item["post"].(map[string]any)
+		if post["operationId"] != opID {
+			t.Errorf("POST %s operationId = %v, want %s", path, post["operationId"], opID)
+		}
+	}
+	if len(out) != 1133 {
+		t.Fatalf("OpenAPI operationIds = %d, want 1133", len(out))
 	}
 	return out
 }
