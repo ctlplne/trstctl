@@ -126,8 +126,12 @@ func scimWritebackLoopback(endpoint string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// scimWritebackRefused is a definite refusal: retrying would not change it.
-type scimWritebackRefused struct{ detail string }
+// scimWritebackRefused records a closed reason for failing to confirm a write.
+// A directory may have applied the PATCH before a later readback failed.
+type scimWritebackRefused struct {
+	detail string
+	local  bool // this step was refused before sending its request
+}
 
 func (e scimWritebackRefused) Error() string { return e.detail }
 
@@ -152,7 +156,12 @@ func (w *scimWriteback) Deliver(ctx context.Context, m orchestrator.Message) err
 	}
 	recorded := projections.SCIMWritebackRecorded{
 		Subject: member.Subject, UserName: member.SCIM.UserName, Change: intent.Change,
-		Active: member.Status == "active", Roles: append([]string(nil), member.Roles...), SourceEventID: intent.SourceEventID,
+		Active: member.Status == "active", SourceEventID: intent.SourceEventID,
+	}
+	// An offboarded member keeps the last roles for local history. Even a
+	// grant that waited in the queue must send only the current assignments.
+	if recorded.Active {
+		recorded.Roles = append([]string(nil), member.Roles...)
 	}
 	directoryID, err := w.writeUser(ctx, target, member.SCIM, recorded.Active, recorded.Roles)
 	recorded.DirectoryUserID = directoryID
@@ -170,7 +179,15 @@ func (w *scimWriteback) Deliver(ctx context.Context, m orchestrator.Message) err
 		return err
 	}
 	if recorded.Status == "refused" {
-		return orchestrator.DefiniteNoEffect(errors.New("enterpriseauth: directory writeback refused: " + recorded.Detail))
+		failure := errors.New("enterpriseauth: directory writeback refused: " + recorded.Detail)
+		// Only a local refusal before lookup proves that no request went out.
+		// Once the directory answered, even a blocked readback can follow an
+		// applied change. Preserve the existing audit verdict without claiming
+		// that the external account stayed unchanged.
+		if refused.local && directoryID == "" {
+			return orchestrator.DefiniteNoEffect(failure)
+		}
+		return orchestrator.CommandFailure(failure, true)
 	}
 	return nil
 }
@@ -181,10 +198,23 @@ func (w *scimWriteback) writeUser(ctx context.Context, target scimWritebackTarge
 	if target.SubjectAttribute == "externalId" {
 		attribute, value = "externalId", identity.ExternalID
 	}
-	if strings.TrimSpace(value) == "" {
-		return "", scimWritebackRefused{detail: "member has no " + attribute + " to find in the directory"}
+	binding := identity.SubjectAttribute
+	if binding == "" {
+		binding = "userName"
 	}
-	filter := attribute + ` eq "` + strings.ReplaceAll(value, `"`, `\"`) + `"`
+	if binding != attribute {
+		return "", scimWritebackRefused{local: true, detail: "member and directory use different SCIM subject attributes"}
+	}
+	if strings.TrimSpace(value) == "" {
+		return "", scimWritebackRefused{local: true, detail: "member has no " + attribute + " to find in the directory"}
+	}
+	// RFC 7644 section 3.4.2.2 defines a string filter operand as a JSON
+	// string. Encode it before URL encoding so literal backslashes survive.
+	literal, err := json.Marshal(value)
+	if err != nil {
+		return "", err
+	}
+	filter := attribute + " eq " + string(literal)
 	var list scim.ListResponse
 	if err := w.call(ctx, target, http.MethodGet, "/Users?filter="+url.QueryEscape(filter), nil, &list); err != nil {
 		return "", err
@@ -194,10 +224,22 @@ func (w *scimWriteback) writeUser(ctx context.Context, target scimWritebackTarge
 	}
 	resource, _ := json.Marshal(list.Resources[0])
 	var found struct {
-		ID string `json:"id"`
+		ID         string `json:"id"`
+		UserName   string `json:"userName"`
+		ExternalID string `json:"externalId"`
 	}
 	if json.Unmarshal(resource, &found) != nil || strings.TrimSpace(found.ID) == "" {
 		return "", scimWritebackRefused{detail: "directory user carries no id"}
+	}
+	// A single result alone cannot establish that the directory honored
+	// the filter. RFC 7643 gives externalId exact case and userName
+	// case-insensitive comparison.
+	matches := strings.EqualFold(found.UserName, value)
+	if attribute == "externalId" {
+		matches = found.ExternalID == value
+	}
+	if !matches {
+		return "", scimWritebackRefused{detail: "directory lookup did not confirm the member's " + attribute}
 	}
 	roleValues := make([]map[string]any, 0, len(roles))
 	for _, role := range roles {
@@ -222,7 +264,13 @@ func (w *scimWriteback) writeUser(ctx context.Context, target scimWritebackTarge
 	if err := w.call(ctx, target, http.MethodGet, "/Users/"+url.PathEscape(found.ID), nil, &readback); err != nil {
 		return found.ID, err
 	}
-	if readback.Active != active {
+	if readback.ID != found.ID {
+		return found.ID, scimWritebackRefused{detail: "directory readback did not identify the requested user"}
+	}
+	if readback.Active == nil {
+		return found.ID, scimWritebackRefused{detail: "directory did not confirm the user's active state"}
+	}
+	if *readback.Active != active {
 		return found.ID, scimWritebackRefused{detail: "directory read back a different active state than written"}
 	}
 	if !sameRoleSet(readback.Roles, roles) {
@@ -233,7 +281,8 @@ func (w *scimWriteback) writeUser(ctx context.Context, target scimWritebackTarge
 
 // directoryUser is the part of the directory's User the readback compares.
 type directoryUser struct {
-	Active bool `json:"active"`
+	ID     string `json:"id"`
+	Active *bool  `json:"active"`
 	Roles  []struct {
 		Value string `json:"value"`
 	} `json:"roles,omitempty"`
@@ -290,7 +339,7 @@ func (w *scimWriteback) call(ctx context.Context, target scimWritebackTarget, me
 			if opErr := (*net.OpError)(nil); errors.As(err, &opErr) && opErr.Err != nil {
 				reason = opErr.Err.Error()
 			}
-			return scimWritebackRefused{detail: fmt.Sprintf("directory %s %s: %s; a directory on a private network needs its network in auth.scim.tokens[].writeback_private_egress_cidrs", method, path, reason)}
+			return scimWritebackRefused{local: true, detail: fmt.Sprintf("directory %s %s: %s; a directory on a private network needs its network in auth.scim.tokens[].writeback_private_egress_cidrs", method, path, reason)}
 		}
 		return fmt.Errorf("enterpriseauth: directory %s %s: transport failure", method, path)
 	}

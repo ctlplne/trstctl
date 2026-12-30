@@ -3670,7 +3670,19 @@ endpoint with `writeback_endpoint` and `writeback_token_file` (both or neither;
 https, or http only to a loopback host). A role change or offboard an operator
 makes in trstctl to a member that token provisioned is then written to the
 directory's User (`active` and `roles`), read back, and recorded as
-`scim.writeback.recorded`. The outbound bearer is held in locked memory and,
+`scim.writeback.recorded`. Enable writeback only where trstctl manages the
+entire SCIM `roles` list. Each delivery replaces that list with the member's
+current roles. Once the member is offboarded, even an earlier queued grant
+sends `active=false` and an empty list. The earlier roles stay in local history.
+
+Before sending the update, trstctl requires a single lookup result that matches
+the member's configured login attribute. It compares `userName` without regard
+to case and `externalId` exactly. After the update it checks the same resource
+ID, an explicit `active` value and the expected roles. The directory may omit
+unassigned roles or return `null` or `[]`. A refused readback can follow a
+successful update. Verify the account in the directory before retrying.
+
+The outbound bearer is held in locked memory and,
 like the inbound tokens, reloaded when its file changes (A207-L1): rotate it by
 writing the file, and the next write-back carries the new bearer without a
 restart; an unreadable or empty rewrite keeps the last good one.

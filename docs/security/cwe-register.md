@@ -133,8 +133,8 @@ not this file.
 | `ee/enterpriseauth/scim_writeback_private_test.go:50` | fabricated fixture credential (CWE-798) |
 | `ee/enterpriseauth/scim_writeback_rotation_served_test.go:34` | fabricated fixture credential (CWE-798) |
 | `ee/enterpriseauth/scim_writeback_rotation_served_test.go:35` | fabricated fixture credentials (CWE-798) |
-| `ee/enterpriseauth/scim_writeback_served_test.go:109` | fabricated fixture credential (CWE-798) |
-| `ee/enterpriseauth/scim_writeback_served_test.go:110` | fabricated fixture credential (CWE-798) |
+| `ee/enterpriseauth/scim_writeback_served_test.go:136` | fabricated fixture credential (CWE-798) |
+| `ee/enterpriseauth/scim_writeback_served_test.go:137` | fabricated fixture credential (CWE-798) |
 | `ee/governance/misuse/misuse.go:44` | a rule name, not a credential (CWE-798) |
 | `ee/governance/misuse/misuse.go:45` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
 | `ee/kms/gcpkms/gcpkms_test.go:23` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
