@@ -4,6 +4,11 @@ set -euo pipefail
 
 script="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/go-package-parallelism.sh"
 
+# Reject an invalid inherited cap before package discovery. Run the existing
+# limit fixtures uncapped even when make test was started with a cap.
+"$script" >/dev/null
+unset TRSTCTL_TEST_PACKAGE_WORKERS
+
 assert_parallelism() {
 	local soft="$1" per_process="$2" global="$3" cpus="$4" want="$5"
 	local got
@@ -30,6 +35,25 @@ assert_parallelism 65536 65536 1048576 4 1 0
 assert_parallelism 65536 65536 1048576 4 4 67108864
 assert_parallelism 256 65536 1048576 4 1 67108864
 
+# A cap can only lower the result. In particular the global descriptor share
+# still uses the real CPU count, and a tight memory budget still wins.
+TRSTCTL_TEST_PACKAGE_WORKERS=2 assert_parallelism 1048575 245760 491520 12 2
+TRSTCTL_TEST_PACKAGE_WORKERS=20 assert_parallelism 1024 245760 491520 12 6
+TRSTCTL_TEST_PACKAGE_WORKERS=4 assert_parallelism 65536 65536 4608 12 1
+TRSTCTL_TEST_PACKAGE_WORKERS=4 assert_parallelism 65536 65536 1048576 4 1 8388608
+TRSTCTL_TEST_PACKAGE_WORKERS=08 assert_parallelism 65536 65536 1048576 12 8
+
+# An invalid cap must also fail on hosts that would fall back to one worker.
+for invalid in '' 0 -1 1.5 '2+1' ' 2' abc 2147483648 18446744073709551617; do
+	status=0
+	got="$(TRSTCTL_TEST_PACKAGE_WORKERS="$invalid" "$script" --from-limits 256 256 1024 invalid 2>&1)" || status=$?
+	if [[ "$status" != 2 || "$got" != *TRSTCTL_TEST_PACKAGE_WORKERS* ]]; then
+		echo "expected a clear invalid worker cap error, got status $status and '$got'" >&2
+		exit 1
+	fi
+done
+
+# shellcheck source=scripts/ci/go-package-parallelism.sh
 source "$script"
 fixture="$(mktemp -d)"
 trap 'rm -rf -- "$fixture"' EXIT

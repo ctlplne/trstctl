@@ -97,6 +97,13 @@ group on timeout, cancellation or abnormal exit. This gate requires Python 3
 on a POSIX host. A lower count is reported for a
 reviewed baseline change; lint never rewrites the baseline itself.
 
+On a shared machine or one with limited memory, run `TRSTCTL_TEST_PACKAGE_WORKERS=2 make test`
+to limit the package lane to two workers. The same setting applies to `make test-packages`.
+Use a decimal integer from 1 to 2147483647. Leave it unset for automatic sizing.
+The cap can only lower the limit calculated from file descriptors, CPUs and available
+Linux memory. It applies to ordinary packages and concurrent test slices. The separate
+server and performance lanes keep their own settings.
+
 `make test` runs the server suite in two isolated processes so database startup
 and lifecycle checks can make progress together. It lists the compiled tests,
 examples and fuzz seed targets, then requires exactly one start and completion

@@ -26,6 +26,15 @@ minimum_numeric_limit() {
 
 parallelism_from_limits() {
 	local soft="$1" per_process="$2" global="$3" cpus="$4" memory_kib="${5:-}"
+	# Check the length before shell arithmetic to prevent overflow. Go's
+	# -p accepts an int, so keep the cap portable to 32-bit hosts.
+	local cap="${TRSTCTL_TEST_PACKAGE_WORKERS-}"
+	if [[ "${TRSTCTL_TEST_PACKAGE_WORKERS+x}" == x ]]; then
+		if (( ${#cap} > 10 )) || ! is_positive_integer "$cap" || (( 10#$cap > 2147483647 )); then
+			echo "TRSTCTL_TEST_PACKAGE_WORKERS must be a decimal integer from 1 to 2147483647" >&2
+			return 2
+		fi
+	fi
 	if ! is_positive_integer "$cpus"; then
 		printf '1\n'
 		return
@@ -59,6 +68,9 @@ parallelism_from_limits() {
 		local by_memory=$(( (10#$memory_kib - 2*1024*1024) / (5*1024*1024) ))
 		(( by_memory >= 1 )) || by_memory=1
 		(( workers <= by_memory )) || workers="$by_memory"
+	fi
+	if [[ -n "$cap" ]] && (( 10#$cap < 10#$workers )); then
+		workers="$(( 10#$cap ))"
 	fi
 	printf '%s\n' "$workers"
 }
