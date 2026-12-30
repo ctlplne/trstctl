@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
@@ -91,8 +92,14 @@ func TestServedOnlyAPersonDecides(t *testing.T) {
 	// A paid feature without its license decides nothing for a person either: the answer
 	// names the license, so that nobody signs in for nothing.
 	everything, _ := mintHostToken(t, h, "license-bot", "*")
-	if status, body := doBearer(t, h.ts, http.MethodPost, "/api/v1/estate/conflicts/decide", everything, "person-unlicensed",
-		map[string]any{}); status != http.StatusForbidden || !strings.Contains(string(body), "needs an Enterprise license") {
+	// Consolidated inventory is Core; a missing service still cannot let a machine decide.
+	if status, body := doBearer(t, h.ts, http.MethodPost, "/api/v1/estate/conflicts/decide", everything, "person-core-unavailable",
+		map[string]any{}); status != http.StatusForbidden || !strings.Contains(string(body), api.EstateUnavailable) ||
+		!strings.Contains(string(body), "a decision comes from a person") || strings.Contains(string(body), "Enterprise license") {
+		t.Errorf("unavailable Core decision = %d %s, want service and person refusal without a license requirement", status, body)
+	}
+	if status, body := doBearer(t, h.ts, http.MethodPost, "/api/v1/access/campaign-rounds/"+queued.ID+"/decisions", everything, "person-unlicensed",
+		map[string]any{}); status != http.StatusForbidden || !strings.Contains(string(body), api.AccessCampaignsUnlicensed) || !strings.Contains(string(body), "need an Enterprise license") {
 		t.Errorf("a decision of an unlicensed feature = %d %s, want 403 naming the license", status, body)
 	}
 	got, err := h.store.GetOperationApproval(ctx, h.tenant, queued.ID)

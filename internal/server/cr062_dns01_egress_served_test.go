@@ -31,6 +31,8 @@ func TestCR062ServedDNS01PrivateEgressNeedsDurableGrantAndCurrentCeiling(t *test
 		received <- append([]byte(nil), buf[:n]...)
 		response := append([]byte(nil), buf[:12]...)
 		response[2] |= 0x80 // DNS response bit; keep the request ID and opcode
+		// RFC 2136 section 3.8 permits an empty reply only with zero record counts.
+		clear(response[4:12])
 		_, _ = udp.WriteTo(response, peer)
 	}()
 	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
