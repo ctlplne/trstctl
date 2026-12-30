@@ -41,9 +41,15 @@ The history stays. The command asks first for everything it needs, and changes n
   The server rechecks your rights. Then repeat the original close command
   with its original idempotency key.
 
-You can repeat the command at any time. A site that is closed is reported as `already_closed`,
-one that no certificate was issued for as `cannot_close`, and one that stopped halfway
-continues; its `detail` says how far it got.
+A site still in the `requested` state closes without revocation because it has no issued
+certificate. If a site cannot close in its current state, the command returns `cannot_close`.
+
+If `detail` says that the destination could not be removed, verify that the pending work
+has finished and repeat the close command. Preview first. For a retired site the preview
+offers only the outstanding removal. It requires `connectors:write`, the original owner and
+destination revision, and no other site still using that destination. A completed close,
+an older close without a recorded removal, or a destination that has since changed returns
+`already_closed`. Review any remaining destination separately before removing it.
 
 What stays yours to do: remove the site from the configuration of its web server, and delete the
 certificate and key files on the host. The auditor's list and the endpoint checks no longer show

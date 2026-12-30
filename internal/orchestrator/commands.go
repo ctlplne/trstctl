@@ -1958,6 +1958,16 @@ func (o *Orchestrator) UpsertDeploymentTarget(ctx context.Context, tenantID stri
 
 // DeleteDeploymentTarget records the removal of a tenant-owned connector target.
 func (o *Orchestrator) DeleteDeploymentTarget(ctx context.Context, tenantID, id string) error {
+	return o.deleteDeploymentTarget(ctx, tenantID, id, nil)
+}
+
+// RemoveClosedSiteDestination repeats only the deletion bound to a site's
+// retirement. The target stays locked through cancellation and projection.
+func (o *Orchestrator) RemoveClosedSiteDestination(ctx context.Context, tenantID string, site store.SiteDestination) error {
+	return o.deleteDeploymentTarget(ctx, tenantID, site.ID, &site)
+}
+
+func (o *Orchestrator) deleteDeploymentTarget(ctx context.Context, tenantID, id string, site *store.SiteDestination) error {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return fmt.Errorf("orchestrator: deployment target id is required")
@@ -1972,6 +1982,11 @@ func (o *Orchestrator) DeleteDeploymentTarget(ctx context.Context, tenantID, id 
 		return err
 	}
 	return o.withTenantCommand(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		if site != nil {
+			if err := o.store.LockClosedSiteDestinationTx(ctx, tx, tenantID, *site); err != nil {
+				return err
+			}
+		}
 		req := CancelConnectorWorkRequest{TargetID: id, Reason: "deployment target deleted"}
 		if err := o.cancelConnectorWorkTx(ctx, tx, tenantID, req, &ConnectorWorkCancelled{}, true); err != nil {
 			return err

@@ -59,7 +59,7 @@ type identityCloseResponse struct {
 // closingSite is one identity to take out of service, with the destination that nothing else uses.
 type closingSite struct {
 	identity    store.Identity
-	destination *store.DeploymentTarget
+	destination *store.SiteDestination
 	item        identityCloseItem
 }
 
@@ -159,13 +159,13 @@ func (a *API) sitesToClose(ctx context.Context, tenantID string, ids []string) (
 		destination, unused := destinations[id]
 		switch state := site.state(); {
 		case state == orchestrator.StateRetired:
-			site.item.Result, site.item.Detail = siteAlreadyClosed, "This site is closed already."
+			// A previous close may have retired the site while a host
+			// cleanup still needed this exact destination revision.
+			if !unused || !mayRemove || destination.RetiredBy != destination.RemovalKey(tenantID) {
+				site.item.Result, site.item.Detail = siteAlreadyClosed, "This site is closed already."
+			}
 		case state == orchestrator.StateRequested:
 			site.item.Steps = append(site.item.Steps, "The identity is closed. No certificate was ever issued for it, so nothing is revoked.")
-			if unused && mayRemove {
-				site.destination = &destination
-				site.item.Steps = append(site.item.Steps, "The destination "+destination.Name+" is removed, because nothing else uses it.")
-			}
 		case state != orchestrator.StateRevoked && !orchestrator.CanTransition(state, orchestrator.StateRevoked):
 			site.item.Result, site.item.Detail = siteCannotClose, "This identity cannot be closed in its current state."
 		default:
@@ -178,11 +178,12 @@ func (a *API) sitesToClose(ctx context.Context, tenantID string, ids []string) (
 			site.item.Steps = append(site.item.Steps, "The identity is retired. Its endpoint check and the warnings about the site end; its history stays.")
 			site.item.Yours = append(site.item.Yours, "Remove the site from the configuration of its web server.",
 				"Delete the certificate and key files of the site on the host.")
-			switch {
-			case unused && mayRemove:
+		}
+		if site.item.Result == siteWouldClose && unused {
+			if mayRemove {
 				site.destination = &destination
 				site.item.Steps = append(site.item.Steps, "The destination "+destination.Name+" is removed, because nothing else uses it.")
-			case unused:
+			} else {
 				site.item.Yours = append(site.item.Yours, "Ask somebody who may change destinations to remove the one of this site: nothing else uses it.")
 			}
 		}
@@ -218,16 +219,32 @@ func (a *API) closeSites(ctx context.Context, tenantID, commandKey string, princ
 			site.item.Result, site.item.Detail = siteCloseFailed, "The certificate could not be revoked: "+detail
 			continue
 		}
-		site.item.State = string(orchestrator.StateRevoked)
-		if err := a.orch.Transition(ctx, tenantID, site.identity.ID, orchestrator.StateRetired, "Site taken out of service"); err != nil {
-			site.item.Result, site.item.Detail = siteCloseFailed, "The certificate is revoked, and the identity could not be retired: "+closeFailure(err)+" Repeat the command."
-			continue
+		if site.state() != orchestrator.StateRetired {
+			var key string
+			if site.destination != nil {
+				key = site.destination.RemovalKey(tenantID)
+			}
+			if err := a.orch.TransitionWithIdempotency(ctx, tenantID, site.identity.ID, orchestrator.StateRetired, "Site taken out of service", key); err != nil {
+				if site.state() != orchestrator.StateRequested {
+					site.item.State = string(orchestrator.StateRevoked)
+				}
+				site.item.Result, site.item.Detail = siteCloseFailed, "The identity could not be retired: "+closeFailure(err)+" Repeat the command."
+				continue
+			}
 		}
 		site.item.State, site.item.Result = string(orchestrator.StateRetired), siteClosed
-		if site.destination == nil {
+	}
+	// Finish all retirements before removing a shared destination. A
+	// failed retirement must keep the destination available to its users.
+	for _, site := range sites {
+		if site.item.Result != siteClosed || site.destination == nil {
 			continue
 		}
-		if err := a.orch.DeleteDeploymentTarget(ctx, tenantID, site.destination.ID); err != nil && !store.IsNotFound(err) {
+		err := a.orch.RemoveClosedSiteDestination(ctx, tenantID, *site.destination)
+		switch {
+		case errors.Is(err, store.ErrSiteDestinationChanged):
+			site.item.Detail = "The destination changed or is still in use. Review its current sites before trying again."
+		case err != nil && !store.IsNotFound(err):
 			site.item.Detail = "The destination " + site.destination.Name + " could not be removed yet: " + closeFailure(err) + " Repeat the command, or remove the destination."
 		}
 	}

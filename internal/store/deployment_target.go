@@ -5,12 +5,15 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"trstctl.com/trstctl/internal/crypto"
 )
 
 // DeploymentTarget is a place credentials get deployed (a connector target),
@@ -305,16 +308,35 @@ func (s *Store) DeploymentTargetWindow(ctx context.Context, tenantID, anchor str
 	return out, err
 }
 
+// SiteDestination carries only the coordinates a close may remove. The
+// retirement event records the exact owner and revision through its internal
+// command key. Closing without permission never records a removal key.
+type SiteDestination struct {
+	IdentityID, OwnerID, ID, Name, RevisionID string
+	RetiredBy                                 string
+}
+
+// RemovalKey uses the reserved internal key namespace. Every coordinate
+// except the final revision is a canonical UUID read from PostgreSQL.
+func (d SiteDestination) RemovalKey(tenantID string) string {
+	return "close-site-destination:" + crypto.SHA256Hex([]byte(strings.Join(
+		[]string{tenantID, d.IdentityID, d.OwnerID, d.ID, d.RevisionID}, "\x00")))
+}
+
 // DestinationsUsedOnlyBy maps each of the named identities to its deployment target, when no other
 // identity that is in service uses the target: closing the named ones leaves it without a use.
-func (s *Store) DestinationsUsedOnlyBy(ctx context.Context, tenantID string, identityIDs []string) (map[string]DeploymentTarget, error) {
-	out := map[string]DeploymentTarget{}
+func (s *Store) DestinationsUsedOnlyBy(ctx context.Context, tenantID string, identityIDs []string) (map[string]SiteDestination, error) {
+	out := map[string]SiteDestination{}
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
 			WITH used_elsewhere AS (
 			  SELECT DISTINCT attributes->>'deployment_target_id' AS target_id FROM identities
 			   WHERE tenant_id = $1 AND status NOT IN ('retired','handed_over') AND attributes ? 'deployment_target_id' AND NOT (id = ANY($2::uuid[])))
-			SELECT i.id::text, t.id::text, t.name, t.type FROM identities i
+			SELECT i.id::text, i.owner_id::text, t.id::text, t.name, t.revision_id,
+                      coalesce((SELECT tr.idempotency_key FROM identity_transitions tr
+                          WHERE tr.tenant_id = $1 AND tr.identity_id = i.id AND tr.event_type = 'identity.retired'
+                          ORDER BY tr.seq DESC LIMIT 1), '')
+                  FROM identities i
 			  JOIN deployment_targets t ON t.tenant_id = i.tenant_id AND t.id::text = i.attributes->>'deployment_target_id'
 			 WHERE i.tenant_id = $1 AND i.id = ANY($2::uuid[]) AND t.id::text NOT IN (SELECT target_id FROM used_elsewhere)`, tenantID, identityIDs)
 		if err != nil {
@@ -322,14 +344,40 @@ func (s *Store) DestinationsUsedOnlyBy(ctx context.Context, tenantID string, ide
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var identityID string
-			target := DeploymentTarget{TenantID: tenantID}
-			if err := rows.Scan(&identityID, &target.ID, &target.Name, &target.Type); err != nil {
+			var target SiteDestination
+			if err := rows.Scan(&target.IdentityID, &target.OwnerID, &target.ID, &target.Name, &target.RevisionID, &target.RetiredBy); err != nil {
 				return err
 			}
-			out[identityID] = target
+			out[target.IdentityID] = target
 		}
 		return rows.Err()
 	})
 	return out, err
+}
+
+var ErrSiteDestinationChanged = errors.New("site destination changed or is still in use")
+
+// LockClosedSiteDestinationTx guards both the first removal and a retry.
+// Serialize with enrollment on the target first. Use a fresh statement
+// after taking the lock so a binding committed while we waited is visible.
+// Even another site named in the same batch must have finished retiring.
+func (s *Store) LockClosedSiteDestinationTx(ctx context.Context, tx pgx.Tx, tenantID string, d SiteDestination) error {
+	if err := s.LockTargetBindingTx(ctx, tx, tenantID, d.ID); err != nil {
+		return err
+	}
+	var id string
+	err := tx.QueryRow(ctx, `SELECT i.id::text FROM identities i
+        JOIN deployment_targets t ON t.tenant_id = $1 AND t.id::text = i.attributes->>'deployment_target_id'
+        JOIN identity_transitions tr ON tr.tenant_id = $1 AND tr.identity_id = i.id
+           AND tr.event_type = 'identity.retired' AND tr.idempotency_key = $6
+        WHERE i.tenant_id = $1 AND i.id = $2 AND i.owner_id = $3 AND i.status = 'retired'
+          AND t.id = $4 AND t.revision_id = $5
+          AND NOT EXISTS (SELECT 1 FROM identities other
+               WHERE other.tenant_id = $1 AND other.attributes->>'deployment_target_id' = t.id::text
+                 AND other.status NOT IN ('retired','handed_over'))
+        FOR UPDATE OF i`, tenantID, d.IdentityID, d.OwnerID, d.ID, d.RevisionID, d.RemovalKey(tenantID)).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrSiteDestinationChanged
+	}
+	return err
 }
