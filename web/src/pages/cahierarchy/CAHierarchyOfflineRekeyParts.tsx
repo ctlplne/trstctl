@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CEREMONY_SERVER_FLOOR } from "@/lib/rootCeremony";
+import { CEREMONY_SERVER_FLOOR, ceremonyApprovalText } from "@/lib/rootCeremony";
 import { FileKey2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/StatePrimitives";
@@ -332,7 +332,7 @@ export function CAOfflineRootRekeyPanel({ authorities, onActivated }: { authorit
             <p className="break-all">
               {t("caHierarchy.offlineRekey.fingerprint")}: {reviewed.preview.request_fingerprint}
             </p>
-            <p>{t("caHierarchy.offlineRekey.approvals")}: 2</p>
+            <p>{t("caHierarchy.preview.approvalCount", { count: reviewed.preview.approval_threshold })}</p>
             {reviewed.preview.risks?.map((risk) => (
               <p key={risk}>{risk}</p>
             ))}
@@ -356,7 +356,9 @@ export function CAOfflineRootRekeyPanel({ authorities, onActivated }: { authorit
             setReceipt(null);
           }}
         />
-        <p className="text-sm text-muted-foreground">{t("caHierarchy.offlineRekey.approvalHelp")}</p>
+        {(!ceremony || (ceremony.status === "pending" && ceremony.approvals < ceremony.threshold)) && (
+          <p className="text-sm text-muted-foreground">{t("caHierarchy.offlineRekey.approvalHelp")}</p>
+        )}
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="outline" disabled={busy || !ceremonyID} onClick={() => void refresh()}>
             {t("caHierarchy.offlineRekey.refresh")}
@@ -371,7 +373,7 @@ export function CAOfflineRootRekeyPanel({ authorities, onActivated }: { authorit
         </div>
         {ceremony && (
           <p role="status">
-            {ceremony.status}; {ceremony.approvals}/{ceremony.threshold} {t("caHierarchy.offlineRekey.approvals")};{" "}
+            {ceremony.status} · {ceremonyApprovalText(t, ceremony, "offline")} ·{" "}
             {matching === null
               ? receipt
                 ? t("caHierarchy.offlineRekey.receiptRecoveredUncompared")

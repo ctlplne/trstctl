@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { StepShell, type CarouselStep } from "@/components/wizard/StepShell";
 import { useTranslation } from "@/i18n/I18nProvider";
+import { ceremonyApprovalText } from "@/lib/rootCeremony";
 import {
   api,
   type BreakglassCeremony,
@@ -298,7 +299,7 @@ export function BreakGlassReconcile() {
               <div className="rounded-control border border-border p-4">
                 <p className="text-sm text-muted-foreground">{t("breakglass.ceremony.id")}</p>
                 <p className="mt-1 break-all font-mono text-sm">{ceremony.id}</p>
-                <p className="mt-3 font-medium">{t("breakglass.ceremony.progress", { approvals: ceremony.approvals, threshold: ceremony.threshold })}</p>
+                <p className="mt-3 font-medium">{ceremonyApprovalText(t, ceremony, "breakglass")}</p>
                 <p className="mt-1 text-sm text-muted-foreground">{t("breakglass.ceremony.help")}</p>
               </div>
               <div className="flex flex-wrap gap-3">

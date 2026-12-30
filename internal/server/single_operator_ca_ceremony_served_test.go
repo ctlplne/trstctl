@@ -96,6 +96,9 @@ func TestServedSingleOperatorRunsRootCeremonyAlone(t *testing.T) {
 	}
 
 	setMode(true)
+	if risks := strings.Join(readPlan(solo, rootSpec, 2).Risks, " "); !strings.Contains(risks, "single-operator") || !strings.Contains(risks, "one recorded approval") || strings.Contains(risks, "will require distinct") {
+		t.Fatalf("eligible preview must explain the explicit exception: %s", risks)
+	}
 	// With the mode on, the refusal of the opener's own approval names the flag that approves alone.
 	if code, body := approve(solo, "solo-plain-mode-on", ceremony.ID, false); code != http.StatusConflict || !strings.Contains(body, "--single-operator=true") {
 		t.Fatalf("own approval without the mark while the mode is on: %d %s; want a 409 that names the way out", code, body)
@@ -115,6 +118,14 @@ func TestServedSingleOperatorRunsRootCeremonyAlone(t *testing.T) {
 	if code != http.StatusOK || json.Unmarshal([]byte(raw), &got) != nil || got.Approvals != 2 || got.Threshold != 2 {
 		t.Fatalf("single-operator ceremony approval: %d %s; want 200 standing for both approvals", code, raw)
 	}
+	checkRecorded := func(c servedCACeremony, status string) {
+		t.Helper()
+		if c.ID != ceremony.ID || c.Status != status || !c.QuorumMet || c.Approvals != 2 || c.Threshold != 2 ||
+			c.RecordedApprovals == nil || *c.RecordedApprovals != 1 || !c.SoleOperator {
+			t.Fatalf("%s ceremony must show one recorded single-operator approval satisfying threshold two: %+v", status, c)
+		}
+	}
+	checkRecorded(got, "pending")
 	var sole bool
 	var custodian string
 	if err := h.store.SystemPool().QueryRow(t.Context(),
@@ -126,6 +137,9 @@ func TestServedSingleOperatorRunsRootCeremonyAlone(t *testing.T) {
 	// A second operator joins before the ceremony executes: the recorded
 	// approval is trusted as the fact it was, and the root is created.
 	addMember("second-operator-ca", "operator", "solo-ca-second")
+	if risks := strings.Join(readPlan(solo, spec("another root"), 2).Risks, " "); strings.Contains(risks, "single-operator") || !strings.Contains(risks, "distinct custodian approvals") {
+		t.Fatalf("new plans after the second operator joins must still require distinct custodians: %s", risks)
+	}
 	root := createRootCA(t, h, solo, ceremony.ID, rootSpec, "solo-root-create")
 	if root.Kind != "root" || root.CertificatePEM == "" {
 		t.Fatalf("root = %+v; want a created root", root)
@@ -135,6 +149,21 @@ func TestServedSingleOperatorRunsRootCeremonyAlone(t *testing.T) {
 	if got := completed.ExistingRootCeremony; got == nil || got.ID != ceremony.ID || got.AuthorityID != root.ID || completed.RootReviewKey != pending.RootReviewKey {
 		t.Fatalf("completed recovery: %+v", completed)
 	}
+
+	status, detail := doBearer(t, h.ts, http.MethodGet, "/api/v1/ca/ceremonies/"+ceremony.ID, solo, "", nil)
+	var closed servedCACeremony
+	if status != http.StatusOK || json.Unmarshal(detail, &closed) != nil {
+		t.Fatalf("read completed ceremony: %d %s", status, detail)
+	}
+	checkRecorded(closed, "completed")
+	status, body := doBearer(t, h.ts, http.MethodGet, "/api/v1/ca/ceremonies?status=completed", solo, "", nil)
+	var page struct {
+		Items []servedCACeremony `json:"items"`
+	}
+	if status != http.StatusOK || json.Unmarshal(body, &page) != nil || len(page.Items) != 1 {
+		t.Fatalf("list completed ceremonies: %d %s", status, body)
+	}
+	checkRecorded(page.Items[0], "completed")
 
 	status, selected := secretsReqKey(t, h, http.MethodPut, "/api/v1/setup/checklist/issuer", solo,
 		"solo-select-created-root", map[string]string{"source": "private", "id": root.ID})
@@ -157,11 +186,23 @@ func TestServedSingleOperatorRunsRootCeremonyAlone(t *testing.T) {
 func TestServedSingleOperatorCeremonyRefusedUnderRegulatedGovernance(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) { d.RegulatedGovernance = true })
 	solo := seedScopedTokenSubject(t, h.store, h.tenant, "solo-reg@example.test", "*")
-	ceremony := createCACeremony(t, h, solo, "create_root", "", map[string]any{
+	// Model a retained setting after the deployment switches to regulated governance.
+	if _, err := h.srv.orch.SetSingleOperator(t.Context(), h.tenant, true, "solo-reg@example.test"); err != nil {
+		t.Fatal(err)
+	}
+	rootSpec := map[string]any{
 		"common_name": "regulated root", "max_path_len": 1,
 		"ttl_seconds":         int64((365 * 24 * time.Hour).Seconds()),
 		"extended_key_usages": []string{"serverAuth"}, "signature_algorithm": "ecdsa-p256",
-	}, 2, "reg-root-ceremony")
+	}
+	status, raw := doBearer(t, h.ts, http.MethodPost, "/api/v1/ca/ceremonies/preview", solo, "", map[string]any{
+		"operation": "create_root", "threshold": 2, "spec": rootSpec,
+	})
+	var preview api.CACeremonyPlanPreview
+	if status != http.StatusOK || json.Unmarshal(raw, &preview) != nil || strings.Contains(strings.Join(preview.Risks, " "), "single-operator") || !strings.Contains(strings.Join(preview.Risks, " "), "distinct custodian approvals") {
+		t.Fatalf("regulated preview must require distinct approvals: %d %s", status, raw)
+	}
+	ceremony := createCACeremony(t, h, solo, "create_root", "", rootSpec, 2, "reg-root-ceremony")
 	code, body := doBearer(t, h.ts, http.MethodPost, "/api/v1/ca/ceremonies/"+ceremony.ID+"/approvals", solo, "reg-solo",
 		map[string]any{"single_operator": true})
 	if code != http.StatusForbidden || !strings.Contains(string(body), "not available under regulated governance") {

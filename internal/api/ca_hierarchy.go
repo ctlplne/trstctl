@@ -393,7 +393,11 @@ type CAKeyCeremony struct {
 	Purpose   string `json:"purpose"`
 	Threshold int    `json:"threshold"`
 	Status    string `json:"status"`
-	Approvals int    `json:"approvals"`
+	// Approvals tracks credit toward the threshold. One recorded approval
+	// can satisfy the whole threshold under the single-operator exception.
+	Approvals         int  `json:"approvals"`
+	RecordedApprovals int  `json:"recorded_approvals"`
+	SoleOperator      bool `json:"sole_operator,omitempty"`
 	// QuorumMet says the ceremony has every approval it needs. While it is
 	// pending it waits only for someone to create the authority it authorizes;
 	// once completed, it records that the quorum was met. A cancelled ceremony

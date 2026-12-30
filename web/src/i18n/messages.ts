@@ -5314,7 +5314,7 @@ export const messages = {
     description: "Accessible label for managed-key deletion request.",
   },
   "caHierarchy.workspace.pendingCeremony": {
-    defaultMessage: "Ceremony is {status} with {approvals} of {threshold} approvals.",
+    defaultMessage: "Ceremony {status}. {progress}.",
     description: "CA hierarchy overview summary for the current key ceremony.",
   },
   "caHierarchy.workspace.pendingUnknown": {
@@ -14910,7 +14910,7 @@ export const messages = {
     description: "Certificate authority selection and approval during tenant setup.",
   },
   "wizard.authority.quorum": {
-    defaultMessage: "Ceremony {status}. Approval count {count} of {threshold}.",
+    defaultMessage: "Ceremony {status}. {progress}.",
     description: "Certificate authority selection and approval during tenant setup.",
   },
   "wizard.authority.refresh": {
@@ -19579,9 +19579,12 @@ export const messages = {
   },
   "caHierarchy.rollover.heading": { defaultMessage: "Scheduled rollover", description: "Heading for the re-key ceremony the CA calendar drafted." },
   "caHierarchy.rollover.drafted": {
-    defaultMessage:
-      "Drafted at the {band}-month band on {when}: re-key ceremony {ceremony} is {status} ({approvals} of {threshold} approvals). Nothing changes until custodians approve and a person executes the re-key with this plan.",
+    defaultMessage: "Drafted at the {band}-month band on {when}, re-key ceremony {ceremony} is {status} ({progress}).",
     description: "The drafted re-key ceremony and its approvals.",
+  },
+  "caHierarchy.rollover.waiting": {
+    defaultMessage: "Nothing changes until custodians approve and a person executes the re-key with this plan.",
+    description: "A scheduled rollover draft still needs approval and execution.",
   },
   "caHierarchy.rollover.plan": { defaultMessage: "Plan: {reason} Lifetime {ttl}.", description: "The re-key plan a person executes." },
   "caHierarchy.rollover.notDrafted": {
@@ -20358,6 +20361,10 @@ export const messages = {
   },
   "caHierarchy.preview.operation": { defaultMessage: "Operation", description: "Label for the reviewed CA ceremony operation." },
   "caHierarchy.preview.approvals": { defaultMessage: "Approval rule", description: "Label for the reviewed CA ceremony quorum." },
+  "caHierarchy.preview.singleOperatorRule": {
+    defaultMessage: "If the server allows single-operator mode for this ceremony, the only eligible custodian can explicitly approve it alone.",
+    description: "Conditional exception to the configured custodian threshold.",
+  },
   "caHierarchy.preview.approvalCount": {
     defaultMessage: "{count, plural, one {# distinct approval} other {# distinct approvals}}",
     description: "Number of distinct custodians required by a CA ceremony.",
@@ -20431,7 +20438,7 @@ export const messages = {
   "caHierarchy.crossSign.status": { defaultMessage: "Ceremony", description: "CA cross-sign ceremony status." },
   "caHierarchy.crossSign.approvals": { defaultMessage: "Approvals", description: "CA cross-sign approval count." },
   "caHierarchy.crossSign.approvalHelp": {
-    defaultMessage: "Two distinct custodians must approve the exact ceremony from their own authenticated sessions. Refresh after they approve.",
+    defaultMessage: "Review the approval rule for this ceremony in Lifecycle. Refresh after approval.",
     description: "CA cross-sign approval guidance.",
   },
   "caHierarchy.crossSign.activate": { defaultMessage: "Cross-sign approved target", description: "Execute approved CA cross-sign." },
@@ -20614,9 +20621,35 @@ export const messages = {
     defaultMessage: "Find ceremony by ID",
     description: "Exact lookup label for a separately signed-in CA custodian.",
   },
-  "caHierarchy.ceremonyWaiting.title": { defaultMessage: "Waiting for approval", description: "Heading of the CA key ceremonies that wait for a custodian." },
+  "caHierarchy.ceremonyWaiting.title": { defaultMessage: "Open ceremonies", description: "CA ceremonies waiting for approval or execution." },
+  "caHierarchy.ceremony.approvalsLabel": { defaultMessage: "Approvals", description: "Custodian approvals for the current CA ceremony." },
+  "caHierarchy.ceremony.thresholdLabel": { defaultMessage: "Approval threshold", description: "The configured approval rule for a CA ceremony." },
+  "caHierarchy.ceremony.singleOperator": {
+    defaultMessage: "{count, plural, one {# custodian approved} other {# custodians approved}} · single-operator exception · threshold {threshold}",
+    description: "Recorded custodians and the rule met by an explicit single-operator approval.",
+  },
+  "caHierarchy.ceremony.retainedApprovals": {
+    defaultMessage: "{count, plural, one {# approval recorded} other {# approvals recorded}} · {approvals} of {threshold} count toward the threshold",
+    description: "Approval history includes a custodian whose decision cannot count toward the threshold.",
+  },
+  "caHierarchy.ceremony.singleOperatorUnknown": {
+    defaultMessage: "Single-operator exception · threshold {threshold} · custodian count unavailable",
+    description: "The response identifies a single-operator approval but omits the recorded count.",
+  },
+  "caHierarchy.ceremony.approvalFraction": {
+    defaultMessage: "{count} / {threshold} approvals",
+    description: "Recorded approvals compared with the configured threshold in the active ceremony.",
+  },
+  "caHierarchy.ceremony.offlineProgress": {
+    defaultMessage: "{count}/{threshold} distinct approvals",
+    description: "Recorded custodian approvals for an offline CA operation.",
+  },
+  "wizard.authority.approvalCount": {
+    defaultMessage: "Approval count {count} of {threshold}",
+    description: "Progress toward the root CA approval threshold during setup.",
+  },
   "caHierarchy.ceremonyWaiting.row": {
-    defaultMessage: "opened by {opener} on {at}, {approvals} of {threshold} approvals",
+    defaultMessage: "opened by {opener} on {at}, {progress}",
     description: "One waiting CA key ceremony, after its purpose.",
   },
   "caHierarchy.ceremonyWaiting.open": { defaultMessage: "Open", description: "Opens a waiting CA key ceremony." },
@@ -21139,7 +21172,7 @@ export const messages = {
     description: "OD-8: button that reads the ceremony's approvals again.",
   },
   "caHierarchy.standingApprovals.ceremonyProgress": {
-    defaultMessage: "Ceremony {id}: {approvals} of {threshold} approvals",
+    defaultMessage: "Ceremony {id} · {progress}",
     description: "OD-8: the open ceremony's approvals so far.",
   },
   "caHierarchy.standingApprovals.reviewFingerprint": {
@@ -21151,7 +21184,7 @@ export const messages = {
     description: "OD-8: the grant was edited after its review.",
   },
   "caHierarchy.standingApprovals.ceremonyHelp": {
-    defaultMessage: "Two distinct custodians approve the ceremony by its ID on the Lifecycle tab before the grant.",
+    defaultMessage: "Open the ceremony by ID on the Lifecycle tab to review its approval rule before the grant.",
     description: "OD-8: where the ceremony is approved.",
   },
   "caHierarchy.standingApprovals.grant": {
@@ -22783,15 +22816,13 @@ export const messages = {
   "caHierarchy.offlineRekey.fingerprint": { defaultMessage: "Reviewed request fingerprint", description: "Fingerprint label for offline-root ceremony." },
   "caHierarchy.offlineRekey.reviewedPackage": { defaultMessage: "Reviewed public package", description: "Offline-root succession effect-free review summary." },
   "caHierarchy.offlineRekey.certHash": { defaultMessage: "Certificate SHA-256", description: "Offline-root public certificate fingerprint label." },
-  "caHierarchy.offlineRekey.approvals": { defaultMessage: "distinct approvals", description: "Offline-root ceremony approval count." },
   "caHierarchy.offlineRekey.changed": {
     defaultMessage: "Inputs changed after review. Review the exact public package again before starting or activating.",
     description: "Offline-root review invalidation warning.",
   },
   "caHierarchy.offlineRekey.ceremonyID": { defaultMessage: "Succession ceremony ID", description: "Offline-root ceremony recovery lookup." },
   "caHierarchy.offlineRekey.approvalHelp": {
-    defaultMessage:
-      "Two different custodians sign in separately, open Lifecycle, load this ceremony ID, and approve. Return here and refresh before activation.",
+    defaultMessage: "Open this ceremony by ID in Lifecycle to review the approval rule. Refresh here after approval and before activation.",
     description: "Offline-root distinct-custodian approval instructions.",
   },
   "caHierarchy.offlineRekey.refresh": { defaultMessage: "Refresh offline-root ceremony", description: "Offline-root ceremony and receipt readback action." },
@@ -22847,12 +22878,11 @@ export const messages = {
   },
   "caHierarchy.offlineCross.ceremonyID": { defaultMessage: "Offline cross-sign ceremony ID", description: "Receipt recovery lookup." },
   "caHierarchy.offlineCross.approvalHelp": {
-    defaultMessage: "Two different custodians sign in separately, load this ceremony ID in Lifecycle, and approve. Return and refresh before importing.",
+    defaultMessage: "Open this ceremony by ID in Lifecycle to review the approval rule. Refresh here after approval and before importing.",
     description: "Distinct-custodian approval instructions.",
   },
   "caHierarchy.offlineCross.refresh": { defaultMessage: "Refresh offline cross-sign ceremony", description: "Quorum and receipt readback action." },
   "caHierarchy.offlineCross.activate": { defaultMessage: "Import approved cross-certificate", description: "Execute exact public offline cross-sign import." },
-  "caHierarchy.offlineCross.approvals": { defaultMessage: "distinct approvals", description: "Offline cross-sign approval count." },
   "caHierarchy.offlineCross.bound": { defaultMessage: "exact certificates match reviewed ceremony", description: "Positive ceremony binding." },
   "caHierarchy.offlineCross.notCompared": {
     defaultMessage: "No public certificates reviewed in this browser",
@@ -22939,7 +22969,7 @@ export const messages = {
     description: "Explain why the separate single-operator action is required.",
   },
   "caHierarchy.ceremony.met": {
-    defaultMessage: "All required approvals are recorded. The CA change still needs to be executed.",
+    defaultMessage: "The approval rule is met. The CA change still needs to be executed.",
     description: "Distinguish an approved ceremony waiting for execution from an applied CA change.",
   },
   "caHierarchy.ceremony.closed": {
@@ -27536,6 +27566,10 @@ export const messages = {
     defaultMessage:
       "{count, plural, one {# more request waits for an administrator.} other {# more requests wait for an administrator.}} Requests of assistants and about deliveries with an unknown result are shown to administrators only.",
     description: "Tells a reviewer without the administrator role that requests wait which they cannot see.",
+  },
+  "approvals.design.ceremoniesReady": {
+    defaultMessage: "{count, plural, one {# key ceremony awaits execution.} other {# key ceremonies await execution.}}",
+    description: "CA ceremonies that have met their approval threshold but still need execution.",
   },
   "approvals.design.ceremonies": {
     defaultMessage: "{count, plural, one {# key ceremony waits for an approval.} other {# key ceremonies wait for an approval.}}",
@@ -42931,7 +42965,7 @@ export const messages = {
     description: "Under the ceremony ID field of the dialog that creates a root CA.",
   },
   "caHierarchy.ceremonyWaiting.what": {
-    defaultMessage: "A key ceremony is how a new authority or key is approved. More than one person has to agree before the key is made.",
+    defaultMessage: "Review each request and its approval rule. Once the rule is met, someone still needs to carry out the change.",
     description: "What a key ceremony is, above the list of ceremonies that wait.",
   },
   "caHierarchy.created.next": { defaultMessage: "Issue its first certificate from its row.", description: "After an authority was created." },
@@ -47664,10 +47698,8 @@ export const messages = {
     description: "External intermediate signing guard.",
   },
   "ca.externalCSR.refreshCeremony": { defaultMessage: "Refresh CSR ceremony", description: "External intermediate ceremony readback action." },
-  "ca.externalCSR.of": { defaultMessage: "of", description: "External intermediate ceremony approval count." },
-  "ca.externalCSR.approvals": { defaultMessage: "approvals", description: "External intermediate ceremony approval count." },
   "ca.externalCSR.distinctCustodians": {
-    defaultMessage: "Give this ceremony ID to two custodians. Each must sign in and approve it from their own session.",
+    defaultMessage: "Open this ceremony by ID in Lifecycle to review its approval rule. Refresh here after approval.",
     description: "External intermediate ceremony approval instructions.",
   },
   "ca.externalCSR.reviewCeremony": { defaultMessage: "Review CSR ceremony", description: "Effect-free external intermediate ceremony review action." },

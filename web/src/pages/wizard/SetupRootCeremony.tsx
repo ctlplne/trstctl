@@ -5,7 +5,7 @@ import { isSignedInPerson, OnlyOperatorOffer, SingleOperatorApproveAction, useSi
 import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type CAAuthority, type CACeremonyPlanPreview, type CAKeyCeremony } from "@/lib/api";
 import { useApiQuery } from "@/lib/query";
-import { ceremonyStatusText, rootCeremonyRequest, rootCeremonySpec } from "@/lib/rootCeremony";
+import { ceremonyApprovalText, ceremonyStatusText, rootCeremonyRequest, rootCeremonySpec } from "@/lib/rootCeremony";
 import { AuthorityFields, useAuthorityDraft } from "@/pages/cahierarchy/AuthorityFields";
 import { CACeremonyReviewDialog } from "@/pages/cahierarchy/CAHierarchyCeremonyParts";
 
@@ -192,7 +192,7 @@ export function SetupRootCeremony({
           <p>
             {t("wizard.authority.ceremony")} <code>{tracked.id}</code>
           </p>
-          {row && <p>{t("wizard.authority.quorum", { status: ceremonyStatusText(row), count: String(row.approvals), threshold: String(row.threshold) })}</p>}
+          {row && <p>{t("wizard.authority.quorum", { status: ceremonyStatusText(row), progress: ceremonyApprovalText(t, row, "setup") })}</p>}
           {ceremony.error && <p role="alert">{ceremony.error}</p>}
           {row?.status === "completed" && !resultID && !creating && <p role="alert">{t("wizard.authority.unreadable")}</p>}
           <Button type="button" variant="outline" disabled={busy || ceremony.fetching} onClick={refresh}>

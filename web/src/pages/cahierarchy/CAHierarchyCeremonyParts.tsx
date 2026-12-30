@@ -1,6 +1,6 @@
 import { X, FileKey2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
-import { CEREMONY_SERVER_FLOOR, rootCeremonyRequest, rootCeremonySpec } from "@/lib/rootCeremony";
+import { CEREMONY_SERVER_FLOOR, ceremonyApprovalText, rootCeremonyRequest, rootCeremonySpec } from "@/lib/rootCeremony";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorState } from "@/components/StatePrimitives";
 import { useForm } from "react-hook-form";
@@ -222,7 +222,11 @@ export function CACeremonyReviewDialog({
 
         <dl className="grid gap-3 sm:grid-cols-2">
           <ReviewValue label={t("caHierarchy.preview.operation")} value={preview.operation} />
-          <ReviewValue label={t("caHierarchy.preview.approvals")} value={t("caHierarchy.preview.approvalCount", { count: preview.approval_threshold })} />
+          <ReviewValue
+            label={t("caHierarchy.preview.approvals")}
+            value={t("caHierarchy.preview.approvalCount", { count: preview.approval_threshold })}
+            note={t("caHierarchy.preview.singleOperatorRule")}
+          />
           <ReviewValue label={t("caHierarchy.preview.permission")} value={preview.required_permission} />
           {!specless && <ReviewValue label={t("caHierarchy.preview.commonName")} value={preview.normalized_spec.common_name} />}
           {preview.release_review && (
@@ -293,11 +297,12 @@ export function CACeremonyReviewDialog({
   );
 }
 
-function ReviewValue({ label, value }: { label: string; value: string }) {
+function ReviewValue({ label, value, note }: { label: string; value: string; note?: string }) {
   return (
     <div className="grid gap-1">
       <dt className="text-caption text-muted-foreground">{label}</dt>
       <dd className="wrap-break-word font-medium text-foreground">{value}</dd>
+      {note && <dd className="text-caption text-muted-foreground">{note}</dd>}
     </div>
   );
 }
@@ -510,7 +515,7 @@ function CeremonyPanel({
       <OnlyOperatorOffer wanted={canWrite && owned && !complete} pick={{ kind: "ca_ceremonies" }} />
       <dl className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <CeremonyValue label={t("caHierarchy.purpose.label")} value={ceremonyPurposeText(t, ceremony.purpose)} />
-        <CeremonyValue label="Approvals" value={`${ceremony.approvals} / ${ceremony.threshold} approvals`} />
+        <CeremonyValue label={t("caHierarchy.ceremony.approvalsLabel")} value={ceremonyApprovalText(t, ceremony, "panel")} />
         <CeremonyValue label="Status" value={ceremony.status} />
         <CeremonyValue label="Opened by" value={ceremony.opener || "-"} />
         {ceremony.closed_by && <CeremonyValue label={t("caHierarchy.ceremonyCancel.closedBy")} value={who(ceremony.closed_by, ceremony.closed_by_person)} />}
@@ -646,8 +651,7 @@ function WaitingCeremonies({
               {t("caHierarchy.ceremonyWaiting.row", {
                 opener: ceremony.opener || "-",
                 at: formatDateTime(ceremony.created_at),
-                approvals: String(ceremony.approvals),
-                threshold: String(ceremony.threshold),
+                progress: ceremonyApprovalText(t, ceremony),
               })}
             </span>
             <Button
@@ -737,9 +741,7 @@ export function CeremonyDetailDialog({ ceremony, onClose }: { ceremony: CAKeyCer
       <div className="grid gap-4 p-5 text-sm">
         <div className="flex flex-wrap items-center gap-2">
           <StatusBadge vocabulary="lifecycle" value={ceremony.status} />
-          <span className="text-body font-medium">
-            {translateNow("source.value1.of.value2.approvals.cb7e517061", { value1: ceremony.approvals, value2: ceremony.threshold })}
-          </span>
+          <span className="text-body font-medium">{ceremonyApprovalText(t, ceremony)}</span>
         </div>
         {!ceremony.release_review && <CeremonyReviewFacts ceremony={ceremony} />}
         <CeremonyExecute ceremony={ceremony} withFacts={false} />
@@ -769,7 +771,7 @@ export function CeremonyDetailDialog({ ceremony, onClose }: { ceremony: CAKeyCer
           )}
           <CeremonyValue label="Opened by" value={ceremony.opener || "-"} />
           <CeremonyValue label="Created" value={ceremony.created_at} />
-          <CeremonyValue label="Threshold" value={`${ceremony.threshold} approvals required`} />
+          <CeremonyValue label={t("caHierarchy.ceremony.thresholdLabel")} value={String(ceremony.threshold)} />
           {ceremony.closed_at && <CeremonyValue label={t("caHierarchy.ceremonyCancel.closedAt")} value={ceremony.closed_at} />}
           {ceremony.closed_by && <CeremonyValue label={t("caHierarchy.ceremonyCancel.closedBy")} value={who(ceremony.closed_by, ceremony.closed_by_person)} />}
           {ceremony.close_reason && <CeremonyValue label={t("caHierarchy.ceremonyCancel.reason")} value={ceremony.close_reason} />}

@@ -166,6 +166,16 @@ it("does not offer approval with other people to somebody who works alone, and c
   fireEvent.click(screen.getByRole("button", { name: "Refresh ceremony approvals" }));
   expect(await screen.findByText(/Ceremony approved\. Approval count 1 of 1/)).toBeInTheDocument();
 });
+it("keeps root creation available when one recorded custodian meets a higher threshold in single-operator mode", async () => {
+  api.previewCACeremony.mockResolvedValue({ ...preview, approval_threshold: 2 });
+  api.createCACeremony.mockResolvedValue({ ...opened, threshold: 2 });
+  api.caCeremony.mockResolvedValue({ ...opened, threshold: 2, approvals: 2, recorded_approvals: 1, sole_operator: true });
+  mount();
+  await reviewAndOpen();
+  expect(await screen.findByText(/Ceremony approved.*1 custodian approved.*single-operator.*threshold 2/i)).toBeVisible();
+  expect(screen.queryByText(/Approval count 2 of 2/)).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Create approved root CA" })).toBeEnabled();
+});
 it("leaves approvals to independent custodians when single-operator mode is unavailable", async () => {
   api.singleOperator.mockResolvedValue({ enabled: true, available: false });
   mount();

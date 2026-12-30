@@ -1,0 +1,1 @@
+import{t,u as n}from"./transport-CSKfuf9S.js";function a(t){return t?{...n("POST"),"X-Trstctl-Reauthenticate":"1"}:{}}async function e(n){const a=await t.me();return!n||!0===a.local_reauthentication&&a.subject===n.subject&&a.tenant_id===n.tenant_id&&Date.parse(a.signed_in_at??"")>(n.signed_in_at?Date.parse(n.signed_in_at):0)}export{a as n,e as t};

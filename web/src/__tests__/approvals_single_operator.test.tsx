@@ -259,6 +259,28 @@ describe("single-operator approval in the approvals inbox", () => {
     expect(within(dialog).queryByRole("button", { name: "Approve as the only operator" })).not.toBeInTheDocument();
   });
 
+  it("keeps a retained approval visible without implying that it met the threshold", async () => {
+    apiMock.approvalRequests.mockResolvedValue([]);
+    apiMock.caCeremonies.mockResolvedValue([
+      { id: "retained", purpose: "root:reviewed", status: "pending", threshold: 1, approvals: 0, recorded_approvals: 1 },
+    ]);
+    renderAt("/approvals");
+    expect(await screen.findByText(/1 approval recorded.*0 of 1 count toward the threshold/i)).toBeVisible();
+    expect(await screen.findByText(/1 key ceremony waits for an approval/i)).toBeVisible();
+    expect(screen.queryByText(/1 key ceremony awaits execution/i)).not.toBeInTheDocument();
+  });
+
+  it("shows a sole approval without counting its ceremony as waiting for another person", async () => {
+    apiMock.approvalRequests.mockResolvedValue([]);
+    apiMock.caCeremonies.mockResolvedValue([
+      { id: "done", purpose: "root:reviewed", status: "pending", threshold: 2, approvals: 2, recorded_approvals: 1, sole_operator: true },
+    ]);
+    renderAt("/approvals");
+    expect(await screen.findByText(/1 custodian approved.*single-operator.*threshold 2/i)).toBeVisible();
+    expect(await screen.findByText("1 key ceremony awaits execution.")).toBeVisible();
+    expect(screen.queryByText(/1 key ceremony waits for an approval/i)).not.toBeInTheDocument();
+  });
+
   it("names what waits elsewhere: requests for administrators and key ceremonies", async () => {
     apiMock.me.mockResolvedValue({ permissions: ["certs:read", "certs:issue"], subject: "dev-1", tenant_id: "t1" });
     apiMock.approvalRequests.mockResolvedValue([]);

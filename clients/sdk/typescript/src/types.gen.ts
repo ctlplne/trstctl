@@ -21706,6 +21706,7 @@ export interface components {
             serial: string;
         };
         CAKeyCeremony: {
+            /** @description Credit toward the approval threshold. A single-operator approval can satisfy the entire threshold. */
             approvals: number;
             close_reason?: string;
             /** Format: date-time */
@@ -21723,6 +21724,8 @@ export interface components {
             purpose: string;
             /** @description The ceremony has every approval it needs. A pending one waits for someone to run the operation it authorizes, such as creating the root; a completed one records that its quorum was met. A cancelled one is never met. */
             quorum_met: boolean;
+            /** @description Number of custodian approval records backed by events. Each record counts once, including a single-operator approval. */
+            recorded_approvals?: number;
             release_review?: components["schemas"]["CAReleaseCeremonyReview"];
             review?: {
                 approved_request?: components["schemas"]["CACeremonyStartRequest"];
@@ -21753,6 +21756,8 @@ export interface components {
                 ttl_seconds?: number;
                 valid_for_seconds?: number;
             };
+            /** @description True when an explicit single-operator approval was recorded for this ceremony. */
+            sole_operator?: boolean;
             /** @description pending until the operation the ceremony authorizes has run, also once enough custodians approved it (quorum_met). */
             status: string;
             /** Format: uuid */
@@ -21889,6 +21894,7 @@ export interface components {
             subject?: string;
         };
         CARolloverDraft: {
+            /** @description Credit toward the approval threshold. A single-operator approval can satisfy the entire threshold. */
             approvals: number;
             /** @description The CA calendar band the authority had entered when the draft was made. */
             band_months: number;
@@ -21908,6 +21914,10 @@ export interface components {
             preview_fingerprint?: string;
             /** @description The re-key reason the ceremony binds; execute the re-key with it and ttl_seconds. */
             reason?: string;
+            /** @description Number of custodian approval records backed by events. Each record counts once, including a single-operator approval. */
+            recorded_approvals?: number;
+            /** @description True when an explicit single-operator approval was recorded for this ceremony. */
+            sole_operator?: boolean;
             threshold: number;
             /** Format: int64 */
             ttl_seconds?: number;

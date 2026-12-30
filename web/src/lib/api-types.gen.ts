@@ -3609,8 +3609,10 @@ export interface CAKeyCeremony {
   opener?: string;
   purpose: string;
   quorum_met: boolean;
+  recorded_approvals?: number;
   release_review?: CAReleaseCeremonyReview;
   review?: { approved_request?: CACeremonyStartRequest; authority?: string; certificate_sha256?: string; common_name?: string; excluded_names: string[]; extended_key_usages: string[]; key_algorithm?: string; max_path_len?: number; not_after?: string; operation: string; organization?: string; other_permitted_names: string[]; outside_key?: boolean; parent?: string; permitted_dns_domains: string[]; principal?: string; principal_person?: string; public_key_sha256?: string; reason?: string; trust_domain?: string; ttl_seconds?: number; valid_for_seconds?: number };
+  sole_operator?: boolean;
   status: string;
   tenant_id: string;
   threshold: number;
@@ -3718,6 +3720,8 @@ export interface CARolloverDraft {
   not_drafted_reason?: string;
   preview_fingerprint?: string;
   reason?: string;
+  recorded_approvals?: number;
+  sole_operator?: boolean;
   threshold: number;
   ttl_seconds?: number;
 }

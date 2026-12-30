@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CEREMONY_SERVER_FLOOR } from "@/lib/rootCeremony";
+import { CEREMONY_SERVER_FLOOR, ceremonyApprovalText } from "@/lib/rootCeremony";
 import { FileKey2 } from "lucide-react";
 import { ErrorState } from "@/components/StatePrimitives";
 import { Button } from "@/components/ui/button";
@@ -246,7 +246,9 @@ export function CAOfflineCrossSignPanel({ authorities }: { authorities: CAAuthor
             setReceipt(null);
           }}
         />
-        <p className="text-sm text-muted-foreground">{t("caHierarchy.offlineCross.approvalHelp")}</p>
+        {(!ceremony || (ceremony.status === "pending" && ceremony.approvals < ceremony.threshold)) && (
+          <p className="text-sm text-muted-foreground">{t("caHierarchy.offlineCross.approvalHelp")}</p>
+        )}
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="outline" disabled={busy || !ceremonyID} onClick={() => void refresh()}>
             {t("caHierarchy.offlineCross.refresh")}
@@ -261,7 +263,7 @@ export function CAOfflineCrossSignPanel({ authorities }: { authorities: CAAuthor
         </div>
         {ceremony && (
           <p role="status">
-            {ceremony.status}; {ceremony.approvals}/{ceremony.threshold} {t("caHierarchy.offlineCross.approvals")};{" "}
+            {ceremony.status} · {ceremonyApprovalText(t, ceremony, "offline")} ·{" "}
             {matching === null
               ? receipt
                 ? t("caHierarchy.offlineCross.receiptRecoveredUncompared")

@@ -1409,6 +1409,8 @@ trstctl-cli ca ceremonies preview -f root-ceremony.json
 trstctl-cli ca ceremonies start -f root-ceremony.json
 # Another custodian finds it with "ca ceremonies list --status pending".
 # Run each approval with a distinct custodian token.
+# Check recorded_approvals for the number of approvals in the audit history.
+# approvals is credit toward the threshold. Check sole_operator for an exception.
 trstctl-cli ca ceremonies approve <ceremony-id>
 trstctl-cli ca ceremonies approve <ceremony-id>
 

@@ -1696,6 +1696,14 @@ as before. The moment a second person who can decide that kind is added, the pat
 new approvals of that kind; approvals already recorded stay valid, and a request that
 recorded its standing when it was made keeps what was decided then.
 
+For a CA key ceremony, read `recorded_approvals` to count custodian approvals
+backed by an audit event. Read `approvals` for credit toward `threshold`.
+For example, a sole operator can have `recorded_approvals: 1`,
+`sole_operator: true`, `approvals: 2` and `threshold: 2`. One person approved
+and the threshold was met. A historical approval that fails the independence
+check stays in the record and gives no credit. Check `quorum_met` and
+`status` before acting. A cancelled ceremony cannot authorize a change.
+
 | Kind of request | Who can decide it |
 | --- | --- |
 | Certificate requests, signing and revocations | `certs:issue` |

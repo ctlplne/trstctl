@@ -275,7 +275,12 @@ steps are the same.
 Steps 4 and 5 as commands, for scripts and for a control plane without a browser. The
 token needs `agents:read`, `owners:read`, `owners:write`, `identities:read`,
 `identities:write`, `certs:read`, `certs:issue`, `connectors:read` and
-`connectors:write`; `web-1` is the name you gave the agent.
+`connectors:write`. Here `web-1` is the name you gave the agent.
+
+Ownership attestation is a personal decision. Sign in to the tenant and make
+your own access key under **Operations → People and roles → Sessions and access
+keys**. Use that key for `owners attest`. A key created on the server host
+receives HTTP 403 even with `owners:write`.
 
 ```bash
 agent="$(trstctl-cli agents list --name web-1 | jq -er '.agents[0].id')"

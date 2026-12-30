@@ -1,6 +1,7 @@
 import type { CAAuthority } from "@/lib/api";
 import { formatDateTime } from "@/i18n/format";
 import { useTranslation } from "@/i18n/I18nProvider";
+import { ceremonyApprovalText } from "@/lib/rootCeremony";
 import { useLifetimeText } from "@/components/issuance/Lifetime";
 
 // A216: the re-key ceremony the CA calendar drafted when this authority
@@ -23,11 +24,11 @@ export function CARolloverDraft({ authority }: { authority: CAAuthority }) {
               band: String(draft.band_months),
               ceremony: draft.ceremony_id,
               status: draft.ceremony_status ?? "",
-              approvals: String(draft.approvals),
-              threshold: String(draft.threshold),
+              progress: ceremonyApprovalText(t, draft),
               when: formatDateTime(draft.drafted_at),
             })}
           </p>
+          {draft.ceremony_status === "pending" && <p>{t(draft.approvals >= draft.threshold ? "caHierarchy.ceremony.met" : "caHierarchy.rollover.waiting")}</p>}
           <p className="break-all text-xs text-muted-foreground">
             {t("caHierarchy.rollover.plan", { reason: draft.reason ?? "", ttl: lifetimeText(draft.ttl_seconds) })}
           </p>

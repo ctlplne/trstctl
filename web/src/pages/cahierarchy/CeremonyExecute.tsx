@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ceremonyApprovalText } from "@/lib/rootCeremony";
 import { CeremonyReviewFacts } from "@/components/CeremonyReviewFacts";
 import { useCan } from "@/components/rbac";
 import { Button } from "@/components/ui/button";
@@ -83,7 +84,12 @@ export function CeremonyExecute({ ceremony, onDone, withFacts = true }: { ceremo
   return (
     <section aria-label={t("ceremonyRun.heading")} className="grid gap-2 rounded-control border border-border p-3">
       <h4 className="text-sm font-semibold">{t("ceremonyRun.heading")}</h4>
-      {withFacts ? <CeremonyReviewFacts ceremony={ceremony} /> : null}
+      {withFacts ? (
+        <>
+          <p>{ceremonyApprovalText(t, ceremony)}</p>
+          <CeremonyReviewFacts ceremony={ceremony} />
+        </>
+      ) : null}
       <Button type="button" className="w-fit" loading={busy} onClick={() => void run()}>
         {t(action.button)}
       </Button>

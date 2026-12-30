@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CEREMONY_SERVER_FLOOR } from "@/lib/rootCeremony";
+import { CEREMONY_SERVER_FLOOR, ceremonyApprovalText } from "@/lib/rootCeremony";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQueryClient } from "@tanstack/react-query";
@@ -196,9 +196,7 @@ export function CACrossSignPanel({ authorities }: { authorities: CAAuthority[] }
           {ceremony.data && (
             <p role="status" className="text-sm">
               {t("caHierarchy.crossSign.status")}: {ceremony.data.status}; {t("caHierarchy.crossSign.approvals")}:{" "}
-              <Num>
-                {ceremony.data.approvals}/{ceremony.data.threshold}
-              </Num>
+              <Num>{ceremonyApprovalText(t, ceremony.data, "ratio")}</Num>
             </p>
           )}
         </CardContent>
@@ -318,13 +316,11 @@ export function CACrossSignPanel({ authorities }: { authorities: CAAuthority[] }
             <p>
               {t("caHierarchy.crossSign.ceremonyID")}: {ceremonyID && <CredentialChip value={ceremonyID} label={t("caHierarchy.crossSign.ceremonyID")} />}
             </p>
-            {ceremony.data?.status === "pending" && <p>{t("caHierarchy.crossSign.approvalHelp")}</p>}
+            {ceremony.data?.status === "pending" && ceremony.data.approvals < ceremony.data.threshold && <p>{t("caHierarchy.crossSign.approvalHelp")}</p>}
             {ceremony.data && (
               <p>
                 {t("caHierarchy.crossSign.status")}: {ceremony.data.status}; {t("caHierarchy.crossSign.approvals")}:{" "}
-                <Num>
-                  {ceremony.data.approvals}/{ceremony.data.threshold}
-                </Num>
+                <Num>{ceremonyApprovalText(t, ceremony.data, "ratio")}</Num>
               </p>
             )}
             <Button

@@ -16,14 +16,16 @@ import (
 type servedRolloverAuthority struct {
 	servedCAAuthority
 	RolloverDraft *struct {
-		BandMonths       int    `json:"band_months"`
-		CeremonyID       string `json:"ceremony_id"`
-		CeremonyStatus   string `json:"ceremony_status"`
-		Approvals        int    `json:"approvals"`
-		Threshold        int    `json:"threshold"`
-		Reason           string `json:"reason"`
-		TTLSeconds       int64  `json:"ttl_seconds"`
-		NotDraftedReason string `json:"not_drafted_reason"`
+		BandMonths        int    `json:"band_months"`
+		CeremonyID        string `json:"ceremony_id"`
+		CeremonyStatus    string `json:"ceremony_status"`
+		Approvals         int    `json:"approvals"`
+		RecordedApprovals *int   `json:"recorded_approvals"`
+		SoleOperator      bool   `json:"sole_operator"`
+		Threshold         int    `json:"threshold"`
+		Reason            string `json:"reason"`
+		TTLSeconds        int64  `json:"ttl_seconds"`
+		NotDraftedReason  string `json:"not_drafted_reason"`
 	} `json:"rollover_draft"`
 }
 
@@ -79,6 +81,7 @@ func TestServedCARolloverIsDraftedAtTheBandAndWaitsForAPerson(t *testing.T) {
 	authorities := listRolloverAuthorities(t, h, operator)
 	draft := authorities[near.ID].RolloverDraft
 	if draft == nil || draft.CeremonyID == "" || draft.CeremonyStatus != "pending" || draft.Approvals != 0 || draft.Threshold != 2 ||
+		draft.RecordedApprovals == nil || *draft.RecordedApprovals != 0 || draft.SoleOperator ||
 		draft.BandMonths > 12 || draft.TTLSeconds != int64((200*24*time.Hour).Seconds()) ||
 		!strings.Contains(draft.Reason, "Scheduled rollover: rollover near root") {
 		t.Fatalf("near root draft = %+v; want a pending re-key ceremony with the reviewed plan", draft)
@@ -103,6 +106,9 @@ func TestServedCARolloverIsDraftedAtTheBandAndWaitsForAPerson(t *testing.T) {
 	}
 	if got := listRolloverAuthorities(t, h, operator)[near.ID]; got.Status != "active" || got.SignerHandle != near.SignerHandle {
 		t.Fatalf("approval alone rotated the authority: %+v", got)
+	}
+	if d := listRolloverAuthorities(t, h, operator)[near.ID].RolloverDraft; d == nil || d.RecordedApprovals == nil || *d.RecordedApprovals != 1 || d.Approvals != 1 || d.SoleOperator {
+		t.Fatalf("draft should report exactly one independent approval: %+v", d)
 	}
 	// C0485: the calendar opened this ceremony, so one approval is not two people.
 	// One issuers:write holder approving and executing alone must be refused.

@@ -1,6 +1,6 @@
 import { ExternalCASetupLink } from "@/components/ExternalCAStatus";
 import { hasPaidPanel, PaidPanel } from "@/edition/PaidPanel";
-import { CEREMONY_SERVER_FLOOR, ceremonyStatusText, rootCeremonyRequest } from "@/lib/rootCeremony";
+import { CEREMONY_SERVER_FLOOR, ceremonyApprovalText, ceremonyStatusText, rootCeremonyRequest } from "@/lib/rootCeremony";
 import { hasPermission } from "@/lib/access";
 import { useApiQuery } from "@/lib/query";
 import { CATrustingHosts } from "@/pages/cahierarchy/CATrustingHosts";
@@ -1308,7 +1308,7 @@ function CAWorkspaceOverview({
   // A ceremony that has all its approvals waits for somebody to create the authority, not for an approval.
   const waitingCount = (waiting.data ?? []).filter((item) => item.approvals < item.threshold).length;
   const pending = ceremony
-    ? t("caHierarchy.workspace.pendingCeremony", { status: ceremonyStatusText(ceremony), approvals: ceremony.approvals, threshold: ceremony.threshold })
+    ? t("caHierarchy.workspace.pendingCeremony", { status: ceremonyStatusText(ceremony), progress: ceremonyApprovalText(t, ceremony) })
     : waitingCount > 0
       ? t("approvals.design.ceremonies", { count: waitingCount })
       : waiting.data
@@ -2516,13 +2516,9 @@ function SignIntermediateCSRDialog({ authority, onClose }: { authority: CAAuthor
             <Button type="button" variant="outline" disabled={busy || !ceremonyID.trim()} onClick={() => void refreshCeremony()}>
               {t("ca.externalCSR.refreshCeremony")}
             </Button>
-            {ceremony && (
-              <span className="text-caption">
-                {ceremony.approvals} {t("ca.externalCSR.of")} {ceremony.threshold} {t("ca.externalCSR.approvals")}
-              </span>
-            )}
+            {ceremony && <span className="text-caption">{ceremonyApprovalText(t, ceremony)}</span>}
           </div>
-          {ceremony && <p className="text-caption text-muted-foreground">{t("ca.externalCSR.distinctCustodians")}</p>}
+          {ceremony?.status === "pending" && !approved && <p className="text-caption text-muted-foreground">{t("ca.externalCSR.distinctCustodians")}</p>}
           <label className="grid gap-1 text-body font-medium">
             {t("parity.csrPem_c5931f")}
             <textarea

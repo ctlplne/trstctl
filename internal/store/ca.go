@@ -417,23 +417,26 @@ func applyCAAuthorityUpsertTx(ctx context.Context, tx pgx.Tx, authority CAAuthor
 	return nil
 }
 
-// KeyCeremony is an m-of-n CA key-generation ceremony. Approvals is the current
-// count of distinct custodian approvals that also have immutable event-log
-// evidence. Opener is the authenticated principal who started it (empty when
+// KeyCeremony is an m-of-n CA key-generation ceremony. Approvals measures
+// quorum credit. RecordedApprovals counts distinct custodian records backed
+// by approval events, including any explicit single-operator exception.
+// Opener is the authenticated principal who started it (empty when
 // unattributed), used to enforce opener != approver separation of duties
 // (PKIGOV-006).
 type KeyCeremony struct {
-	ID          string
-	TenantID    string
-	Purpose     string
-	Threshold   int
-	Status      string // pending | completed | cancelled
-	Approvals   int
-	Opener      string
-	CreatedAt   time.Time
-	ClosedAt    *time.Time
-	ClosedBy    string
-	CloseReason string
+	ID                string
+	TenantID          string
+	Purpose           string
+	Threshold         int
+	Status            string // pending | completed | cancelled
+	Approvals         int
+	RecordedApprovals int
+	SoleOperator      bool
+	Opener            string
+	CreatedAt         time.Time
+	ClosedAt          *time.Time
+	ClosedBy          string
+	CloseReason       string
 	// Reviewed is the CA settings that the custodians reviewed, as JSON text, or empty.
 	Reviewed string
 }
@@ -706,8 +709,8 @@ func (s *Store) ReserveKeyCeremonyApproval(ctx context.Context, tenantID, ceremo
 			tenantID, ceremonyID, custodian).Scan(&evidenced); err != nil {
 			return err
 		}
-		independentCount, err := s.countIndependentKeyCeremonyApprovalsTx(ctx, tx, tenantID, ceremonyID, opener)
-		count = independentCount
+		summary, err := s.keyCeremonyApprovalSummaryTx(ctx, tx, tenantID, ceremonyID, opener)
+		count = summary.credit
 		return err
 	})
 	return count, !evidenced, err
@@ -743,8 +746,8 @@ func (s *Store) AttachKeyCeremonyApprovalEvidence(ctx context.Context, tenantID,
 		if err := tx.QueryRow(ctx, `SELECT opener FROM ca_key_ceremonies WHERE tenant_id=$1 AND id=$2`, tenantID, ceremonyID).Scan(&opener); err != nil {
 			return err
 		}
-		independentCount, err := s.countIndependentKeyCeremonyApprovalsTx(ctx, tx, tenantID, ceremonyID, opener)
-		count = independentCount
+		summary, err := s.keyCeremonyApprovalSummaryTx(ctx, tx, tenantID, ceremonyID, opener)
+		count = summary.credit
 		return err
 	})
 	return count, err
@@ -756,17 +759,14 @@ func (s *Store) GetKeyCeremony(ctx context.Context, tenantID, id string) (KeyCer
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx,
 			`SELECT id::text, tenant_id::text, purpose, threshold, status, opener, created_at,
-			        (SELECT count(*) FROM ca_ceremony_approvals a
-			          WHERE a.tenant_id = c.tenant_id AND a.ceremony_id = c.id
-			            AND a.approval_event_id IS NOT NULL),
 			        c.closed_at, COALESCE(c.closed_by, ''), COALESCE(c.close_reason, ''), c.reviewed
 			   FROM ca_key_ceremonies c WHERE tenant_id = $1 AND id = $2`, tenantID, id).
-			Scan(&c.ID, &c.TenantID, &c.Purpose, &c.Threshold, &c.Status, &c.Opener, &c.CreatedAt, &c.Approvals,
+			Scan(&c.ID, &c.TenantID, &c.Purpose, &c.Threshold, &c.Status, &c.Opener, &c.CreatedAt,
 				&c.ClosedAt, &c.ClosedBy, &c.CloseReason, &c.Reviewed); err != nil {
 			return err
 		}
-		var err error
-		c.Approvals, err = s.countIndependentKeyCeremonyApprovalsTx(ctx, tx, tenantID, id, c.Opener)
+		summary, err := s.keyCeremonyApprovalSummaryTx(ctx, tx, tenantID, id, c.Opener)
+		c.Approvals, c.RecordedApprovals, c.SoleOperator = summary.credit, summary.recorded, summary.sole
 		return err
 	})
 	return c, err
@@ -788,13 +788,19 @@ func (s *Store) ListKeyCeremonyIDs(ctx context.Context, tenantID, status string,
 	return ids, err
 }
 
+type keyCeremonyApprovalSummary struct {
+	credit   int
+	recorded int
+	sole     bool
+}
+
 // Keep pre-fix event-backed approvals in the audit history, but give them no
 // quorum power when the custodian minted a token for the ceremony opener.
-func (s *Store) countIndependentKeyCeremonyApprovalsTx(ctx context.Context, tx pgx.Tx, tenantID, ceremonyID, opener string) (int, error) {
+func (s *Store) keyCeremonyApprovalSummaryTx(ctx context.Context, tx pgx.Tx, tenantID, ceremonyID, opener string) (keyCeremonyApprovalSummary, error) {
 	rows, err := tx.Query(ctx, `SELECT custodian, sole_operator FROM ca_ceremony_approvals
 		WHERE tenant_id=$1 AND ceremony_id=$2 AND approval_event_id IS NOT NULL ORDER BY custodian LIMIT 1025`, tenantID, ceremonyID)
 	if err != nil {
-		return 0, err
+		return keyCeremonyApprovalSummary{}, err
 	}
 	custodians := make([]string, 0)
 	soleSeen := false
@@ -803,18 +809,18 @@ func (s *Store) countIndependentKeyCeremonyApprovalsTx(ctx context.Context, tx p
 		var sole bool
 		if err := rows.Scan(&custodian, &sole); err != nil {
 			rows.Close()
-			return 0, err
+			return keyCeremonyApprovalSummary{}, err
 		}
 		soleSeen = soleSeen || sole && opener != ""
 		custodians = append(custodians, custodian)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
-		return 0, err
+		return keyCeremonyApprovalSummary{}, err
 	}
 	rows.Close()
 	if len(custodians) > 1024 {
-		return 0, fmt.Errorf("store: ceremony approvals exceed review bound")
+		return keyCeremonyApprovalSummary{}, fmt.Errorf("store: ceremony approvals exceed review bound")
 	}
 	count := 0
 	for _, custodian := range custodians {
@@ -823,7 +829,7 @@ func (s *Store) countIndependentKeyCeremonyApprovalsTx(ctx context.Context, tx p
 		}
 		minter, err := s.DelegatedTokenMinterMatchesTx(ctx, tx, tenantID, opener, []string{custodian})
 		if err != nil {
-			return 0, err
+			return keyCeremonyApprovalSummary{}, err
 		}
 		if !minter {
 			count++
@@ -834,13 +840,13 @@ func (s *Store) countIndependentKeyCeremonyApprovalsTx(ctx context.Context, tx p
 		var threshold int
 		if err := tx.QueryRow(ctx, `SELECT threshold FROM ca_key_ceremonies WHERE tenant_id=$1 AND id=$2`,
 			tenantID, ceremonyID).Scan(&threshold); err != nil {
-			return 0, err
+			return keyCeremonyApprovalSummary{}, err
 		}
 		if count < threshold {
 			count = threshold
 		}
 	}
-	return count, nil
+	return keyCeremonyApprovalSummary{credit: count, recorded: len(custodians), sole: soleSeen}, nil
 }
 
 // LockPendingKeyCeremonyTx serializes a terminal decision with CA consumption

@@ -805,10 +805,13 @@ func componentSchemas() map[string]*Schema {
 	caStandingApprovalRevokeReq := object(map[string]*Schema{"reason": str()}, "reason")
 	caCeremony := object(map[string]*Schema{
 		"id": uuid(), "tenant_id": uuid(), "purpose": str(), "threshold": {Type: "integer"},
-		"status":     {Type: "string", Description: "pending until the operation the ceremony authorizes has run, also once enough custodians approved it (quorum_met)."},
-		"notice":     {Type: "string", Description: "Present while the ceremony waits and the workspace knows too few people who can approve it. Somebody who has never signed in is not known yet."},
-		"quorum_met": {Type: "boolean", Description: "The ceremony has every approval it needs. A pending one waits for someone to run the operation it authorizes, such as creating the root; a completed one records that its quorum was met. A cancelled one is never met."},
-		"approvals":  {Type: "integer"}, "opener": str(), "created_at": timestamp(),
+		"status":             {Type: "string", Description: "pending until the operation the ceremony authorizes has run, also once enough custodians approved it (quorum_met)."},
+		"notice":             {Type: "string", Description: "Present while the ceremony waits and the workspace knows too few people who can approve it. Somebody who has never signed in is not known yet."},
+		"quorum_met":         {Type: "boolean", Description: "The ceremony has every approval it needs. A pending one waits for someone to run the operation it authorizes, such as creating the root; a completed one records that its quorum was met. A cancelled one is never met."},
+		"approvals":          {Type: "integer", Description: "Credit toward the approval threshold. A single-operator approval can satisfy the entire threshold."},
+		"recorded_approvals": {Type: "integer", Description: "Number of custodian approval records backed by events. Each record counts once, including a single-operator approval."},
+		"sole_operator":      {Type: "boolean", Description: "True when an explicit single-operator approval was recorded for this ceremony."},
+		"opener":             str(), "created_at": timestamp(),
 		"closed_at": timestamp(), "closed_by": str(), "close_reason": str(),
 		"release_review": ref("CAReleaseCeremonyReview"),
 		"review": object(map[string]*Schema{
@@ -1266,7 +1269,9 @@ func componentSchemas() map[string]*Schema {
 		"ceremony_id": uuid(),
 		"ceremony_status": {Type: "string", Enum: []string{"pending", "completed", "cancelled"},
 			Description: "The drafted re-key ceremony's state: pending until custodians approve and a person executes the re-key with this plan."},
-		"approvals":           {Type: "integer"},
+		"approvals":           {Type: "integer", Description: "Credit toward the approval threshold. A single-operator approval can satisfy the entire threshold."},
+		"recorded_approvals":  {Type: "integer", Description: "Number of custodian approval records backed by events. Each record counts once, including a single-operator approval."},
+		"sole_operator":       {Type: "boolean", Description: "True when an explicit single-operator approval was recorded for this ceremony."},
 		"threshold":           {Type: "integer"},
 		"preview_fingerprint": str(),
 		"reason":              {Type: "string", Description: "The re-key reason the ceremony binds; execute the re-key with it and ttl_seconds."},

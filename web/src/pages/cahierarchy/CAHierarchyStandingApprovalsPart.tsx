@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { CEREMONY_SERVER_FLOOR } from "@/lib/rootCeremony";
+import { CEREMONY_SERVER_FLOOR, ceremonyApprovalText } from "@/lib/rootCeremony";
 import { X } from "lucide-react";
 import { Dialog } from "@/components/Dialog";
 import { useCan } from "@/components/rbac";
@@ -385,7 +385,7 @@ export function StandingApprovalsDialog({ authority, onClose }: { authority: CAA
               </Button>
               {ceremony && (
                 <span className="text-caption">
-                  {t("caHierarchy.standingApprovals.ceremonyProgress", { id: ceremony.id, approvals: ceremony.approvals, threshold: ceremony.threshold })}
+                  {t("caHierarchy.standingApprovals.ceremonyProgress", { id: ceremony.id, progress: ceremonyApprovalText(t, ceremony) })}
                 </span>
               )}
             </div>
@@ -395,7 +395,7 @@ export function StandingApprovalsDialog({ authority, onClose }: { authority: CAA
                 {review.input !== reviewedInput && <span className="ml-2">{t("caHierarchy.standingApprovals.reviewStale")}</span>}
               </p>
             )}
-            <p className="text-caption text-muted-foreground">{t("caHierarchy.standingApprovals.ceremonyHelp")}</p>
+            {!approved && <p className="text-caption text-muted-foreground">{t("caHierarchy.standingApprovals.ceremonyHelp")}</p>}
             <footer className="flex justify-end">
               <Button type="submit" disabled={busy || !reviewCurrent || !approved}>
                 {t("caHierarchy.standingApprovals.grant")}

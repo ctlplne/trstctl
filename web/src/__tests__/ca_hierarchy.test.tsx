@@ -1077,6 +1077,43 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     expect(within(draft).getByText(/Lifetime 200 days/)).toBeInTheDocument();
   });
 
+  it("shows who approved a scheduled rollover even when the single operator met a threshold of one", async () => {
+    apiMock.caAuthorities.mockResolvedValue({
+      items: [
+        {
+          id: "ca-solo",
+          tenant_id: "tenant-a",
+          common_name: "Solo Root CA",
+          kind: "root",
+          status: "active",
+          certificate_pem: "public certificate",
+          signer_handle: "ca/solo",
+          serial: "8",
+          max_path_len: 1,
+          created_at: "2026-04-01T00:00:00Z",
+          rollover_draft: {
+            band_months: 6,
+            not_after: "2027-05-16T00:00:00Z",
+            ceremony_id: "solo-rollover",
+            ceremony_status: "pending",
+            approvals: 1,
+            threshold: 1,
+            recorded_approvals: 1,
+            sole_operator: true,
+            ttl_seconds: 17280000,
+            drafted_at: "2026-10-28T09:00:00Z",
+          },
+        },
+      ],
+    });
+    renderCAHierarchy("/ca-hierarchy?tab=authorities");
+    const table = await screen.findByRole("table", { name: "Served CA authorities" });
+    await userEvent.setup().click(await within(table).findByRole("button", { name: "Details" }));
+    const dialog = await screen.findByRole("dialog", { name: "Solo Root CA" });
+    expect(within(dialog).getByText(/1 custodian approved.*single-operator.*threshold 1/i)).toBeVisible();
+    expect(within(dialog).getByText(/the approval rule is met/i)).toBeVisible();
+  });
+
   it("reviews and opens the exact external intermediate CSR ceremony before signing", async () => {
     const user = userEvent.setup();
     const authority = {
@@ -1701,6 +1738,37 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     await waitFor(() => expect(apiMock.caCeremony).toHaveBeenCalledWith(id));
     expect(await screen.findByRole("button", { name: `Approve ceremony ${id}` })).toBeEnabled();
     expect(screen.queryByRole("heading", { name: "Waiting for approval" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Open ceremonies" })).not.toBeInTheDocument();
+  });
+
+  it("shows the recorded custodian count and the single-operator exception in the queue, active ceremony and completed history", async () => {
+    const user = userEvent.setup();
+    const id = "a6e2d916-0d8a-4e3d-8a06-222fe0f60b80";
+    const single = {
+      id,
+      tenant_id: "tenant-a",
+      purpose: "root:reviewed-spec",
+      threshold: 2,
+      approvals: 2,
+      recorded_approvals: 1,
+      sole_operator: true,
+      status: "pending",
+      opener: "eval-admin",
+      created_at: "2026-10-06T16:42:00Z",
+    };
+    apiMock.caCeremonies.mockResolvedValue([single]);
+    apiMock.caCeremony.mockResolvedValue({ ...single, status: "completed" });
+    renderCAHierarchy("/ca-hierarchy?tab=lifecycle");
+    const progress = /1 custodian approved.*single-operator.*threshold 2/i;
+    expect(await screen.findByText(/opened by eval-admin.*1 custodian approved.*single-operator/i)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Open Create a root authority" }));
+    const active = await screen.findByRole("region", { name: "Active ceremony" });
+    expect(within(active).getByText(progress)).toBeVisible();
+    expect(within(active).getByRole("button", { name: `Approve ceremony ${id}` })).toBeDisabled();
+    await user.click(within(active).getByRole("button", { name: `View ceremony ${id}` }));
+    const detail = await screen.findByRole("dialog", { name: "Ceremony detail" });
+    expect(within(detail).getByText(progress)).toBeVisible();
+    expect(screen.queryByText(/2 (?:of|\/) 2 approvals/i)).not.toBeInTheDocument();
   });
 
   it("lets a custodian cancel a waiting ceremony from the list, and only one who may write", async () => {

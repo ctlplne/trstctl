@@ -57,7 +57,8 @@ type caHierarchyService struct {
 	revocationBaseURL         string
 	requireRevocationPointers bool
 	// minApprovals is the configured ceremony threshold floor (F264).
-	minApprovals int
+	minApprovals        int
+	regulatedGovernance bool
 	// rolloverDraftBand is ca.rollover_draft_band_months (A216); 0 is off.
 	rolloverDraftBand int
 
@@ -77,6 +78,7 @@ func (s *Server) buildCAHierarchyService(d Deps) api.CAHierarchyService {
 		requireRevocationPointers: d.CAHierarchyRequireRevocationPointers,
 		signers:                   map[string]*signing.RemoteSigner{},
 		minApprovals:              d.CACeremonyMinApprovals,
+		regulatedGovernance:       d.RegulatedGovernance,
 		rolloverDraftBand:         d.CARolloverDraftBandMonths,
 	}
 }
@@ -112,20 +114,22 @@ func (h *caHierarchyService) ceremonyThresholdFloor(threshold int) error {
 	return nil
 }
 
-// unreachableThreshold says why a ceremony with this threshold could never be approved: somebody
-// else can approve now, and fewer of them than it needs. It is empty when enough can, and when
-// nobody else can: the opener may then invite a colleague or turn single-operator mode on, and
-// the ceremony waits for either.
-func (h *caHierarchyService) unreachableThreshold(ctx context.Context, tenantID, opener string, threshold int) (string, error) {
-	alone, err := h.store.SingleOperatorStanding(ctx, tenantID, opener, authz.ApprovalCACeremonies)
-	if err != nil || alone {
-		return "", err
+// ceremonyApprovers reports a threshold the known approvers cannot meet,
+// and whether this opener currently qualifies for the explicit exception.
+// With no known colleagues a ceremony can wait for a new custodian.
+// Approval always checks eligibility again under the ceremony lock.
+func (h *caHierarchyService) ceremonyApprovers(ctx context.Context, tenantID, opener string, threshold int) (notice string, single bool, err error) {
+	if !h.regulatedGovernance {
+		alone, err := h.store.SingleOperatorStanding(ctx, tenantID, opener, authz.ApprovalCACeremonies)
+		if err != nil || alone {
+			return "", alone, err
+		}
 	}
 	others, err := h.store.ApproversBesides(ctx, tenantID, opener, authz.ApprovalCACeremonies)
 	if err != nil || len(others) == 0 || len(others) >= threshold {
-		return "", err
+		return "", false, err
 	}
-	return api.UnreachableApprovalsText("threshold", threshold, others, "a role that may manage CAs"), nil
+	return api.UnreachableApprovalsText("threshold", threshold, others, "a role that may manage CAs"), false, nil
 }
 
 // custodianNotice says that a ceremony needs more people than the tenant knows who can approve
@@ -137,7 +141,7 @@ func (h *caHierarchyService) custodianNotice(ctx context.Context, tenantID, open
 	if err != nil || len(others) >= threshold {
 		return "", err
 	}
-	if len(others) == 0 {
+	if len(others) == 0 && !h.regulatedGovernance {
 		alone, err := h.store.SingleOperatorStanding(ctx, tenantID, opener, authz.ApprovalCACeremonies)
 		if err != nil || alone {
 			return "", err
@@ -173,18 +177,20 @@ func (h *caHierarchyService) PreviewCeremony(ctx context.Context, tenantID strin
 		RequiredPermission:     "issuers:write",
 		NormalizedSpec:         normalizedSpec,
 		Changes:                ceremonyPreviewChanges(req.Operation),
-		Risks:                  ceremonyPreviewRisks(req.Operation),
+		Risks:                  ceremonyPreviewRisks(req.Operation, false),
 		VerificationSteps:      ceremonyPreviewVerification(req.Operation),
 		SensitiveInputs:        ceremonySensitiveInputs(req),
 		PreviewWrites:          []string{},
 		PreviewExternalEffects: []string{},
 	}
 	if actor, ok := events.ActorFromContext(ctx); ok {
-		notice, err := h.unreachableThreshold(ctx, tenantID, actor.Subject, req.Threshold)
+		notice, single, err := h.ceremonyApprovers(ctx, tenantID, actor.Subject, req.Threshold)
 		if err != nil {
 			return api.CACeremonyPlanPreview{}, err
 		}
-		if notice != "" {
+		if single {
+			preview.Risks = ceremonyPreviewRisks(req.Operation, true)
+		} else if notice != "" {
 			preview.Ready = false
 		} else if notice, err = h.custodianNotice(ctx, tenantID, actor.Subject, req.Threshold); err != nil {
 			return api.CACeremonyPlanPreview{}, err
@@ -434,7 +440,7 @@ func (h *caHierarchyService) StartCeremony(ctx context.Context, tenantID string,
 		opener = a.Subject
 	}
 	if opener != "" {
-		refusal, err := h.unreachableThreshold(ctx, tenantID, opener, threshold)
+		refusal, _, err := h.ceremonyApprovers(ctx, tenantID, opener, threshold)
 		if err != nil {
 			return api.CAKeyCeremony{}, err
 		}
@@ -2272,6 +2278,7 @@ func ceremonyResponse(c store.KeyCeremony) api.CAKeyCeremony {
 	return api.CAKeyCeremony{
 		ID: c.ID, TenantID: c.TenantID, Purpose: shownCeremonyPurpose(c.TenantID, c.Purpose), Threshold: c.Threshold,
 		Status: c.Status, Approvals: c.Approvals, Opener: c.Opener, CreatedAt: c.CreatedAt,
+		RecordedApprovals: c.RecordedApprovals, SoleOperator: c.SoleOperator,
 		QuorumMet: (c.Status == "pending" || c.Status == "completed") && c.Approvals >= c.Threshold,
 		ClosedAt:  c.ClosedAt, ClosedBy: c.ClosedBy, CloseReason: c.CloseReason,
 		Review: ceremonyReview(c.Reviewed),

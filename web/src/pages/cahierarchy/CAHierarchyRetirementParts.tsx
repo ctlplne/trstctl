@@ -1,6 +1,6 @@
 import { RetirementApprovals } from "./RetirementApprovals";
 import { CALastRevocationList, type OpenCeremonyReview } from "./CALastRevocationList";
-import { CEREMONY_SERVER_FLOOR } from "@/lib/rootCeremony";
+import { CEREMONY_SERVER_FLOOR, ceremonyApprovalText } from "@/lib/rootCeremony";
 import { useRuntimeOperationExecution } from "@/lib/capabilities";
 import { newIdempotencyKey } from "@/lib/apiTransport";
 import { useAuth } from "@/auth/AuthProvider";
@@ -455,8 +455,8 @@ function RetirementChecklistPanel({ keyId, status, openCeremonyReview }: { keyId
           {releaseCeremony && (
             <div className="grid gap-2 text-sm">
               <p>
-                {translateNow("caHierarchy.release.ceremony")}: <span className="font-mono">{releaseCeremony.id}</span> · {releaseCeremony.approvals}/
-                {releaseCeremony.threshold}
+                {translateNow("caHierarchy.release.ceremony")}: <span className="font-mono">{releaseCeremony.id}</span> ·{" "}
+                {ceremonyApprovalText(translateNow, releaseCeremony, "ratio")}
               </p>
               {releaseCeremony.release_review && (
                 <dl className="grid gap-1 break-all text-xs sm:grid-cols-2">

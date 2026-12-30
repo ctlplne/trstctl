@@ -1977,13 +1977,15 @@ func TestServedCAExistingImportPendingCSRReadDoesNotPublish(t *testing.T) {
 }
 
 type servedCACeremony struct {
-	Review    *api.CACeremonyReview `json:"review"`
-	ID        string                `json:"id"`
-	Purpose   string                `json:"purpose"`
-	Threshold int                   `json:"threshold"`
-	Status    string                `json:"status"`
-	Approvals int                   `json:"approvals"`
-	QuorumMet bool                  `json:"quorum_met"`
+	RecordedApprovals *int                  `json:"recorded_approvals"`
+	SoleOperator      bool                  `json:"sole_operator"`
+	Review            *api.CACeremonyReview `json:"review"`
+	ID                string                `json:"id"`
+	Purpose           string                `json:"purpose"`
+	Threshold         int                   `json:"threshold"`
+	Status            string                `json:"status"`
+	Approvals         int                   `json:"approvals"`
+	QuorumMet         bool                  `json:"quorum_met"`
 }
 
 type servedCAAuthority struct {
@@ -2206,6 +2208,9 @@ func approveCACeremony(t *testing.T, h *servedHarness, token, ceremonyID string,
 	var got servedCACeremony
 	if err := json.Unmarshal(raw, &got); err != nil || got.Approvals != wantApprovals {
 		t.Fatalf("decode approval count: %v got=%+v body=%s", err, got, raw)
+	}
+	if got.RecordedApprovals == nil || *got.RecordedApprovals != wantApprovals || got.SoleOperator {
+		t.Fatalf("independent approval record disagrees with %d approvals: %s", wantApprovals, raw)
 	}
 	// A ceremony stays pending until its operation runs, so the answer has to
 	// say when no further approval is needed.

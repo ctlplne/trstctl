@@ -51,7 +51,11 @@ func ceremonyPreviewChanges(operation string) []string {
 	}
 }
 
-func ceremonyPreviewRisks(operation string) []string {
+func ceremonyPreviewRisks(operation string, single bool) []string {
+	approvals := "The server will require distinct custodian approvals."
+	if single {
+		approvals = "You currently qualify for single-operator approval. If you explicitly approve alone, one recorded approval satisfies the threshold. The server checks eligibility again when you approve."
+	}
 	if operation == operationPublishLastCRL {
 		return []string{
 			"A client that fetches this list asks for no other until the last certificate of the authority ends, so it does not learn of a revocation made afterwards. Revoke everything that has to be revoked first.",
@@ -62,7 +66,7 @@ func ceremonyPreviewRisks(operation string) []string {
 		return []string{
 			"Revocation is permanent: the key signs no certificate, CRL or OCSP response again, and its last published CRL stays until its next-update time.",
 			"Certificates this authority issued stop validating only where relying parties check its parent's CRL; a root has no issuer, so it must be removed from trust stores.",
-			"The server will require distinct custodian approvals and revalidate the exact authority, certificate, signer handle and reason before execution.",
+			approvals + " The server will revalidate the exact authority, certificate, signer handle and reason before execution.",
 		}
 	}
 	if operation == "grant_upstream_standing_approval" {
@@ -79,7 +83,7 @@ func ceremonyPreviewRisks(operation string) []string {
 	}
 	risks := []string{
 		"A completed ceremony can authorize a later change to certificate trust or signing authority.",
-		"The server will require distinct custodian approvals and revalidate the exact ceremony purpose before execution.",
+		approvals + " The server will revalidate the exact ceremony purpose before execution.",
 	}
 	if strings.Contains(operation, "offline") {
 		risks = append(risks, "Only public certificate material is accepted; private-key material is rejected at the server boundary.")
@@ -113,7 +117,7 @@ func ceremonyPreviewVerification(operation string) []string {
 	}
 	steps := []string{
 		"Confirm the operation, authority identity, CA profile, and required approval threshold match the intended change.",
-		"After the ceremony starts, verify each distinct approval and the immutable ceremony event before executing the CA change.",
+		"Before execution, check each approval event, the recorded approval count, any single-operator exception and the immutable ceremony event.",
 		"After execution, verify authority status, chain, expiry, signer custody, and the matching immutable audit event.",
 	}
 	if operation == "rekey_ca" || operation == "rekey_offline_root" || operation == "cross_sign_ca" || operation == "import_offline_cross_sign" {

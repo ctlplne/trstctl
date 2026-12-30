@@ -56,6 +56,10 @@ func TestKeyCeremonyRejectsHistoricalDelegatedMinter(t *testing.T) {
 	if _, _, err := s.ReserveKeyCeremonyApproval(ctx, tenantA, ceremonyID, "independent"); err != nil {
 		t.Fatalf("independent custodian refused: %v", err)
 	}
+	record, err := s.GetKeyCeremony(ctx, tenantA, ceremonyID)
+	if err != nil || record.RecordedApprovals != 0 || record.Approvals != 0 || record.SoleOperator {
+		t.Fatalf("a reservation without an event cannot count as a recorded approval: %+v (%v)", record, err)
+	}
 }
 
 func TestRetainedDelegatedMinterCeremonyEvidenceCannotReachQuorum(t *testing.T) {
@@ -75,6 +79,10 @@ func TestRetainedDelegatedMinterCeremonyEvidenceCannotReachQuorum(t *testing.T) 
 			"77000000-0000-4000-8000-000000000978", 1, time.Now().UTC())
 	}); err != nil {
 		t.Fatalf("project retained minter evidence: %v", err)
+	}
+	record, err := s.GetKeyCeremony(ctx, tenantA, ceremonyID)
+	if err != nil || record.RecordedApprovals != 1 || record.Approvals != 0 || record.SoleOperator {
+		t.Fatalf("retained minter approval must remain visible with no quorum credit: %+v (%v)", record, err)
 	}
 	if err := consumeCeremonyForTest(t, s, ceremonyID, "root"); !errors.Is(err, store.ErrKeyCeremonyQuorumNotMet) {
 		t.Errorf("retained minter evidence authorized new CA: %v", err)

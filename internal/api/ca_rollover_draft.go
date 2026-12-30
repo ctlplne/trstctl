@@ -16,6 +16,8 @@ type caRolloverDraft struct {
 	CeremonyID         string    `json:"ceremony_id,omitempty"`
 	CeremonyStatus     string    `json:"ceremony_status,omitempty"`
 	Approvals          int       `json:"approvals"`
+	RecordedApprovals  int       `json:"recorded_approvals"`
+	SoleOperator       bool      `json:"sole_operator,omitempty"`
 	Threshold          int       `json:"threshold"`
 	PreviewFingerprint string    `json:"preview_fingerprint,omitempty"`
 	Reason             string    `json:"reason,omitempty"`
@@ -48,6 +50,7 @@ func (a *API) attachRolloverDrafts(ctx context.Context, tenantID string, out []c
 				return err
 			}
 			draft.CeremonyStatus, draft.Approvals, draft.Threshold = ceremony.Status, ceremony.Approvals, ceremony.Threshold
+			draft.RecordedApprovals, draft.SoleOperator = ceremony.RecordedApprovals, ceremony.SoleOperator
 		}
 		out[i].RolloverDraft = draft
 	}

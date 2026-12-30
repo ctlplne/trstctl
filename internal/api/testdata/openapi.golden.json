@@ -18626,6 +18626,7 @@
       "CAKeyCeremony": {
         "properties": {
           "approvals": {
+            "description": "Credit toward the approval threshold. A single-operator approval can satisfy the entire threshold.",
             "type": "integer"
           },
           "close_reason": {
@@ -18663,6 +18664,10 @@
           "quorum_met": {
             "description": "The ceremony has every approval it needs. A pending one waits for someone to run the operation it authorizes, such as creating the root; a completed one records that its quorum was met. A cancelled one is never met.",
             "type": "boolean"
+          },
+          "recorded_approvals": {
+            "description": "Number of custodian approval records backed by events. Each record counts once, including a single-operator approval.",
+            "type": "integer"
           },
           "release_review": {
             "$ref": "#/components/schemas/CAReleaseCeremonyReview"
@@ -18761,6 +18766,10 @@
               "excluded_names"
             ],
             "type": "object"
+          },
+          "sole_operator": {
+            "description": "True when an explicit single-operator approval was recorded for this ceremony.",
+            "type": "boolean"
           },
           "status": {
             "description": "pending until the operation the ceremony authorizes has run, also once enough custodians approved it (quorum_met).",
@@ -19130,6 +19139,7 @@
       "CARolloverDraft": {
         "properties": {
           "approvals": {
+            "description": "Credit toward the approval threshold. A single-operator approval can satisfy the entire threshold.",
             "type": "integer"
           },
           "band_months": {
@@ -19167,6 +19177,14 @@
           "reason": {
             "description": "The re-key reason the ceremony binds; execute the re-key with it and ttl_seconds.",
             "type": "string"
+          },
+          "recorded_approvals": {
+            "description": "Number of custodian approval records backed by events. Each record counts once, including a single-operator approval.",
+            "type": "integer"
+          },
+          "sole_operator": {
+            "description": "True when an explicit single-operator approval was recorded for this ceremony.",
+            "type": "boolean"
           },
           "threshold": {
             "type": "integer"

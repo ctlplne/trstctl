@@ -12,6 +12,7 @@ import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useTranslation } from "@/i18n/I18nProvider";
+import { ceremonyApprovalText } from "@/lib/rootCeremony";
 import { api, type BreakglassAuthorityReceipt, type BreakglassAuthorityReceiptList, type BreakglassCeremony } from "@/lib/api";
 import { apiProblemMessage } from "@/lib/apiProblem";
 import { useCapabilityExecution } from "@/lib/capabilities";
@@ -186,7 +187,7 @@ function AuthorityProcedure({ kind, onCompleted }: { kind: AuthorityKind; onComp
         </div>
         {ceremony ? (
           <div className="grid gap-3 rounded-control border border-border p-3 text-sm">
-            <p className="font-medium">{t("breakglass.ceremony.progress", { approvals: ceremony.approvals, threshold: ceremony.threshold })}</p>
+            <p className="font-medium">{ceremonyApprovalText(t, ceremony, "breakglass")}</p>
             <p className="break-all font-mono text-xs">{t("breakglass.history.ceremony", { id: ceremony.id })}</p>
             <p className="break-all font-mono text-xs">{t("breakglass.authority.purpose", { purpose: ceremony.purpose })}</p>
             <p className="text-muted-foreground">{t("breakglass.ceremony.help")}</p>

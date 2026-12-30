@@ -8,6 +8,7 @@ import { RuleChanges } from "@/components/RuleChanges";
 import { ProviderRequestsWaiting } from "@/components/ProviderRequestsWaiting";
 import { CeremonyReviewFacts } from "@/components/CeremonyReviewFacts";
 import { CeremonyExecute } from "@/pages/cahierarchy/CeremonyExecute";
+import { ceremonyApprovalText } from "@/lib/rootCeremony";
 import { ceremonyPurposeText } from "@/lib/ceremonyPurpose";
 import { diffProfileSpecs } from "@/lib/profileDiff";
 import { useAuth } from "@/auth/AuthProvider";
@@ -164,6 +165,8 @@ function ScopedApprovals({ scope }: { scope: string }) {
   // Key ceremonies are decided on the authority pages, but they wait for a decision too and the summary counts them.
   const ceremonies = useApiQuery(["ca-ceremonies-pending"], () => api.caCeremonies("pending"), { enabled: canReadIssuance, retry: false });
   const ceremonyCount = canReadIssuance ? (ceremonies.data?.length ?? 0) : 0;
+  // An approved ceremony stays pending until the CA operation is executed.
+  const readyCount = canReadIssuance ? (ceremonies.data?.filter((item) => item.approvals >= item.threshold).length ?? 0) : 0;
   const independentRow = rows.find((row) => !requesterMatchesPrincipal(row, user)) ?? null;
   const independentIssuance = waitingIssuance.find((request) => !issuanceRequesterMatchesPrincipal(request, user));
   const independentProfile = canApproveProfiles ? (waitingProfiles.find((request) => !profileRequesterMatchesPrincipal(request, user)) ?? null) : null;
@@ -573,12 +576,13 @@ function ScopedApprovals({ scope }: { scope: string }) {
             ? t("approvals.design.oneWaitingTitle")
             : t("approvals.design.manyWaitingTitle", { count: String(waitingCount) });
   const requestsText = waitingCount === 1 ? t("approvals.design.oneWaiting") : t("approvals.design.manyWaiting", { count: String(waitingCount) });
-  const countText =
-    ceremonyCount === 0
-      ? requestsText
-      : waitingCount === 0
-        ? t("approvals.design.ceremonies", { count: ceremonyCount })
-        : `${requestsText}. ${t("approvals.design.ceremonies", { count: ceremonyCount })}`;
+  const countText = [
+    ceremonyCount === 0 ? requestsText : waitingCount > 0 ? `${requestsText}.` : "",
+    ceremonyCount > readyCount ? t("approvals.design.ceremonies", { count: ceremonyCount - readyCount }) : "",
+    readyCount > 0 ? t("approvals.design.ceremoniesReady", { count: readyCount }) : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
   const reviewActionHelp = summaryLoading
     ? t("approvals.design.reviewChecking")
     : visibleError
@@ -1398,6 +1402,7 @@ function WaitingElsewhere({ canReview, canReadCeremonies }: { canReview: boolean
       {ceremonies.data?.map((ceremony) => (
         <li key={ceremony.id} className="grid gap-2 rounded-control border border-border bg-card p-3">
           <p className="font-medium">{ceremonyPurposeText(t, ceremony.purpose)}</p>
+          <p>{ceremonyApprovalText(t, ceremony)}</p>
           <CeremonyReviewFacts ceremony={ceremony} />
           <CeremonyExecute ceremony={ceremony} withFacts={false} />
         </li>
