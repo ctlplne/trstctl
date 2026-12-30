@@ -374,3 +374,10 @@ a56bd26affc5cdbd44808aabd2f6cfdb138d6b58:docs/examples/agent-delegation-vector.j
 a56bd26affc5cdbd44808aabd2f6cfdb138d6b58:docs/examples/agent-delegation-vector.json:generic-api-key:88
 a56bd26affc5cdbd44808aabd2f6cfdb138d6b58:docs/examples/agent-delegation-vector.json:generic-api-key:96
 a56bd26affc5cdbd44808aabd2f6cfdb138d6b58:docs/examples/agent-delegation-vector.json:generic-api-key:101
+
+# Public provider-operation SHA-256 test vectors, independently recomputed from
+# the fixed operation ID, action, source key ID and ECDSA-P256 algorithm. These
+# identify expected objects; they grant no access. Only these introducing
+# commit/path/rule/line fingerprints are classified; all new matches still fail.
+5aacbb8882cdf14d0d89b978e3b927360aaacf85:internal/api/managedkey_failure_test.go:generic-api-key:80
+5aacbb8882cdf14d0d89b978e3b927360aaacf85:internal/api/managedkey_failure_test.go:generic-api-key:81
