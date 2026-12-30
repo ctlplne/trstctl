@@ -37,8 +37,8 @@ const (
 	managedKeyFailureProviderEmpty  = "provider_empty_signature"
 	managedKeyFailureJournal        = "provider_failure_journal_unavailable"
 	// managedKeyFailureWeakKey is the signer's own verdict, not provider text:
-	// the provider generated a key the weak-key checks refuse, and the signer
-	// zeroized it (eMudhra, Part 4). It is final; a retry repeats it.
+	// the provider generated a key the weak-key checks refuse. A cleanup
+	// request is distinct from confirmed destruction.
 	managedKeyFailureWeakKey = "provider_key_weak"
 )
 
@@ -488,8 +488,10 @@ func (r *managedKeyRuntime) execute(ctx context.Context, req *signerpb.ManageKey
 	if provider == nil {
 		return managedKeyJournalResult{}, false, status.Errorf(codes.FailedPrecondition, "managed-key provider %q is not configured in the signer", jr.Provider)
 	}
-	if p, ok := provider.(resumableKeyProof); ok && jr.Action == int32(signerpb.ManagedKeyAction_MANAGED_KEY_ACTION_ZEROIZE) && strings.HasPrefix(jr.KeyID, proofRollbackPrefix) {
-		return r.cancelProof(ctx, jr, p)
+	if jr.Action == int32(signerpb.ManagedKeyAction_MANAGED_KEY_ACTION_ZEROIZE) && strings.HasPrefix(jr.KeyID, proofRollbackPrefix) {
+		if p, ok := provider.(resumableKeyProof); ok || jr.Provider == "aws-kms" || jr.Provider == "gcp-kms" {
+			return r.cancelProof(ctx, jr, p)
+		}
 	}
 	if prior, ok, err := r.loadOperation(jr.OperationID); err != nil {
 		return managedKeyJournalResult{}, false, status.Errorf(codes.Internal, "load managed-key operation: %v", err)
@@ -504,14 +506,19 @@ func (r *managedKeyRuntime) execute(ctx context.Context, req *signerpb.ManageKey
 			return prior.Result, true, nil
 		case "failed":
 			return managedKeyJournalResult{}, true, managedKeyClosedFailure(codes.FailedPrecondition, closedManagedKeyFailureCode(prior.Failure))
-		case "executing":
+		case "executing", cloudPrepared:
+			if _, resumable := provider.(resumableKeyProof); !resumable {
+				if failure := r.resumeRejectedProof(&prior); failure != nil {
+					return managedKeyJournalResult{}, true, failure
+				}
+			}
 			if result, found, err := r.recoverRecordedAllocation(&prior); found {
 				return result, true, err
 			}
 			if _, ok := provider.(crypto.OperationAwareRemoteKeyLifecycle); !ok && jr.Action != int32(signerpb.ManagedKeyAction_MANAGED_KEY_ACTION_VERIFY_CUSTODY) {
 				return managedKeyJournalResult{}, true, status.Error(codes.Aborted, "managed-key operation has an indeterminate provider outcome; configured provider cannot reconcile the durable operation id")
 			}
-			result, execErr := r.apply(ctx, provider, jr)
+			result, execErr := r.apply(ctx, provider, &prior)
 			if errors.Is(execErr, errManagedKeyWeak) {
 				return managedKeyJournalResult{}, true, r.failWeakManagedKey(&prior)
 			}
@@ -541,10 +548,13 @@ func (r *managedKeyRuntime) execute(ctx context.Context, req *signerpb.ManageKey
 		}
 	}
 	op := managedKeyOperation{Version: managedKeyJournalVersion, Request: jr, Status: "executing"}
+	if _, ok := provider.(cloudAllocator); ok && isCloudAllocation(jr) {
+		op.Status = cloudPrepared
+	}
 	if err := r.saveOperation(op); err != nil {
 		return managedKeyJournalResult{}, false, status.Errorf(codes.Internal, "persist managed-key intent: %v", err)
 	}
-	result, execErr := r.apply(ctx, provider, jr)
+	result, execErr := r.apply(ctx, provider, &op)
 	if errors.Is(execErr, errManagedKeyWeak) {
 		return managedKeyJournalResult{}, false, r.failWeakManagedKey(&op)
 	}
@@ -675,8 +685,9 @@ func validateManagedKeyRequest(req *signerpb.ManageKeyRequest) (managedKeyJourna
 	}, nil
 }
 
-func (r *managedKeyRuntime) apply(ctx context.Context, provider crypto.RemoteKeyLifecycle, req managedKeyJournalRequest) (managedKeyJournalResult, error) {
-	result, err := r.applyAction(ctx, provider, req)
+func (r *managedKeyRuntime) apply(ctx context.Context, provider crypto.RemoteKeyLifecycle, op *managedKeyOperation) (managedKeyJournalResult, error) {
+	req := op.Request
+	result, err := r.applyAction(ctx, provider, op)
 	if err != nil {
 		return managedKeyJournalResult{}, err
 	}
@@ -687,6 +698,9 @@ func (r *managedKeyRuntime) apply(ctx context.Context, provider crypto.RemoteKey
 	if dater, ok := provider.(crypto.RemoteKeyDater); ok {
 		dates, err := dater.KeyDates(ctx, crypto.KeyRef{ID: result.KeyID, Algorithm: result.Algorithm})
 		if err != nil {
+			if _, ok := provider.(cloudAllocator); ok && isCloudAllocation(req) {
+				return managedKeyJournalResult{}, errCloudAllocation
+			}
 			return managedKeyJournalResult{}, fmt.Errorf("read the provider's key dates: %w", err)
 		}
 		result.ProviderCreated, result.ProviderDeletion = unixSeconds(dates.Created), unixSeconds(dates.DeletionScheduled)
@@ -701,7 +715,8 @@ func unixSeconds(t time.Time) int64 {
 	return t.Unix()
 }
 
-func (r *managedKeyRuntime) applyAction(ctx context.Context, provider crypto.RemoteKeyLifecycle, req managedKeyJournalRequest) (managedKeyJournalResult, error) {
+func (r *managedKeyRuntime) applyAction(ctx context.Context, provider crypto.RemoteKeyLifecycle, op *managedKeyOperation) (managedKeyJournalResult, error) {
+	req := op.Request
 	ref := crypto.KeyRef{ID: req.KeyID, Algorithm: req.Algorithm}
 	operationProvider, operationAware := provider.(crypto.OperationAwareRemoteKeyLifecycle)
 	if scoper, ok := provider.(crypto.KeyTenantScoper); ok && operationAware && req.TenantID != "" {
@@ -720,6 +735,9 @@ func (r *managedKeyRuntime) applyAction(ctx context.Context, provider crypto.Rem
 	}
 	if p, ok := provider.(resumableKeyProof); ok && (req.Action == int32(signerpb.ManagedKeyAction_MANAGED_KEY_ACTION_GENERATE) || req.Action == int32(signerpb.ManagedKeyAction_MANAGED_KEY_ACTION_ROTATE)) {
 		return r.reserveKeyProof(ctx, p, req)
+	}
+	if p, ok := provider.(cloudAllocator); ok && isCloudAllocation(req) {
+		return r.applyCloudAllocation(ctx, provider, p, op)
 	}
 	// All shipped adapters retain the source key and allocate a separate
 	// successor. Resumable proofs above count their own reservation exactly once.
@@ -780,8 +798,7 @@ func (r *managedKeyRuntime) applyAction(ctx context.Context, provider crypto.Rem
 			return managedKeyJournalResult{}, err
 		}
 		if err := proveManagedKeyCustody(context.Background(), signer); err != nil {
-			cleanupErr := provider.ZeroizeKey(ctx, next)
-			return managedKeyJournalResult{}, managedKeyCustodyFailure(err, cleanupErr)
+			return managedKeyJournalResult{}, r.rejectManagedKey(ctx, provider, req, next, err)
 		}
 		return managedKeyResult(req.Provider, next, signer.Public(), "active"), nil
 	case signerpb.ManagedKeyAction_MANAGED_KEY_ACTION_ROTATE:
@@ -797,8 +814,7 @@ func (r *managedKeyRuntime) applyAction(ctx context.Context, provider crypto.Rem
 			return managedKeyJournalResult{}, err
 		}
 		if err := proveManagedKeyCustody(context.Background(), signer); err != nil {
-			cleanupErr := provider.ZeroizeKey(ctx, next)
-			return managedKeyJournalResult{}, managedKeyCustodyFailure(err, cleanupErr)
+			return managedKeyJournalResult{}, r.rejectManagedKey(ctx, provider, req, next, err)
 		}
 		return managedKeyResult(req.Provider, next, signer.Public(), "active"), nil
 	case signerpb.ManagedKeyAction_MANAGED_KEY_ACTION_REVOKE:
@@ -887,13 +903,6 @@ func proveManagedKeyCustody(ctx context.Context, signer crypto.Signer) error {
 	return nil
 }
 
-func managedKeyCustodyFailure(proofErr, cleanupErr error) error {
-	if cleanupErr != nil {
-		return fmt.Errorf("%w; failed to destroy unusable provider key: %w", proofErr, cleanupErr)
-	}
-	return proofErr
-}
-
 func managedKeyResult(provider string, ref crypto.KeyRef, pub crypto.PublicKey, state string) managedKeyJournalResult {
 	return managedKeyJournalResult{Provider: provider, KeyID: ref.ID, Algorithm: ref.Algorithm, PublicDER: bytes.Clone(pub.DER), State: state}
 }
@@ -913,6 +922,7 @@ func (r *managedKeyRuntime) recordOwner(req managedKeyJournalRequest, result man
 		}
 		r.owners[managedKeyOwnerKey(req.Provider, req.KeyID)] = prior
 	}
+	r.clearCloudReservation(req)
 	var allocation *managedKeyAllocation
 	if result.State == "active" {
 		allocation = &managedKeyAllocation{Command: req, Created: result.ProviderCreated, Deletion: result.ProviderDeletion}
@@ -1096,9 +1106,8 @@ func atomicJSONFile(path string, value any) error {
 	return d.Close()
 }
 
-// failWeakManagedKey journals a weak provider key as a final failure. The
-// provider key is already zeroized, so the outcome is not ambiguous and is
-// never retried against the provider.
+// failWeakManagedKey records the final proof refusal independently of the
+// provider cleanup outcome. Replaying it cannot issue or delete again.
 func (r *managedKeyRuntime) failWeakManagedKey(op *managedKeyOperation) error {
 	op.Status = "failed"
 	op.Failure = managedKeyFailureWeakKey

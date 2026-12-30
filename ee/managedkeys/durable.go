@@ -560,7 +560,8 @@ func (h *durableOutboxHandler) DeliverLicensedTerminalFailure(ctx context.Contex
 		return true, fmt.Errorf("managedkeys: terminal command has invalid durable status %q", stored.Status)
 	}
 	deletionPending := false
-	if azureProofCommand(command) {
+	cloud := normalizeProvider(command.Provider)
+	if azureProofCommand(command) || ((cloud == "aws-kms" || cloud == "gcp-kms") && (command.Action == "generate" || command.Action == "rotate")) {
 		// A terminal outbox decision, unlike an RPC timeout, retires a pending
 		// proof. A lost reply may instead have completed the original command.
 		if h.signer == nil {
@@ -579,7 +580,16 @@ func (h *durableOutboxHandler) DeliverLicensedTerminalFailure(ctx context.Contex
 			// instead of dead-lettering a command that already succeeded.
 			return true, orchestrator.DeferDelivery(errors.New("managedkeys: recovered completed proof"))
 		}
+		if result.State == signing.ManagedKeyAllocationUnconfirmed && !azureProofCommand(command) && len(result.PublicDER) == 0 && result.KeyID == rollback.KeyID && result.Provider == rollback.Provider && result.Algorithm == rollback.Algorithm {
+			// Keep this exact command, its FIFO position and its capacity slot.
+			// A later delivery can read back the original allocation by operation.
+			return true, orchestrator.DeferDeliveryUntil(errors.New("managedkeys: provider allocation unconfirmed, check the original operation in provider inventory"), time.Now().Add(time.Minute))
+		}
 		deletionPending = result.State == managedkeystate.DeletionPending
+		if result.State == signing.ManagedKeyCleanupUnconfirmed && !azureProofCommand(command) {
+			deletionPending = true
+			cause = errProofCleanupUnconfirmed
+		}
 		if (!deletionPending && result.State != "cancelled") || len(result.PublicDER) != 0 || result.KeyID != rollback.KeyID || result.Provider != rollback.Provider || result.Algorithm != rollback.Algorithm {
 			return true, errors.New("managedkeys: unexpected proof reconciliation result")
 		}
@@ -598,6 +608,8 @@ func (h *durableOutboxHandler) DeliverLicensedTerminalFailure(ctx context.Contex
 	return true, projections.New(h.store).Apply(ctx, event)
 }
 
+var errProofCleanupUnconfirmed = errors.New("provider cleanup unconfirmed")
+
 func managedKeyTerminalFailurePayload(command projections.ManagedKeyCommand, deletionPending bool, cause error) ([]byte, error) {
 	reason := "isolated signer operation exhausted its retry budget"
 	if (command.Action == "generate" || command.Action == "rotate") && signing.IsManagedKeyTenantLimit(cause) {
@@ -605,6 +617,9 @@ func managedKeyTerminalFailurePayload(command projections.ManagedKeyCommand, del
 	}
 	if deletionPending {
 		reason = "proof failed and provider deletion is pending. The key still counts toward the tenant limit"
+		if errors.Is(cause, errProofCleanupUnconfirmed) {
+			reason = "proof failed and provider cleanup is unconfirmed. Check the provider inventory. The key still counts toward the tenant limit"
+		}
 	}
 	return json.Marshal(projections.ManagedKeyCommandFailed{
 		OperationID:     command.OperationID,

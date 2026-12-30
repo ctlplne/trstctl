@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4563 annotated sites across 38 rules. Each row is
+4564 annotated sites across 38 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -3010,7 +3010,7 @@ not this file.
 | `tools/dodcensus/substrate_broker_test.go:166` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `tools/dodcensus/substrate_broker_test.go:293` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 
-### G304 — CWE-22 Path traversal (file inclusion via variable) (1126 sites)
+### G304 — CWE-22 Path traversal (file inclusion via variable) (1127 sites)
 
 | Location | Reason |
 |---|---|
@@ -3969,11 +3969,12 @@ not this file.
 | `internal/signing/keystore_test.go:229` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/signing/legacy_migration.go:43` | signer operator supplies the one legacy migration path |
 | `internal/signing/managedkeys.go:449` | the signer's own journal directory from its config (CWE-22) |
-| `internal/signing/managedkeys.go:945` | the signer's own keystore/journal directory from its config (CWE-22) |
-| `internal/signing/managedkeys.go:1088` | the signer's own keystore/journal directory from its config (CWE-22) |
+| `internal/signing/managedkeys.go:955` | the signer's own keystore/journal directory from its config (CWE-22) |
+| `internal/signing/managedkeys.go:1098` | the signer's own keystore/journal directory from its config (CWE-22) |
 | `internal/signing/managedkeys_c0218_test.go:22` | the path is inside the test's own temporary directory (CWE-22) |
 | `internal/signing/managedkeys_lock_unix.go:42` | fixed lock name under the operator-selected signer keystore (CWE-22) |
 | `internal/signing/managedkeys_ownership_test.go:79` | test reads the exact journal file beneath its own TempDir (CWE-22) |
+| `internal/signing/managedkeys_rejected_test.go:50` | test reads its own private journal fixture (CWE-22) |
 | `internal/signing/managedkeys_tenant_limit_test.go:168` | test reads the exact journal file beneath its own TempDir (CWE-22) |
 | `internal/signing/managedkeys_test.go:577` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `internal/signing/offline_breakglass.go:293` | path is the signer-owned offline vault journal or kit (CWE-22) |

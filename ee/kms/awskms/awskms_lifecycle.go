@@ -125,9 +125,33 @@ func (b *Backend) RotateKeyForOperation(ctx context.Context, operationID string,
 	return b.managedKeyForOperation(ctx, "rotate", operationID, ref.ID, ref.Algorithm, "")
 }
 
+// ManagedAllocationScope binds a signer reservation to this configured
+// provider location without copying endpoint details into its journal.
+func (b *Backend) ManagedAllocationScope() string {
+	return crypto.SHA256Hex([]byte(b.region + "\x00" + b.endpoint))
+}
+
+// AllocateManagedKey gives the isolated signer a checkpoint immediately
+// before the one external create. An ambiguous replay may look up an existing
+// object, but the checkpoint must succeed before any fresh allocation.
+func (b *Backend) AllocateManagedKey(ctx context.Context, operationID, tenant string, source crypto.KeyRef, beforeCreate func() error) (crypto.Signer, crypto.KeyRef, error) {
+	if beforeCreate == nil || strings.TrimSpace(tenant) == "" {
+		return nil, crypto.KeyRef{}, fmt.Errorf("managed key allocation needs tenant and signer checkpoint")
+	}
+	kind := "generate"
+	if source.ID != "" {
+		kind = "rotate"
+	}
+	return b.guardedManagedKey(ctx, kind, operationID, source.ID, source.Algorithm, strings.TrimSpace(tenant), beforeCreate)
+}
+
 // managedKeyForOperation creates or finds the key an operation owns; tenant,
 // when set, is stamped on a key it creates (A168-L2).
 func (b *Backend) managedKeyForOperation(ctx context.Context, kind, operationID, source string, alg crypto.Algorithm, tenant string) (crypto.Signer, crypto.KeyRef, error) {
+	return b.guardedManagedKey(ctx, kind, operationID, source, alg, tenant, nil)
+}
+
+func (b *Backend) guardedManagedKey(ctx context.Context, kind, operationID, source string, alg crypto.Algorithm, tenant string, beforeCreate func() error) (crypto.Signer, crypto.KeyRef, error) {
 	if strings.TrimSpace(operationID) == "" {
 		return nil, crypto.KeyRef{}, fmt.Errorf("aws-kms: durable operation id is required")
 	}
@@ -165,6 +189,11 @@ func (b *Backend) managedKeyForOperation(ctx context.Context, kind, operationID,
 		if tenant != "" {
 			tags = append(tags, types.Tag{TagKey: awssdk.String(tenantTagKey), TagValue: awssdk.String(tenant)})
 		}
+		if beforeCreate != nil {
+			if err := beforeCreate(); err != nil {
+				return nil, crypto.KeyRef{}, err
+			}
+		}
 		created, createErr := b.client.CreateKey(ctx, &awskmssdk.CreateKeyInput{
 			KeySpec:  spec,
 			KeyUsage: types.KeyUsageTypeSignVerify,
@@ -192,6 +221,9 @@ func (b *Backend) managedKeyForOperation(ctx context.Context, kind, operationID,
 	if err != nil {
 		return nil, crypto.KeyRef{}, err
 	}
+	if awssdk.ToString(metadata.KeyId) != keyID {
+		return nil, crypto.KeyRef{}, fmt.Errorf("aws-kms: operation key ID differs")
+	}
 	if metadata.KeySpec != spec || metadata.KeyUsage != types.KeyUsageTypeSignVerify {
 		return nil, crypto.KeyRef{}, fmt.Errorf("aws-kms: operation-owned key %q has spec/usage %q/%q, want %q/%q", keyID, metadata.KeySpec, metadata.KeyUsage, spec, types.KeyUsageTypeSignVerify)
 	}
@@ -213,7 +245,8 @@ const operationAliasPrefix = "alias/trstctl-op-"
 // A shared account can hold any number of keys and every operation waits on
 // this lookup, so the scan looks at one page and then gives up. Giving up
 // means "not found": the operation makes a new key. In an account past the
-// cap, a lost reply can therefore leave one unused, tagged key behind.
+// cap, direct callers without a checkpoint may therefore leave an unused,
+// tagged key behind. A signer retry cannot create on an inconclusive scan.
 const (
 	maxOperationScanPages = 1
 	maxOperationScanKeys  = 100

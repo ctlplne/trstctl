@@ -6163,8 +6163,40 @@ A new key counts from the moment its generation is accepted. Rotation needs
 one free slot because the provider retains the old key and creates a successor.
 Superseded and revoked keys still count. Failed generations and rotations normally count
 for one hour to slow repeated allocations. A queued request or an unconfirmed
-provider deletion still holds its slot after that hour. In particular, accepting
-an Azure deletion does not prove that Azure destroyed the key.
+cloud deletion still holds its slot after that hour.
+
+AWS KMS and Google Cloud KMS use a reservation in the signer journal before
+sending the create request. A lost response or an unreadable key keeps the
+operation queued and the slot reserved. Retry with the original idempotency
+key. Keep the journal, AWS account, region and endpoint or Google project,
+key ring and endpoint unchanged across restarts. The signer checks the
+configured location. It cannot infer the AWS account from a regional endpoint
+when credentials change.
+
+If a dispatched create cannot be confirmed, the signer only looks for that
+operation's key. It will not issue another create after an empty or incomplete
+lookup. Restore provider read permissions and inspect the provider audit
+history for the original operation and tenant. An inconclusive result can
+remain queued even if the provider never created a key. There is no automatic
+release for that case. Preserve the reservation and escalate with the
+operation ID and provider evidence. Do not edit the database or journal.
+
+When AWS KMS or Google Cloud KMS returns a new key but the first signing
+challenge fails, the signer records the allocated key before requesting
+cleanup. It never activates that key. A failed rotation leaves the source
+key unchanged. Check the `managed_key.command.failed` audit event for the
+operation ID, provider and `deletion_pending` flag. Read its error to tell
+a pending deletion from an unconfirmed cleanup request. In the latter case,
+the provider might still have an enabled key. The signer will not send a
+second destructive request on replay.
+
+Ask the provider administrator to check the AWS operation and tenant tags
+or the Google key name and tenant label against the provider audit trail. Check the key or version
+state and deletion schedule directly. Preserve evidence of any remaining
+cleanup and final destruction alongside the original operation. Keep the
+signer journal and database intact. Provider deletion does not automatically
+return a slot. For Azure-specific recovery, see the Key Vault instructions
+below.
 
 At the limit, both `POST /api/v1/managed-keys` and an approved
 `POST /api/v1/managed-keys/rotate` return `409`. The approval remains unused.

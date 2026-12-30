@@ -114,7 +114,31 @@ func (b *Backend) RotateKeyForOperation(ctx context.Context, operationID string,
 	return b.managedKeyForOperation(ctx, "rotate", operationID, ref.ID, ref.Algorithm, "")
 }
 
+// ManagedAllocationScope binds a signer reservation to this configured
+// provider location without copying endpoint details into its journal.
+func (b *Backend) ManagedAllocationScope() string {
+	return crypto.SHA256Hex([]byte(b.parent + "\x00" + b.endpoint))
+}
+
+// AllocateManagedKey gives the isolated signer a checkpoint immediately
+// before the one external create. An ambiguous replay may look up an existing
+// object, but the checkpoint must succeed before any fresh allocation.
+func (b *Backend) AllocateManagedKey(ctx context.Context, operationID, tenant string, source crypto.KeyRef, beforeCreate func() error) (crypto.Signer, crypto.KeyRef, error) {
+	if beforeCreate == nil || strings.TrimSpace(tenant) == "" {
+		return nil, crypto.KeyRef{}, fmt.Errorf("managed key allocation needs tenant and signer checkpoint")
+	}
+	kind := "generate"
+	if source.ID != "" {
+		kind = "rotate"
+	}
+	return b.guardedManagedKey(ctx, kind, operationID, source.ID, source.Algorithm, strings.TrimSpace(tenant), beforeCreate)
+}
+
 func (b *Backend) managedKeyForOperation(ctx context.Context, kind, operationID, source string, alg crypto.Algorithm, tenant string) (crypto.Signer, crypto.KeyRef, error) {
+	return b.guardedManagedKey(ctx, kind, operationID, source, alg, tenant, nil)
+}
+
+func (b *Backend) guardedManagedKey(ctx context.Context, kind, operationID, source string, alg crypto.Algorithm, tenant string, beforeCreate func() error) (crypto.Signer, crypto.KeyRef, error) {
 	if strings.TrimSpace(operationID) == "" {
 		return nil, crypto.KeyRef{}, fmt.Errorf("gcp-kms: durable operation id is required")
 	}
@@ -131,6 +155,9 @@ func (b *Backend) managedKeyForOperation(ctx context.Context, kind, operationID,
 		return nil, crypto.KeyRef{}, err
 	}
 	if found {
+		if foundName != cryptoKey {
+			return nil, crypto.KeyRef{}, fmt.Errorf("gcp-kms: operation key name differs")
+		}
 		// M0016: the name is deterministic, so a key found under it is only
 		// ours if it carries this tenant's label.
 		if gcpLabelValue(tenant) && foundLabels[tenantLabelKey] != tenant {
@@ -149,13 +176,18 @@ func (b *Backend) managedKeyForOperation(ctx context.Context, kind, operationID,
 		Name string `json:"name"`
 	}
 	path := b.parent + "/cryptoKeys?cryptoKeyId=" + keyID
+	if beforeCreate != nil {
+		if err := beforeCreate(); err != nil {
+			return nil, crypto.KeyRef{}, err
+		}
+	}
 	if err := b.call(ctx, http.MethodPost, path, create, &created); err != nil {
 		// Do not retry the mutation inside this call. A process replay performs
 		// GET on the deterministic resource and recovers an applied request.
 		return nil, crypto.KeyRef{}, fmt.Errorf("gcp-kms: create operation-owned key: %w", err)
 	}
-	if created.Name != "" {
-		cryptoKey = created.Name
+	if created.Name != "" && created.Name != cryptoKey {
+		return nil, crypto.KeyRef{}, fmt.Errorf("gcp-kms: create returned a different resource")
 	}
 	return b.signerForManagedCryptoKey(ctx, cryptoKey, alg)
 }

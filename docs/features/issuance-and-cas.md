@@ -1714,9 +1714,11 @@ the control plane exposes:
   retains the original, so leave one slot free. A `409` at the tenant limit
   leaves the approval unused and the original key unchanged. After freeing
   capacity, retry with the same idempotency key while the approval is valid.
-  A failed Azure proof can leave a cloud key awaiting deletion. Check the
-  operation's `managed_key.command.failed` audit event for `deletion_pending`.
-  The slot stays occupied even though the unconfirmed key cannot sign.
+  A failed first signing challenge on AWS KMS, Google Cloud KMS or Azure Key
+  Vault can leave a new key awaiting deletion. Check the operation's
+  `managed_key.command.failed` audit event for `deletion_pending`. If the
+  error reports unconfirmed cleanup, verify the key directly at the provider.
+  The slot remains occupied and trstctl cannot sign with the rejected key.
 - `POST /api/v1/managed-keys/revoke` — disable the current key at the provider;
 - `POST /api/v1/managed-keys/zeroize` — destroy a local device key, or request
   provider-side deletion for a cloud key. Cloud KMS responses and inventory read
@@ -1741,9 +1743,20 @@ new key with its operation and then binds an alias named `alias/trstctl-op-` plu
 SHA-256 digest of that operation, so a retry finds its key with one `DescribeKey`
 instead of scanning the account. Only a key with no alias (created before aliases
 existed, or lost between the two calls) is found by a fallback scan, which needs
-`kms:ListKeys`, stops at the first match, and looks at 100 keys at most. Past that
-the operation makes a new key, so in a larger account a lost reply can leave one
-unused key behind, tagged `trstctl-managed-key-operation`, for you to delete.
+`kms:ListKeys`, stops at the first match, and looks at 100 keys at most.
+A first request can still create a key in a larger account. After dispatch,
+a missing alias and an inconclusive scan leave the original command queued.
+The signer will not issue a second create.
+
+If an AWS key is outside that scan, have the account administrator locate the
+original `CreateKey` in the provider audit trail. Verify the account, region,
+`trstctl-tenant` and `trstctl-managed-key-operation` tags. For a single confirmed
+match, the expected alias is `alias/trstctl-op-` followed by the lowercase
+hexadecimal SHA-256 digest of the operation tag value as UTF-8 text. Follow
+the account's approval process to restore a missing alias on that exact key.
+If the alias points elsewhere or multiple keys match, stop and reconcile
+ownership before changing anything. The original command retries discovery.
+Keep the same account and signer journal throughout recovery.
 
 The **Certificate authorities → Key custody** console turns those first two routes
 into a three-step ELI5 journey: choose a provider and algorithm, review proof that

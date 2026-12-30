@@ -39,9 +39,13 @@ const (
 )
 
 type keyProofReservation struct {
-	Command  managedKeyJournalRequest `json:"command"`
-	Attempts int                      `json:"attempts"`
-	ResumeAt time.Time                `json:"resume_at"`
+	Scope      string                   `json:"scope,omitempty"`
+	Dispatched bool                     `json:"dispatched,omitempty"`
+	ObservedID string                   `json:"observed_id,omitempty"`
+	Weak       bool                     `json:"weak,omitempty"`
+	Command    managedKeyJournalRequest `json:"command"`
+	Attempts   int                      `json:"attempts"`
+	ResumeAt   time.Time                `json:"resume_at"`
 }
 
 type proofDeferred struct {
@@ -114,6 +118,9 @@ func (r *managedKeyRuntime) cancelProof(ctx context.Context, req managedKeyJourn
 		return noop, false, nil
 	}
 	if prior.Request == req && prior.Status == "failed" {
+		if p == nil && r.cancelCloudPreflight(req) != nil {
+			return empty, false, managedKeyClosedFailure(codes.Internal, managedKeyFailureJournal)
+		}
 		return noop, true, nil
 	}
 	original := prior.Request
@@ -121,6 +128,11 @@ func (r *managedKeyRuntime) cancelProof(ctx context.Context, req managedKeyJourn
 		(original.Action != int32(signerpb.ManagedKeyAction_MANAGED_KEY_ACTION_GENERATE) && original.Action != int32(signerpb.ManagedKeyAction_MANAGED_KEY_ACTION_ROTATE)) ||
 		original.rollbackID() != req.KeyID {
 		return empty, false, status.Error(codes.PermissionDenied, "managed-key rollback identity mismatch")
+	}
+	if p == nil && (prior.Status == "executing" || prior.Status == cloudPrepared) {
+		if result, found, err := r.recoverRecordedAllocation(&prior); found {
+			return result, true, err
+		}
 	}
 	if prior.Status == "proven" {
 		return r.finishProof(&prior)
@@ -130,7 +142,7 @@ func (r *managedKeyRuntime) cancelProof(ctx context.Context, req managedKeyJourn
 	}
 	// A failed proof may already have scheduled provider deletion. Return
 	// the same capacity outcome if the terminal acknowledgement was lost.
-	if prior.Status != "executing" && prior.Status != "failed" {
+	if prior.Status != "executing" && prior.Status != "failed" && (p != nil || prior.Status != cloudPrepared) {
 		return empty, false, managedKeyClosedFailure(codes.Internal, managedKeyFailureJournal)
 	}
 	found := false
@@ -142,6 +154,28 @@ func (r *managedKeyRuntime) cancelProof(ctx context.Context, req managedKeyJourn
 		if owner.Provider != req.Provider || owner.Algorithm != req.Algorithm || owner.TenantID != req.TenantID {
 			return empty, false, managedKeyClosedFailure(codes.Internal, managedKeyFailureJournal)
 		}
+		if p == nil {
+			// The stored receipt, not the last transport error or the current
+			// quota, identifies an unresolved allocation or rejected key.
+			switch owner.State {
+			case proofAllocating:
+				if isUnusedCloudReservation(owner) {
+					if err := r.cancelCloudPreflight(req); err != nil {
+						return empty, false, managedKeyClosedFailure(codes.Internal, managedKeyFailureJournal)
+					}
+					return noop, false, nil
+				}
+				noop.State = ManagedKeyAllocationUnconfirmed
+				return noop, true, nil
+			case managedkeystate.DeletionPending:
+				noop.State = managedkeystate.DeletionPending
+			case proofCleanup:
+				noop.State = ManagedKeyCleanupUnconfirmed
+			default:
+				return empty, false, managedKeyClosedFailure(codes.Internal, managedKeyFailureJournal)
+			}
+			continue
+		}
 		if err := r.rollbackProof(ctx, p, owner); err != nil {
 			return empty, false, managedKeyClosedFailure(codes.Aborted, managedKeyFailureProviderAction)
 		}
@@ -152,10 +186,27 @@ func (r *managedKeyRuntime) cancelProof(ctx context.Context, req managedKeyJourn
 			noop.State = managedkeystate.DeletionPending
 		}
 	}
+	if !found && p == nil {
+		if prior.Status == cloudPrepared {
+			// No reservation was committed. This preflight refusal could
+			// not have dispatched CreateKey. Persist an exact tombstone.
+			prior.Request = req
+		} else {
+			// Older executing journals may lack a reservation. Block a
+			// fresh create even when the original reply never arrived.
+			if allocator, ok := r.providers[original.Provider].(cloudAllocator); ok {
+				if _, err := r.reserveCloudAllocation(&prior, allocator); err != nil {
+					return empty, false, managedKeyClosedFailure(codes.Internal, managedKeyFailureJournal)
+				}
+			}
+			noop.State = ManagedKeyAllocationUnconfirmed
+			return noop, true, nil
+		}
+	}
 	if prior.Status == "failed" {
 		return noop, true, nil
 	}
-	if !found {
+	if !found && p != nil {
 		// An executing intent from before this journal format may have sent
 		// create even though it has no owner record. Never claim cleanup blindly.
 		ref := crypto.KeyRef{ID: original.KeyID, Algorithm: original.Algorithm}
@@ -379,13 +430,19 @@ func (r *managedKeyRuntime) proofFailure(p crypto.RemoteKeyLifecycle, op *manage
 	if errors.Is(err, errManagedKeyTenantLimit) {
 		return status.Error(codes.ResourceExhausted, errManagedKeyTenantLimit.Error())
 	}
-	if _, ok := p.(resumableKeyProof); !ok {
-		return nil
+	if errors.Is(err, errCloudAllocation) {
+		return managedKeyClosedFailure(codes.Aborted, managedKeyFailureProviderAction)
+	}
+	if errors.Is(err, errProofJournal) {
+		return managedKeyClosedFailure(codes.Internal, managedKeyFailureJournal)
 	}
 	switch signerpb.ManagedKeyAction(op.Request.Action) {
 	case signerpb.ManagedKeyAction_MANAGED_KEY_ACTION_GENERATE, signerpb.ManagedKeyAction_MANAGED_KEY_ACTION_ROTATE:
 		if errors.Is(err, errProofClosed) {
 			return r.failProof(op)
+		}
+		if _, ok := p.(resumableKeyProof); !ok {
+			return nil
 		}
 		var wait proofDeferred
 		if errors.As(err, &wait) {
