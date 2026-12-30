@@ -668,7 +668,7 @@ not this file.
 | `internal/server/attack_path_served_test.go:103` | credential references only; no credential value enters the config (CWE-798) |
 | `internal/server/attack_path_severity_served_test.go:25` | a stand-in fixture value, not a credential (CWE-798) |
 | `internal/server/attack_path_severity_served_test.go:90` | token_ref is a non-secret environment locator (CWE-798) |
-| `internal/server/audit_about_served_test.go:42` | fabricated test-only credential (CWE-798) |
+| `internal/server/audit_about_served_test.go:45` | fabricated test-only credential (CWE-798) |
 | `internal/server/audit_feed_elastic_auth_served_test.go:49` | token_ref is a non-secret environment locator (CWE-798) |
 | `internal/server/audit_feed_elastic_auth_served_test.go:82` | token_ref is a non-secret environment locator (CWE-798) |
 | `internal/server/audit_feed_index_template_lab_test.go:68` | token_ref is a non-secret environment locator (CWE-798) |

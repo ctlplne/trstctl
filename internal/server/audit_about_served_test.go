@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -27,8 +29,9 @@ type auditAboutSite struct {
 
 type auditAboutPage struct {
 	Events []struct {
-		Type string          `json:"type"`
-		Data json.RawMessage `json:"data"`
+		Sequence uint64          `json:"sequence"`
+		Type     string          `json:"type"`
+		Data     json.RawMessage `json:"data"`
 	} `json:"events"`
 	Count int          `json:"count"`
 	About *audit.About `json:"about"`
@@ -225,6 +228,39 @@ func TestServedAuditAboutSelectsEverythingAboutOneName(t *testing.T) {
 	for _, other := range append([]string{second.identityID, second.targetID}, second.certificateIDs...) {
 		if strings.Contains(listed, strings.ToLower(other)) {
 			t.Errorf("signed statement names %s of the other site", other)
+		}
+	}
+
+	// Retiring the destination must not change a fixed historical selection.
+	before, _ := ask(tok, "about="+first.identityID)
+	var through uint64
+	for _, event := range before.Events {
+		through = max(through, event.Sequence)
+	}
+	if through == 0 || !has(before, "deployment_target.upserted") || !has(before, "connector.delivery.recorded") {
+		t.Fatalf("need target and delivery evidence before closure, sequence %d", through)
+	}
+	if status, body, closed := closeSitesAs(t, h, tok, "audit-about-close", false, first.identityID); status != http.StatusOK || len(closed.Items) != 1 || closed.Items[0].Result != "closed" {
+		t.Fatalf("close site: %d %.240s", status, body)
+	}
+	if err := h.srv.Drain(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	call(http.MethodGet, "/api/v1/connectors/targets/"+first.targetID, nil, http.StatusNotFound)
+	for key, expected := range map[string]auditAboutPage{first.name: about, first.identityID: before} {
+		query := "about=" + url.QueryEscape(key) + "&as_of=" + strconv.FormatUint(through, 10)
+		after, raw := ask(tok, query)
+		if after.About == nil || after.About.IdentifiersDigest != expected.About.IdentifiersDigest ||
+			!reflect.DeepEqual(after.Events, expected.Events) || mentionsSite(raw, second) {
+			t.Errorf("closed %s history has %d events, want the same %d events with the same identifiers", key, after.Count, expected.Count)
+		}
+		signed := call(http.MethodGet, "/api/v1/audit/export?"+query, nil, http.StatusOK)
+		receipt, err := auditanchor.VerifyArtifact(signed, auditanchor.VerificationOptions{Format: auditanchor.FormatJWS, AuditKeys: keys, AllowUnanchoredJWS: true})
+		if err != nil || receipt.About == nil || receipt.About.IdentifiersDigest != expected.About.IdentifiersDigest || receipt.RecordCount != expected.Count {
+			t.Errorf("signed history for %s changed after close, want %d records (%v)", key, expected.Count, err)
+		}
+		if other, _ := ask(otherTok, query); other.Count != 0 || other.About == nil || other.About.IdentifierCount != 0 {
+			t.Errorf("other tenant saw history for retired site %s", key)
 		}
 	}
 }

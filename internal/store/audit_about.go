@@ -272,10 +272,21 @@ func auditAboutOwners(ctx context.Context, tx pgx.Tx, tenantID string, identityI
 }
 
 func auditAboutTargets(ctx context.Context, tx pgx.Tx, tenantID string, identityIDs []string) ([]string, error) {
-	rows, err := tx.Query(ctx, `SELECT DISTINCT d.id::text FROM identities i
-		  JOIN deployment_targets d ON d.tenant_id = i.tenant_id AND d.id::text = i.attributes->>'deployment_target_id'
-		 WHERE i.tenant_id = $1 AND i.id = ANY($2::uuid[])
-		 ORDER BY 1 LIMIT $3`, tenantID, identityIDs, AuditAboutMaxTargets+1)
+	// Closing a site removes the live destination. Its revisions still attest
+	// to the tenant's target ID. Validate the bounded set of identity attributes
+	// before the UUID cast and probe by tenant and ID, without reading configs.
+	rows, err := tx.Query(ctx, `WITH candidates AS (
+        SELECT CASE WHEN (i.attributes->>'deployment_target_id') ~ $4
+                    THEN (i.attributes->>'deployment_target_id')::uuid END AS id
+          FROM identities i
+         WHERE i.tenant_id = $1 AND i.id = ANY($2::uuid[])
+    )
+    SELECT DISTINCT c.id::text FROM candidates c
+     WHERE c.id IS NOT NULL AND (
+        EXISTS (SELECT 1 FROM deployment_targets d WHERE d.tenant_id = $1 AND d.id = c.id)
+        OR EXISTS (SELECT 1 FROM deployment_target_revisions r WHERE r.tenant_id = $1 AND r.target_id = c.id)
+     )
+     ORDER BY 1 LIMIT $3`, tenantID, identityIDs, AuditAboutMaxTargets+1, canonicalUUID.String())
 	if err != nil {
 		return nil, err
 	}

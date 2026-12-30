@@ -5,6 +5,7 @@ package store_test
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"testing"
 	"time"
@@ -113,6 +114,49 @@ func TestResolveAuditAboutStaysInTheTenantAndFollowsEvidence(t *testing.T) {
 	for _, ask := range []string{"db-password", secretID} {
 		if got, err := s.ResolveAuditAbout(ctx, tenantA, ask); err != nil || !reflect.DeepEqual(got, store.AuditAbout{}) {
 			t.Fatalf("about secret %q = %+v (%v), want nothing", ask, got, err)
+		}
+	}
+}
+
+func TestAuditAboutRequiresTenantTargetEvidenceAfterRemoval(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	const ownerID = "21900000-0000-4000-8000-000000000030"
+	for _, tenant := range []string{tenantA, tenantB} {
+		if err := s.UpsertTenant(ctx, store.Tenant{TenantID: tenant, Name: "audit-history"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.UpsertOwner(ctx, store.Owner{ID: ownerID, TenantID: tenant, Kind: store.OwnerService, Name: "owner"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const targetID = "21900000-0000-4000-8000-000000000034"
+	for _, name := range []string{"original", "revised"} {
+		if err := s.UpsertDeploymentTarget(ctx, store.DeploymentTarget{ID: targetID, TenantID: tenantA, Name: name, Type: "nginx"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.DeleteDeploymentTarget(ctx, tenantA, targetID); err != nil {
+		t.Fatal(err)
+	}
+	for i, tc := range []struct {
+		tenant, target string
+		want           []string
+	}{
+		{tenantA, targetID, []string{targetID}},
+		{tenantB, targetID, nil},
+		{tenantA, "unparsed-legacy-target", nil},
+		{tenantA, "21900000-0000-4000-8000-000000000035", nil},
+	} {
+		id := fmt.Sprintf("21900000-0000-4000-8000-%012d", 100+i)
+		ident := store.Identity{ID: id, TenantID: tc.tenant, OwnerID: ownerID, Name: fmt.Sprintf("site%d.test", i), Kind: store.KindX509Certificate, Status: "retired",
+			Attributes: []byte(fmt.Sprintf(`{"deployment_target_id":%q}`, tc.target))}
+		if err := s.UpsertIdentity(ctx, ident); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.ResolveAuditAbout(ctx, tc.tenant, id)
+		if err != nil || got.Matched != store.AboutMatchedIdentity || !slices.Equal(got.TargetIDs, tc.want) || got.TargetsCut {
+			t.Fatalf("case %d: got %+v (%v), want only %v", i, got, err, tc.want)
 		}
 	}
 }
