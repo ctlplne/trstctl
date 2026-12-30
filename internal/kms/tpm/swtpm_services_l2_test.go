@@ -7,7 +7,9 @@ package tpm_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -116,6 +118,59 @@ func runAs(t *testing.T, env []string, name string, args ...string) {
 	}
 }
 
+// The negative TLS test deliberately puts the provider under contention.
+// Keep Debian's event MPM and modules. Run the parent in its own process
+// group instead of launching a second httpd with -k stop and the same provider.
+// Apache documents TERM to the parent as the stop signal.
+func checkLabApache(t *testing.T, env []string, addr string, check func(pid int)) {
+	t.Helper()
+	out, err := os.CreateTemp(t.TempDir(), "apache-start-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	// Use Debian's environment and create the run directories that
+	// apache2ctl would set up on the first start in a fresh container.
+	const launch = `. /etc/apache2/envvars
+mkdir -p "$APACHE_RUN_DIR"
+install -d -o "$APACHE_RUN_USER" "$APACHE_RUN_DIR/socks" "$APACHE_LOCK_DIR"
+exec /usr/sbin/apache2 -DFOREGROUND`
+	cmd := exec.Command("/bin/sh", "-ec", launch) // #nosec G204 -- fixed commands in the isolated Debian test image (CWE-78)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Env = env
+	cmd.Stdout, cmd.Stderr = out, out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := stopLabApache(cmd, 20*time.Second); err != nil {
+			raw, _ := os.ReadFile(out.Name()) // #nosec G304 -- our own test startup log (CWE-22)
+			t.Fatalf("apache2 shutdown: %v\n%s", err, raw)
+		}
+		conn, dialErr := net.DialTimeout("tcp", addr, time.Second)
+		if conn != nil {
+			_ = conn.Close()
+		}
+		if !errors.Is(dialErr, syscall.ECONNREFUSED) {
+			t.Fatalf("apache2 listener %s after shutdown: %v, want connection refused", addr, dialErr)
+		}
+	}()
+	check(cmd.Process.Pid)
+}
+
+// Always reap the child. A timeout or an unsuccessful exit fails the
+// experiment, even after the expected handshake failures have been seen.
+func stopLabApache(cmd *exec.Cmd, grace time.Duration) error {
+	signalErr := cmd.Process.Signal(syscall.SIGTERM)
+	forced := make(chan error, 1)
+	limit := time.AfterFunc(grace, func() { forced <- cmd.Process.Kill() })
+	waitErr := cmd.Wait()
+	if !limit.Stop() {
+		return fmt.Errorf("apache2 did not exit within %s after TERM (forced stop: %v, wait: %v)", grace, <-forced, waitErr)
+	}
+	return errors.Join(signalErr, waitErr)
+}
+
 // TestSwtpmServicesSharingTheTPM2ProviderFailConcurrentHandshakesTPMO1L2
 // (swtpm + tpm2-abrmd + Debian 12's tpm2-openssl and stock packages; run by
 // the container harness): why apache, postgresql and mysql (MariaDB) do not
@@ -200,11 +255,16 @@ func TestSwtpmServicesSharingTheTPM2ProviderFailConcurrentHandshakesTPMO1L2(t *t
 	if err := os.WriteFile("/etc/apache2/sites-enabled/tpm-o1-l2.conf", []byte(site), 0o644); err != nil { // #nosec G306 -- the container's stock apache2 site directory (CWE-276)
 		t.Fatal(err)
 	}
-	runAs(t, env, "apache2ctl", "start")
-	apacheLogs := func() string { raw, _ := os.ReadFile("/var/log/apache2/error.log"); return string(raw) } // #nosec G304 -- the container's apache2 log (CWE-22)
-	waitFor(t, "apache2", func() bool { return handshakesWith(fmt.Sprintf("127.0.0.1:%d", apachePort), 1, leaf, nil) == 1 }, apacheLogs)
-	expectFailures("apache2 (event MPM)", "TPMO1L2_APACHE_EVENT_FAILS_AS_DOCUMENTED", fmt.Sprintf("127.0.0.1:%d", apachePort), nil, apacheLogs)
-	runAs(t, env, "apache2ctl", "stop")
+	apacheAddr := fmt.Sprintf("127.0.0.1:%d", apachePort)
+	checkLabApache(t, env, apacheAddr, func(pid int) {
+		apacheLogs := func() string { raw, _ := os.ReadFile("/var/log/apache2/error.log"); return string(raw) } // #nosec G304 -- the container's apache2 log (CWE-22)
+		waitFor(t, "apache2", func() bool { return handshakesWith(apacheAddr, 1, leaf, nil) == 1 }, apacheLogs)
+		recorded, err := os.ReadFile("/run/apache2/apache2.pid")
+		if err != nil || strings.TrimSpace(string(recorded)) != strconv.Itoa(pid) {
+			t.Fatalf("apache2 is not the foreground parent %d: pid file %q, error %v", pid, recorded, err)
+		}
+		expectFailures("apache2 (event MPM)", "TPMO1L2_APACHE_EVENT_FAILS_AS_DOCUMENTED", apacheAddr, nil, apacheLogs)
+	})
 
 	// haproxy with its default threads, one per CPU.
 	haproxyDir, _, _ := shared("root")
