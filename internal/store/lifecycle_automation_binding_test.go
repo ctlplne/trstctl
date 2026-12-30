@@ -555,3 +555,82 @@ func TestLifecycleAutomationPlanExcludesIdentityWithActiveEndpointReplacement(t 
 		t.Fatalf("plan offered obsolete predecessor for renewal after replacement: rows=%+v error=%v", rows, err)
 	}
 }
+
+// Issuing a successor may supersede the live leaf in inventory before a
+// failed host configuration check can install the new one. Never fall back
+// to a previously revoked certificate or claim the new one was served.
+func TestLifecycleAutomationTracksLastServeDuringRetry(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	owner, err := s.CreateOwner(ctx, store.Owner{TenantID: tenantA, Kind: store.OwnerTeam, Name: "retry owner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	site, err := s.CreateIdentity(ctx, store.Identity{TenantID: tenantA, Kind: store.KindX509Certificate, Name: "retry.example.test", OwnerID: owner.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	site.Status = "renewal_failed"
+	if err := s.UpsertIdentity(ctx, site); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	var leaves []store.Certificate
+	receipt := func(leaf store.Certificate, status string, sequence uint64) {
+		t.Helper()
+		if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+			return s.ApplyConnectorDeliveryRecordedTx(ctx, tx, store.ConnectorDeliveryReceipt{
+				ID: fmt.Sprintf("66666666-6666-4666-8666-%012d", sequence), TenantID: tenantA,
+				IdentityID: &site.ID, Destination: "connector.deploy", Connector: "nginx", Target: "retry",
+				Fingerprint: leaf.Fingerprint, Status: status, IdempotencyKey: fmt.Sprintf("host-retry-%d", sequence),
+				CreatedAt: now, UpdatedAt: now, EventSequence: sequence,
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 3 {
+		end := now.Add(time.Duration(i+1) * time.Hour)
+		leaf, err := s.UpsertCertificate(ctx, store.Certificate{TenantID: tenantA, OwnerID: &owner.ID,
+			Subject: site.Name, SANs: []string{site.Name}, Issuer: "lab", Serial: fmt.Sprint(i + 1),
+			Fingerprint: strings.Repeat(fmt.Sprint(i+1), 64), Source: "issued", Status: "active", NotBefore: &now, NotAfter: &end})
+		if err != nil {
+			t.Fatal(err)
+		}
+		leaves = append(leaves, leaf)
+	}
+	revoke := func(leaf store.Certificate, reason string) {
+		t.Helper()
+		if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+			return s.SetCertificateRevokedTx(ctx, tx, tenantA, leaf.Fingerprint, reason, now.Add(time.Second))
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	receipt(leaves[0], "verified", 1)
+	revoke(leaves[0], "keyCompromise")
+	receipt(leaves[1], "verified", 2)
+	// The insert projection always creates an active leaf. Issuance
+	// supersedes its predecessor in a separate projection step.
+	if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+		return s.SetCertificateSupersededTx(ctx, tx, tenantA, leaves[1].Fingerprint, now)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	leaves[1].Status = "superseded"
+	receipt(leaves[2], "failed", 3)
+	check := func(want store.Certificate, held bool) {
+		t.Helper()
+		rows, err := s.ListLifecycleAutomationInventory(ctx, tenantA, 100)
+		if err != nil || len(rows) != 1 || rows[0].CertificateID != want.ID || rows[0].CertificateStatus != want.Status || rows[0].DeliveryUnverified != held {
+			t.Errorf("last confirmed leaf = %+v, err=%v, want %s (%s), hold=%v", rows, err, want.ID, want.Status, held)
+		}
+	}
+	check(leaves[1], true)
+	receipt(leaves[2], "verified", 4)
+	check(leaves[2], false)
+	revoke(leaves[2], "cessationOfOperation")
+	if rows, err := s.ListLifecycleAutomationInventory(ctx, tenantA, 100); err != nil || len(rows) != 0 {
+		t.Errorf("after cessation an old deployment reappeared: %+v err=%v", rows, err)
+	}
+}

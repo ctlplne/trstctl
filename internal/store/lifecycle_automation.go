@@ -137,28 +137,23 @@ SELECT i.id::text, i.name, i.status, i.owner_id::text, o.name,
   FROM identities AS i
   JOIN owners AS o
     ON o.tenant_id = $1 AND o.tenant_id = i.tenant_id AND o.id = i.owner_id
+  -- Choose the last confirmed service first, then check its eligibility
+  -- below. Issuance can supersede a leaf before a host installs its
+  -- successor. Filtering first could resurrect an older revoked leaf.
   LEFT JOIN LATERAL (
-       SELECT receipt.fingerprint, receipt.updated_at, receipt.status,
-              coalesce(receipt.latest_event_sequence, 0) AS sequence
-         FROM connector_delivery_receipts receipt
+       SELECT r.fingerprint, r.updated_at, r.status,
+              coalesce(r.latest_event_sequence, 0) AS sequence
+         FROM connector_delivery_receipts r
          JOIN certificates served
-           ON served.tenant_id = $1 AND served.tenant_id = receipt.tenant_id
-          AND served.fingerprint = receipt.fingerprint
+           ON served.tenant_id = $1 AND served.tenant_id = r.tenant_id
+          AND served.fingerprint = r.fingerprint
           AND (served.source = 'issued' OR served.issuance_idempotency_key <> '')
-        WHERE receipt.tenant_id = $1 AND receipt.tenant_id = i.tenant_id
-          AND receipt.identity_id = i.id
-          AND ((receipt.destination = 'connector.deploy' AND receipt.status IN ('delivered', 'verified')
-            -- A revoked certificate stays the one to replace; see replacedWhenRevokedSQL.
-            AND (served.status = 'active' OR (served.status = 'revoked'
-              AND coalesce(served.revocation_reason, '') NOT IN ('cessationOfOperation', 'certificateHold')))
-            AND receipt.reason <> 'agent_delivered_verification_failed'
-            AND NOT EXISTS (SELECT 1 FROM connector_delivery_receipts failed
-              WHERE failed.tenant_id = $1 AND failed.tenant_id = receipt.tenant_id
-                AND failed.identity_id = receipt.identity_id
-                AND failed.destination = 'connector.deploy' AND failed.status = 'verify_failed'
-                AND failed.idempotency_key = receipt.idempotency_key || ':verified'))
-            OR (receipt.destination = 'connector.rollback' AND receipt.status = 'rolled_back' AND served.status IN ('active', 'superseded')))
-        ORDER BY coalesce(receipt.latest_event_sequence, 0) DESC, receipt.updated_at DESC, receipt.id DESC LIMIT 1
+        WHERE r.tenant_id = $1 AND r.tenant_id = i.tenant_id
+          AND r.identity_id = i.id AND ` + confirmedServeSQL + `
+          -- A rollback cannot restore revoked material. A confirmed
+          -- deployment can instead need replacement after revocation.
+          AND (r.destination = 'connector.deploy' OR served.status IN ('active', 'superseded'))
+        ORDER BY coalesce(r.latest_event_sequence, 0) DESC, r.updated_at DESC, r.id DESC LIMIT 1
   ) AS deployed ON true
   LEFT JOIN LATERAL (
        SELECT receipt.fingerprint
@@ -193,7 +188,9 @@ SELECT i.id::text, i.name, i.status, i.owner_id::text, o.name,
    AND cert.fingerprint = coalesce(deployed.fingerprint, unverified.fingerprint, named.fingerprint)
    AND (cert.source = 'issued' OR cert.issuance_idempotency_key <> '')
    AND cert.issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
-   AND (cert.status IN ('active', 'superseded') OR (cert.status = 'revoked' AND cert.fingerprint = deployed.fingerprint))
+   AND (cert.status IN ('active', 'superseded')
+     OR (cert.status = 'revoked' AND cert.fingerprint = deployed.fingerprint
+       AND coalesce(cert.revocation_reason, '') NOT IN ('cessationOfOperation', 'certificateHold')))
   LEFT JOIN LATERAL (
        SELECT r.id, r.status, r.rollback_ref
          FROM lifecycle_rotation_runs AS r
