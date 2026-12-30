@@ -32,8 +32,8 @@ describe("UX-03 task-based navigation", () => {
     // belongs to none of those pages alone. Ceiling: 43. A251 spends one row
     // on agent access (bundles, grants, runs, activity) beside Access. Ceiling: 44.
     // One more row lists every identity that is no person, whatever kind it is,
-    // beside the certificates' own page. Ceiling: 45. The Enterprise picture of
-    // several installations is one more row of the paid console. Ceiling: 46.
+    // beside the certificates' own page. Ceiling: 45. The consolidated inventory
+    // keeps its own row in Core. Forest migration and ServiceNow sync stay under their existing rows. Ceiling: 46.
     // Privileged access has its own row. Inspected sites, the guided way for a firewall, has one too. Ceiling: 48. The other pages of the paid console
     // belong to a row that is there already.
     expect(allSidebarItems.length).toBeLessThanOrEqual(48);

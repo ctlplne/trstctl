@@ -743,7 +743,7 @@ ee-test: ## Run the ee/ unit tests with a coverage floor (TEST-EE-CI-001)
 	test "$${#packages[@]}" -gt 0; \
 	python3 scripts/ci/go-test-units.py --go '$(GO)' --parallelism 2 --timeout 10m --coverpkg './ee/...' --coverprofile $(COVERPROFILE).ee \
 		"$${packages[@]}" ./ee/enterpriseauth#0/3 ./ee/enterpriseauth#1/3 ./ee/enterpriseauth#2/3; \
-	$(GO) test ./ee/estate -run '^TestEstateReadingMemoryIsBounded$$' -count=1 -timeout 10m; \
+	$(GO) test ./internal/estate -run '^TestEstateReadingMemoryIsBounded$$' -count=1 -timeout 10m; \
 	scripts/ci/coverage-normalize.sh $(COVERPROFILE).ee $(COVERPROFILE).ee.normalized; \
 	mv $(COVERPROFILE).ee.normalized $(COVERPROFILE).ee; \
 	total=$$($(GO) tool cover -func=$(COVERPROFILE).ee | awk '/^total:/ {print $$3}' | tr -d '%'); \
@@ -768,9 +768,12 @@ editions-gate-build: paid-code-check license-keys-check ## The paid code list, t
 	@echo ">> editions import guard self-test"
 	@SELFTEST=1 ./scripts/check_editions_imports.sh
 	@echo ">> trstctl_core build"
-	@$(GO) build -tags trstctl_core ./cmd/trstctl
+	@$(GO) build -tags trstctl_core -o /dev/null ./cmd/trstctl
 	@$(GO) build -tags trstctl_core -o /dev/null ./cmd/trstctl-signer
 	@echo ">> trstctl_core dependency graph links zero ee/"
+	@# A failed dependency query must never look like an empty list of commercial imports.
+	@$(GO) list -tags trstctl_core -deps ./cmd/trstctl ./cmd/trstctl-signer ./cmd/trstctl-agent >/dev/null
+	@$(GO) list -deps ./cmd/trstctl-cli ./cmd/trstctl-operator ./cmd/trstctl-authority ./cmd/trstctl-agent >/dev/null
 	@if $(GO) list -tags trstctl_core -deps ./cmd/trstctl | grep -E '^$(MODULE)/ee(/|$$)' >/dev/null; then \
 		echo "FAIL: trstctl_core build links ee/ packages" >&2; \
 		$(GO) list -tags trstctl_core -deps ./cmd/trstctl | grep -E '^$(MODULE)/ee(/|$$)' >&2; \
@@ -790,8 +793,8 @@ editions-gate-build: paid-code-check license-keys-check ## The paid code list, t
 		echo "FAIL: the ordinary agent links another ee/ package" >&2; \
 		exit 1; \
 	fi
-	@echo ">> trstctl_core dependency graph links the core families (PCAS, AGID, XREC, VDEC, PQC)"
-	@for pkg in succession agentid reconcile decommission pqc; do \
+	@echo ">> trstctl_core dependency graph links the core families, consolidated CBOM, forest migration and ServiceNow sync"
+	@for pkg in succession agentid reconcile decommission pqc estate adcsforests cmdbsync; do \
 		if ! $(GO) list -tags trstctl_core -deps ./cmd/trstctl | grep -qE "^$(MODULE)/internal/$$pkg(/|$$)"; then \
 			echo "FAIL: trstctl_core build does not link internal/$$pkg; the core families attach in every build" >&2; exit 1; \
 		fi; \

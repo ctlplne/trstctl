@@ -1,21 +1,20 @@
-# One CBOM across several installations (Enterprise)
+# One CBOM across several installations
 
-<!-- edition-ledger:begin paid-estate_cbom -->
-> **Needs an Enterprise license:** one CBOM across several installations (`estate_cbom`). A Provider license includes it. Without one it is refused, and the message says that it needs a license.
-> When a license ends, everything goes on for 30 days of grace; after that, you can still read, export and verify what was collected, and end and remove it, but nothing new is collected or imported.
-<!-- edition-ledger:end paid-estate_cbom -->
+Free Core can combine the cryptographic bills of materials (CBOMs) from several
+independent installations. Choose one installation as the **center**. Each
+installation decides what it shares. The center can collect signed exports
+over the network or import a file from an isolated site.
 
-A company can run several independent installations of trstctl: by country, by business unit, one
-behind an air gap. With an Enterprise license, one of them, the **center**, puts their CBOMs
-together. It answers which algorithms, keys and issuers are where, who owns them, what depends on
-them, what is out of date and what must move first, and it gives you a signed package as proof.
-
-The CBOM of one installation stays free and complete. Nothing here is needed to read it.
+Use the combined inventory to see which algorithms, keys and issuers each site
+uses, who owns them and which dependencies need attention first. The center
+can export a signed evidence package. You can still read each installation's
+own CBOM without setting up a center.
 
 ## What you need
 
-- A license with the `estate_cbom` feature on the center and on each installation that shares.
-  Without it, every command and page of this feature answers that it needs an Enterprise license.
+- A person with `estate:manage` on each side to agree what leaves the site,
+  register it at the center and decide when to collect. The center's readers
+  use `estate:read` and see only their assigned business units.
 - On each installation, its normal signing setup: the export is signed with its audit evidence key.
 - For collection over the network, an `https` address of the installation that the center can reach.
 
@@ -90,7 +89,55 @@ trstctl-cli estate installations register -f germany.json
 `egress:private`, and it must lie inside the networks that the operator of the center allows for
 tenants. The center keeps the access key encrypted and never shows it again.
 
-### 3. Carry a file (an air gap)
+### 3. Choose when to collect over the network
+
+A new registration starts with recurring collection off. Registrations from
+before this control was introduced also need an explicit decision. A saved
+`interval_minutes` sets the frequency only. Review the installation's HTTPS
+address, pinned signing key, reader and active sharing agreement first.
+
+For one fresh export, choose **Collect now** or replace `INSTALLATION_ID`
+with the registered installation's ID and run the following commands.
+The request leaves the current schedule unchanged. Check the last successful
+collection and the age of the inventory after the import finishes.
+
+```sh
+trstctl-cli estate installations collect INSTALLATION_ID
+trstctl-cli estate installations list
+```
+
+In the console, choose **Start scheduled collection for germany** for the
+example installation. To pause, choose **Stop scheduled collection for germany**.
+
+On the command line, start recurring collection with `--enabled=true`.
+To stop it, use `--enabled=false`.
+
+```sh
+trstctl-cli estate installations schedule INSTALLATION_ID --enabled=true
+```
+
+To start recurring collection through the API, send this authenticated request
+to the center over HTTPS with `estate:manage`. Replace `{id}` with the
+installation ID and use your own unique request key.
+
+```http
+POST /api/v1/estate/installations/{id}/schedule
+Content-Type: application/json
+Idempotency-Key: germany-collection-start-1
+
+{"enabled":true}
+```
+
+The `enabled` field must be a JSON boolean. To stop the schedule, send
+`{"enabled":false}` with a new key. Reuse a key only to retry the same
+decision. Check `schedule_enabled` in the installation list. Stopping keeps
+the registration, inventory and fetch history. It leaves the site's sharing
+agreement in place. End that agreement at the source to stop sharing.
+
+### 4. Carry a file (an air gap)
+
+A file-only registration has no network schedule. Each import is a separate
+decision.
 
 On the installation:
 
@@ -109,9 +156,16 @@ changed file, a file signed by another key, a file made for another agreement or
 that is older than what it already has. It then answers `queued` and reads the file in the
 background, which takes minutes for a large one. `trstctl-cli estate installations list` shows how
 far it is under `import`, and in the end how much was added, changed and removed, or why it was
-refused. A file that is being read when the center stops is read again when it starts.
+refused.
 
-### 4. Give readers their business units
+If `import` shows `held`, the center kept the queued export but has no
+current authorization to process it. This includes files queued before the
+upgrade and pending downloads from an earlier schedule. Starting a schedule
+does not release them. Resubmit a signed file through `installations import`
+or request a fresh network collection. Get a new signed export if the old
+one is out of date. Check the resulting inventory and last fetch time.
+
+### 5. Give readers their business units
 
 A person with the role `admin`, or with `estate:manage`, sees everything. A person with
 `estate:read` sees only the business units that you give them. Totals count only what they see, and
@@ -123,7 +177,7 @@ trstctl-cli estate viewers set -f - <<'JSON'
 JSON
 ```
 
-An empty list takes the units away. That needs no license.
+An empty list removes access to those business units.
 
 ## Know what was taken
 
@@ -196,7 +250,7 @@ license and without access to your installations. Give them the keys separately.
 
 | What you see | Why, and what to do |
 |---|---|
-| `No data has arrived yet.` | Collect now, or import a carried export. |
+| `No data has arrived yet.` | Request one collection, import a signed export or explicitly start a network schedule. |
 | `The export names the signing key …` | The installation has other keys, or the file is not its own. Compare the fingerprint with its administrator, then remove the registration and register the new card. |
 | `… agreed to this and can no longer do so.` | On the installation, an administrator confirms or ends the agreement. |
 | `The access key for this installation is no longer here.` | The center was restored without it. Remove the installation and register it again. |
@@ -209,12 +263,9 @@ license and without access to your installations. Give them the keys separately.
 ## Leave
 
 - On an installation, `trstctl-cli estate shares end <share-id> --force` stops sharing at once. Revoking the
-  access key also stops collection. Neither needs a license.
+  access key also stops collection.
 - On the center, `trstctl-cli estate installations remove <installation-id> --force` removes the
   registration, its access key and what it sent. The events stay in the history.
-
-When the license ends, you can still read, export and verify, and end and remove. The center
-collects and imports nothing new.
 
 ## Backup, restore and replicas
 
@@ -223,18 +274,22 @@ events of this feature and the center's sealed access keys. After a full restore
 agreements, the records of fetches and the access keys are back. The bundled evaluation storage has
 no full backup.
 
-A restore from the event history alone brings back everything but the access keys that the center
-holds: register network installations again. A file that was still being read is not in any backup:
-send it again.
+Event history alone cannot recover the center's access keys. Register affected
+network installations again, verify the signing keys and decide separately
+which schedules to start. Resubmit any signed file that was still being read.
+Keep a rehearsal restore isolated from live sites. Before reconnecting a
+restored center, check each agreement and `schedule_enabled`. An explicit
+schedule can survive a replay.
 
-With several replicas, the leader collects and reads. When another replica takes over, it collects
-what is due and reads what was left, after at most two minutes.
+With several replicas, the leader collects and reads. A new leader picks up
+authorized work that is due. Earlier registrations or held files alone
+cannot start a collection.
 
 ## The assistant interface
 
-An assistant reads the picture with the rights of its own key: `estate:read` with a business unit
-given to its name, or `estate:manage`. Without a license it gets the same refusal as everyone. It
-cannot save an export, and it changes nothing by itself.
+An assistant can read the combined inventory with `estate:read` for the business
+units assigned to its subject, or with `estate:manage`. It cannot save an export
+or change the inventory on its own.
 
 ## Limits
 

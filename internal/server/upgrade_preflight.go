@@ -58,7 +58,8 @@ type UpgradeBackup struct {
 type UpgradeRollback struct {
 	// Method is none (nothing to apply), rerun (a new database: a failed run
 	// is continued by the next), redeploy_previous_binary (every pending
-	// migration is additive) or restore_backup (one is not).
+	// migration is compatible with that binary) or restore_backup (a
+	// schema or worker protocol change prevents an in-place downgrade).
 	Method string `json:"method"`
 	Detail string `json:"detail"`
 }
@@ -150,7 +151,9 @@ func evaluateUpgradePreflight(plan store.UpgradePlan, bk UpgradeBackup, now time
 		Blockers:         []UpgradeFinding{}, Warnings: []UpgradeFinding{},
 	}
 	var destructive, outside []string
+	var scheduleChange bool
 	for _, m := range plan.Pending {
+		scheduleChange = scheduleChange || m.ChangesScheduleProtocol()
 		out.Pending = append(out.Pending, UpgradePendingMigration{Version: m.Version, Name: m.Name, Destructive: m.Destructive, Transactional: m.Transactional})
 		if m.Destructive {
 			destructive = append(destructive, m.Name)
@@ -198,14 +201,34 @@ func evaluateUpgradePreflight(plan store.UpgradePlan, bk UpgradeBackup, now time
 		backupHint = "verify your deployment's recovery plan for all data stores and signing keys"
 		restoreHint = "restoring all data stores and signing keys together using your deployment's recovery plan"
 	}
+	// SQL compatibility alone does not mean older schedulers are safe.
+	// An old restored database has none of the new worker policies.
+	const workerCaution = "Stop older workers and relays and block external access before changing versions. Earlier workers can resume CBOM collection, AD CS reads and ServiceNow writes. To return to a build without these schedule controls, restore a compatible pre-upgrade backup in isolation and reconcile later changes and uncertain creates before reconnecting."
+	if !fresh && (scheduleChange || plan.ScheduleProtocolApplied) {
+		warn("worker_protocol_change", workerCaution)
+	}
 	switch {
 	case len(plan.Pending) == 0:
 		out.Rollback = UpgradeRollback{Method: "none", Detail: "this binary applies no migrations: rolling back is running the previous binary"}
+		if plan.ScheduleProtocolApplied {
+			out.Rollback.Detail = "This binary applies no migrations. " + workerCaution
+		}
 	case fresh:
 		out.Rollback = UpgradeRollback{Method: "rerun", Detail: "a new database: a failed run keeps the migrations before the failure, and the next run continues from there"}
+	case scheduleChange:
+		detail := workerCaution + " Rollback requires " + restoreHint + "."
+		if len(destructive) != 0 {
+			detail += " Destructive migrations: " + strings.Join(destructive, ", ") + "."
+		}
+		out.Rollback = UpgradeRollback{Method: "restore_backup", Detail: detail}
+		if !bk.Fresh {
+			block("backup_required", "these worker changes need a verified backup from before the upgrade and within the last 26 hours: "+backupHint)
+		}
 	case len(destructive) == 0:
 		detail := "every pending migration is additive: one that fails is undone or completed by the next run, and the previous binary runs against whatever was applied"
-		if mode == recoveryStandalone {
+		if plan.ScheduleProtocolApplied {
+			detail = "Pending migrations are additive. Only redeploy a binary that supports the installed schedule controls. " + workerCaution
+		} else if mode == recoveryStandalone {
 			detail += ". To go back, stop the service and start the previous programs on the same directory; keep the backup from before the upgrade in case they do not start"
 		}
 		out.Rollback = UpgradeRollback{Method: "redeploy_previous_binary", Detail: detail}
@@ -214,6 +237,9 @@ func evaluateUpgradePreflight(plan store.UpgradePlan, bk UpgradeBackup, now time
 		}
 	default:
 		out.Rollback = UpgradeRollback{Method: "restore_backup", Detail: "destructive: " + strings.Join(destructive, ", ") + ". Once applied, the previous binary may not find data it needs: rolling back is " + restoreHint + " and running the previous binary"}
+		if plan.ScheduleProtocolApplied {
+			out.Rollback.Detail += ". " + workerCaution
+		}
 		if !bk.Fresh {
 			block("backup_required", "a pending migration cannot be undone by running the previous binary, and no verified backup from the last 26 hours is visible to restore: "+backupHint)
 		}

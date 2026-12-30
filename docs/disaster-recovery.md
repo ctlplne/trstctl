@@ -8,6 +8,10 @@ external NATS. A standalone evaluation with bundled PostgreSQL or embedded NATS
 cannot use these commands. Check `trstctl --check-config` in the running
 deployment's environment and see [storage and recovery](install.md#storage-and-recovery).
 
+**Upgrading or rolling back?** Before [moving scheduled jobs into Core](migrations.md#moving-scheduled-jobs-into-core),
+stop all old workers and relays and take a coordinated backup. Use the
+[recovery procedure](#recover-scheduled-jobs) before starting a restored copy.
+
 ## Offline evaluation backup
 
 Use the standalone recovery commands to move a **stopped local evaluation**
@@ -96,10 +100,61 @@ start the intended release from the restored directory with the original setting
 `TRSTCTL_BUNDLED_PG_CACHE_ROOT` set to that directory. Keep the matching signer beside
 the binary, and do not run two copies. Sign in again, compare certificate fingerprints,
 owners and audit events, and check a live endpoint. If an upgrade fails, stop it and
-restore the pre-upgrade archive to another unused home. Start the previous version
-there. Changes after the snapshot need separate reconciliation, including any external
-issuance or revocation. Do not use a database rollback to reverse an external
+[recover scheduled jobs](#recover-scheduled-jobs) before returning to the previous
+version in another unused home. Never use a rollback to reverse an external
 revocation.
+
+## Recover scheduled jobs
+
+A restore can bring back a schedule that you stopped or forget a request
+that the destination already processed. Keep restored workers isolated from
+live agents, import directories and external services until you finish the
+checks below. This includes restores of the current version. An older
+version may also ignore newer approvals and pauses altogether.
+
+1. **Before restoring, account for work since the backup.** Stop the fleet
+   and affected relays as in [Moving scheduled jobs into Core](migrations.md#moving-scheduled-jobs-into-core).
+   Preserve the current database, stream and logs separately. Compare the
+   backup time with subsequent audit exports, relay receipts, CA records
+   and destination histories. Record completed changes to recover, pending
+   files and claims, and requests whose outcomes are unknown. Include
+   revocations, deletions, removed access and changes to approvals. If a
+   destination cannot confirm an outcome, hold that work for investigation.
+2. **Restore a compatible set in isolation.** For a rollback across this
+   change, select the exact verified **pre-upgrade** backup. Use an empty
+   destination with its matching PostgreSQL data, JetStream history,
+   signing state, key encryption keys, event authentication key, protected
+   settings and credential records. Keep the original installation stopped
+   and intact. Never attach older software to either upgraded store.
+   - A standalone restore unpacks a stopped installation. Use a verified
+     recovery tool and start only the matching previous binaries on that copy.
+   - Both `--full-restore-dir` and Compose `restore` apply the restoring
+     binary's migrations. Use a restore version proven compatible with the
+     previous release in a rehearsal. Restoring with the upgrade and handing
+     that database to the previous release crosses the same boundary again.
+     If you lack a compatible restore path, keep the system isolated and
+     repair the newer deployment.
+3. **Before reconnecting, compare both sides again.** Follow the
+   [post-restore checks](#after-a-restore). Restore legitimate changes
+   through supported operations, respecting current access and deletion
+   decisions. Keep revoked credentials blocked. Verify CBOM source, scope
+   and file signatures before any resubmission. Account for each forest
+   request with its relay before another read. Keep stale responses and
+   unreviewed files out of the live queue.
+4. **Resolve each uncertain ServiceNow create.** A lost reply can mean
+   the record exists. Ask an administrator with full visibility to check
+   fingerprints, issuer, serial number, record history and replacement
+   links. Verify ownership, the full `correlation_id` and `sys_id`.
+   [Recover the original record](features/servicenow-sync.md#a-create-request-lost-its-reply)
+   where possible. Authorize another create with a reason only after
+   confirming the first never happened. If uncertain, keep writes blocked
+   at the destination. Check for a [missing write credential](features/servicenow-sync.md#recover-after-a-restore)
+   in older full backups before reconnecting.
+5. **Resume deliberately.** Verify that only the intended version can run.
+   Review each schedule, preview and approval against today's authorization.
+   Permit access only for the reviewed targets and verify the first result
+   independently. If the restored version cannot enforce those decisions,
+   leave the affected jobs isolated until you can use a version that can.
 
 ## Rehearse on a copy
 
@@ -120,7 +175,8 @@ jobs from your live agents, send real mail and order real certificates. Set
 
 The first start of a copy still upgrades its database, which is what you rehearse.
 Never set this on the original, and never point a copy at the original's database,
-event store or folders.
+event store or folders. Independently block connections to live systems and
+keep import files out of the copy. An older version may ignore this setting.
 
 ### One-program installation
 
@@ -196,7 +252,9 @@ docker compose -f compose.yaml -f rehearsal.yaml down --volumes
 
 The `trstctl` package with its bundled database has one command for each step.
 `backup` stops the service, copies its whole state with the settings file into one
-encrypted file, checks the copy and starts the service again:
+encrypted file, checks the copy and restarts the service only if it was
+running. For a [package upgrade](runbooks/upgrade-packages.md), stop the
+service first so it stays stopped.
 
 ```bash
 sudo trstctl-service backup
@@ -206,8 +264,11 @@ It prints the backup's path in `/var/backups/trstctl` and the recovery key,
 `/root/trstctl-recovery.key`, which it makes the first time. Copy both off the
 host and keep them apart. Name another key file with `--key-file`.
 
-On a new machine, install the same or a newer package and restore before the first
-start. The state folder that the package made must be empty:
+For same-version recovery on a new machine, restore before the first
+start. The state folder that the package made must be empty. Isolate
+the target first and check the external files and offline runtime below
+before the start command. For a downgrade, use the [package restore
+sequence](runbooks/upgrade-packages.md#restore-the-installation).
 
 ```bash
 sudo apt install ./trstctl_<version>_amd64.deb
@@ -221,8 +282,9 @@ key and passphrase files, your license. Put them back under the same paths, with
 mode, before the start; without them the service stops with `no such file or directory`.
 
 The restore also puts the backed-up settings file in place and keeps the one that
-was there as `trstctl.env.before-restore`. Agents reconnect by themselves when the
-server keeps its name. Then read [after a restore](#after-a-restore).
+was there as `trstctl.env.before-restore`. Agents reconnect by themselves
+when the server keeps its name. Complete the [post-restore checks](#after-a-restore)
+before allowing them to reconnect.
 
 The backup holds your data and not the PostgreSQL programs. On a new machine the
 first start downloads PostgreSQL again, over verified HTTPS. Without internet
@@ -1106,6 +1168,10 @@ runbook pauses issuance instead of allowing independent writers for the same ten
 
 ## High availability (multi-replica by default)
 
+For the [scheduled job changes](migrations.md#moving-scheduled-jobs-into-core),
+stop the entire old fleet first. The availability guarantees below apply
+to compatible replicas.
+
 The default Helm chart runs the control plane **multi-replica** (`replicaCount: 2`)
 with a no-downtime `RollingUpdate` (`maxUnavailable: 0`), a PodDisruptionBudget
 (`minAvailable: 1`), and pod anti-affinity. A node failure
@@ -1267,7 +1333,12 @@ event authentication key and the signer's KEK. Put them back in the same places,
    mkdir -p a b shared signer sock
    ```
 
-3. Restore from the newest complete backup (the one with a `manifest.json`; a backup that failed leaves a folder without it). With the signer stopped it writes the key store, the signer's
+3. For recovery on the same version, select the newest verified complete
+   backup. A backup that failed leaves a folder without a `manifest.json`.
+   For a rollback, **skip the automatic selection** in the first line
+   below. Set `backup` to the approved pre-upgrade directory and `BIN` to
+   the compatible restore build from [Recover scheduled jobs](#recover-scheduled-jobs).
+   With the signer stopped the restore writes the key store, the signer's
    authorization secret, the CA certificate and the control plane keys, checks what it can, and stops
    with the next steps:
 
@@ -1331,8 +1402,10 @@ signer's operator decrypts the `signer-keystore` artifact. [Scenario B](#scenari
 
 ## After a restore
 
-A restore puts the deployment back to the moment of the backup. **Whatever was revoked, removed or changed
-after that moment is undone.** The restore prints that moment, the first start writes it to the log once, and the console
+A restore puts local state back to the moment of the backup. Changes after
+that moment can disappear locally while remaining in effect elsewhere.
+Keep restored work isolated and [reconcile it](#recover-scheduled-jobs)
+before letting jobs run. The restore prints that moment, the first start writes it to the log once, and the console
 shows a notice to administrators until one of them confirms it.
 
 Check in this order. The order is the urgency.

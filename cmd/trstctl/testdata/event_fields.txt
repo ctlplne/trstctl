@@ -52,10 +52,12 @@ acme.upstream_ari.fetch_requested v1: /ari_certificate_id=none /authority_id=non
 acme.upstream_ari.observed v1: /ari_certificate_id=none /authority_id=none /certificate_id=none /error_class=none /explanation_url=none /fingerprint=none /next_poll_at=none /provenance=none /status=none /window_end=none /window_start=none
 adcs.ca_database.collection_requested v1: /agent_id=none /ca_config=none /collection_id=none
 adcs.ca_database.ingested v1: /ca_config=opaque_exact /last_error=free_text_clear /pending_requests/*/common_name=subject_token /pending_requests/*/requester=identity_exact /pending_requests/*/template=opaque_exact /source=opaque_exact
+adcs.forest.read_authorized v1: /forest_id=none /read_id=none
 adcs.forest.read_page v1: /forest_id=none /report/certificates/*/ca_config=none /report/certificates/*/common_name=subject_token /report/certificates/*/not_after=none /report/certificates/*/requester=subject_token /report/certificates/*/serial=none /report/certificates/*/template=none /report/error=none /report/read_id=none /report/trust_error=none /report/trusts/*/direction=none /report/trusts/*/kind=none /report/trusts/*/partner=none
 adcs.forest.read_queued v1: /forest_id=none /read_id=none
 adcs.forest.removed v1: /forest_id=none
 adcs.forest.saved v1: /ca_configs=none /dns_name=none /forest_id=none /name=subject_token /relay_agent_id=none /source_id=none
+adcs.forest.schedule_set v1: /forest_id=none
 adcs.program.authority_retired v1: /ca_config=none /criteria/*/detail=free_text_clear /criteria/*/name=none /criteria/*/step=free_text_clear /forest_id=none /program_id=none
 adcs.program.exception_accepted v1: /ca_config=none /forest_id=none /program_id=none /reason=free_text_clear /serial=none
 adcs.program.group_decided v1: /digest=none /group_id=none /program_id=none /reason=free_text_clear
@@ -286,6 +288,7 @@ cmdb.schedule.configured v1: /ci_query=none /execution=none /instance_url=none /
 cmdb.sweep.dispatched v1: /dispatched_at=none /intent/after_sys_id=none /intent/ci_query=none /intent/instance_url=none /intent/sweep_id=none /intent/token_ref=none
 cmdb.sweep.failed v1: /after_sys_id=none /detail=none /failed_at=none /sweep_id=none
 cmdb.sweep.page_observed v1: /intent/after_sys_id=none /intent/ci_query=none /intent/instance_url=none /intent/sweep_id=none /intent/token_ref=none /next_intent/after_sys_id=none /next_intent/ci_query=none /next_intent/instance_url=none /next_intent/sweep_id=none /next_intent/token_ref=none /observations/*/application_id=none /observations/*/business_unit=none /observations/*/environment=none /observations/*/owner_id=none /observations/*/service=none /observations/*/source_ref=none /observed_at=none
+cmdb_sync.create.attempted v1: /instance_id=none /item_id=none
 cmdb_sync.instance.disabled v1: /instance_id=none /settings_digest=none
 cmdb_sync.instance.enabled v1: /instance_id=none /settings_digest=none
 cmdb_sync.instance.previewed v1: /instance_id=none /settings_digest=none
@@ -450,13 +453,16 @@ enrollment.diagnostic.observed v2: /cause=none /diagnostic_id=none /endpoint_ref
 enrollment.diagnostic.verification.queued v1: /address=none /diagnostic_id=none /expected_fingerprint=none /server_name=none /verification_endpoint_id=none
 ephemeral.issued v1: /method=opaque_exact /not_after=opaque_exact /subject=subject_token
 estate.collect.failed v1: /error=none /installation_id=none /next_at=none
+estate.collect.once.requested v1: /installation_id=none
 estate.collect.requested v1: /installation_id=none
+estate.collect.started v1: /installation_id=none /next_at=none
 estate.conflict.decided v1: /attribute=none /considered=subject_token /identity=none /reason=free_text_clear /value=subject_token
 estate.import.chunk v1: /facts/*/algorithm=none /facts/*/application=none /facts/*/business_unit=none /facts/*/class=none /facts/*/digest=none /facts/*/evidence=none /facts/*/identity=none /facts/*/issuer=none /facts/*/item_key=none /facts/*/locations=subject_token /facts/*/migration_target=none /facts/*/name=subject_token /facts/*/not_after=none /facts/*/observed_at=none /facts/*/owner=subject_token /facts/*/status=none /facts/*/strength=none /facts/*/subject=subject_token /import_id=none /installation_id=none /removed=none
 estate.import.completed v1: /digest=none /import_id=none /installation_id=none /missing=none /taken_at=none
 estate.import.started v1: /base=none /import_id=none /installation_id=none
 estate.installation.registered v1: /business_unit=none /ca_pem=none /center=subject_token /data=none /installation_id=none /method=none /name=subject_token /private_egress_cidrs=none /public_jwks=none /share_id=none /url=subject_token
 estate.installation.removed v1: /installation_id=none
+estate.installation.schedule.set v1: /installation_id=none
 estate.share.allowed v1: /center=subject_token /data=none /expires_at=none /key_fingerprint=none /reader=identity_exact /share_id=none
 estate.share.confirmed v1: /share_id=none
 estate.share.ended v1: /share_id=none

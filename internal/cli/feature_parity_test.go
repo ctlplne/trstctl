@@ -552,8 +552,9 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	// of a feed's copy 1230, the three sign-in check commands 1233, and
 	// allowing and withdrawing a software key 1235.
 	// Keys in an appliance's HSM: listing, the support table and marking one removed 1238.
-	if len(out) != 1238 {
-		t.Fatalf("CLI commands = %d, want 1238", len(out))
+	// Explicit collection schedules for an installation and a forest make 1240.
+	if len(out) != 1240 {
+		t.Fatalf("CLI commands = %d, want 1240", len(out))
 	}
 	return out
 }

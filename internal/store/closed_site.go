@@ -239,15 +239,28 @@ func (s *Store) closedSiteNoticesTx(ctx context.Context, tx pgx.Tx, tenantID str
 // noticeSubject reads what a warning is about. A test or another kind of notice is about no
 // site; so is a payload that names a certificate or identity in another form than an ID.
 func noticeSubject(destination string, payload []byte) siteNoticeSubject {
-	var subject siteNoticeSubject
-	if !siteWarningDestinations[destination] || json.Unmarshal(payload, &subject) != nil {
+	var notice struct {
+		siteNoticeSubject
+		Kind string `json:"kind"`
+	}
+	if !siteWarningDestinations[destination] || json.Unmarshal(payload, &notice) != nil {
 		return siteNoticeSubject{}
 	}
+	subject := notice.siteNoticeSubject
 	if !isUUIDText(subject.CertificateID) {
 		subject.CertificateID = ""
 	}
 	if !isUUIDText(subject.IdentityID) {
 		subject.IdentityID = ""
+	}
+	// A renewal names the certificate as evidence of the last installation.
+	// It asks about this identity alone, even when another site uses that same
+	// certificate. Expiry and CA replacement notices concern every binding.
+	if subject.IdentityID != "" && (destination == "notification.renewal_failure" || destination == "notification.renewal_recovered") {
+		switch notice.Kind {
+		case "identity.renewal_failed", "identity.renewal_recovered", "identity.delivery_failed":
+			return siteNoticeSubject{IdentityID: subject.IdentityID}
+		}
 	}
 	subject.Address = strings.TrimSpace(subject.Address)
 	return subject

@@ -74,7 +74,7 @@ func warnUndocumentedFields(w io.Writer, cmd Command, body []byte) {
 // takesBodyFile reports whether the command reads its request body from -f.
 func takesBodyFile(cmd Command) bool {
 	switch cmd.Body {
-	case bodyFile, bodyOptionalFile, bodyChangeSetFile, bodyApprovalFile, bodyTransition:
+	case bodyFile, bodyOptionalFile, bodyChangeSetFile, bodyApprovalFile, bodyTransition, bodyReasonOrFile:
 		return true
 	default:
 		return false
@@ -99,7 +99,11 @@ func writeRequestBodyHelp(w io.Writer, cmd Command) {
 			}
 		}
 	}
-	_, _ = fmt.Fprintln(w, "\nRequest body (-f file.json or -f - for standard input; JSON or YAML):")
+	if cmd.Body == bodyReasonOrFile {
+		_, _ = fmt.Fprintln(w, "\nJSON request body (-f file.json or -f - for standard input):")
+	} else {
+		_, _ = fmt.Fprintln(w, "\nRequest body (-f file.json or -f - for standard input; JSON or YAML):")
+	}
 	writeBodyFields(w, body.Schema, body.Fields, "  ")
 	_, _ = fmt.Fprintf(w, "\nMinimal request body:\n%s\n", minimalBody(body.Schema, body.Fields))
 }
@@ -149,6 +153,7 @@ func writeBodyFields(w io.Writer, schema string, fields []bodyField, indent stri
 // exampleValues are the fields that an example must carry although the schema does not require
 // them, because the server needs them when nothing else supplies them.
 var exampleValues = map[string]map[string]any{
+	"CMDBSyncEnableRequest":                   {"reason": "CHG0040012 - keep approved certificate fields current"},
 	"CAIssueLeafRequest":                      {"ttl_seconds": 86400},
 	"OwnershipAssignmentRequest":              {"inventory_ids": []any{"<inventory_id>"}},
 	"NHIStaleHandoffRequest":                  {"inventory_ids": []any{"<inventory_id>"}},

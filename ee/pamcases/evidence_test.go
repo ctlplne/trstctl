@@ -14,10 +14,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"trstctl.com/trstctl/ee/estate"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/jose"
+	"trstctl.com/trstctl/internal/estate"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/eventstest"
 	"trstctl.com/trstctl/internal/historycontinuity"

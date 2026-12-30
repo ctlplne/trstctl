@@ -16,6 +16,12 @@ external NATS. See [storage and recovery](../install.md#storage-and-recovery)
 before selecting an upgrade path. A command that exits without a verdict has
 not approved the upgrade.
 
+**Plan a maintenance window for [moving scheduled jobs into Core](../migrations.md#moving-scheduled-jobs-into-core).**
+This includes installations with idle CBOM, AD CS or ServiceNow jobs. Stop
+every old replica before migration. Disable automatic rollback across
+this change. Starting an older pod on the upgraded stores can repeat
+external work, even if an administrator paused it on the new release.
+
 ## Prerequisites
 
 - Save the current release revision: `helm history trstctl -n trstctl`. An installation from the
@@ -522,11 +528,11 @@ first retry therefore fails closed with `409 Conflict` and this detail:
 Idempotency-Key was already used for a different authenticated request
 ```
 
-When this happens, confirm the intended effect in trstctl, then submit the
-intended command once with a new unique idempotency key. Do not delete or edit
-the old idempotency row: it is the durable proof that the earlier command ran.
-Record the old and new key references in the change ticket. Never place the
-request body or a credential value in either key.
+Stop retries. Check the resource, approvals, audit records and actual target
+for the original effect. If the outcome is uncertain, resolve it before
+retrying. Only if work remains, submit it once with a new unique key. Keep the
+old idempotency row intact. Record both key references in the change ticket.
+Never put the request body or a credential in either key.
 
 ## Agents when you leave 0.7.5 or earlier
 
@@ -822,32 +828,60 @@ tries to restore the backup into a throwaway database; without it, it checks sig
 and digests only and says so. The container's user (uid 65532) has to be able to read
 both files.
 
-Record its `rollback:` line in the change ticket. `redeploy_previous_binary`
-means the rollback below is enough; `restore_backup` means a pending migration is
-destructive, so take a full backup first (the preflight blocks until a verified
-one from the last 26 hours is visible) and roll back by restoring it. See
-[Database migrations & upgrades](../migrations.md#upgrade-runbook).
-The verdict covers database migrations only; for dynamic-secret leases, also
-follow [Dynamic-secret principal names across this upgrade](#dynamic-secret-principal-names-across-this-upgrade).
+Save the target image's original `rollback:` line. `restore_backup` means a
+return requires a coordinated pre-upgrade restore. This includes cases
+where an older worker can ignore an authorization decision even though
+the SQL is additive. `redeploy_previous_binary` assumes compatible workers,
+events and data. A later `none` cannot change the original decision.
+See [Database migrations & upgrades](../migrations.md#upgrade-runbook).
 
-A PostgreSQL inside the cluster is not reachable from your computer. Run the same command as a pod
-there: `kubectl -n trstctl run upgrade-check --rm -it --restart=Never --image=<new image>
---env=TRSTCTL_POSTGRES_MODE=external --env=TRSTCTL_POSTGRES_DSN="$TRSTCTL_POSTGRES_DSN" -- --upgrade-preflight`.
-It sees no backup, so it says `no backup is visible`; the migrations of this release need none.
+For a database reachable only inside the cluster, run the same preflight
+in an isolated pod with the same image, protected connection settings
+and read-only backup and key mounts. A pod without these mounts cannot
+verify the backup. For a required backup, resolve any `backup_required`
+or `backup_unusable` blocker before upgrading.
 
 ## A separate signer outside Kubernetes
 
 Replace a `trstctl-signer` that runs on its own, beside host replicas, in the same
 window as the replicas and before them: stop it, start the new program on the same key
-store, socket, authorization secret and KEK, then upgrade one replica after the other.
+store, socket, authorization secret and KEK. For the scheduled job change,
+stop all old replicas and complete the backup below before replacing the
+signer. Start only the new replicas after the signer is ready.
 Signing pauses while the signer restarts, and waiting requests go on when it answers
-again. When you go back, go back with the replicas first and the signer last.
+again. For a compatible rolling rollback, go back with the replicas first
+and the signer last. For a required restore, recover the matching signer
+state in isolation before starting any previous replica.
 
 ## Commands: upgrade
 
 With any dynamic-secret provider configured, drain first as
 [Dynamic-secret principal names across this upgrade](#dynamic-secret-principal-names-across-this-upgrade)
 describes.
+
+For the scheduled job change, complete the following steps **before
+running Helm**, even without a dynamic-secret provider.
+
+1. Suspend automatic deployments, rollback, scaling and other controllers
+   that could restart an older pod. Block external work, drain or revoke
+   claims, isolate affected relays and quarantine queued imports.
+2. Stop every replica, including the leader. If already scaled down for
+   the lease drain, verify that no pod or separate worker can restart.
+   Check other namespaces, disconnected hosts and active sessions too.
+
+   ```sh
+   kubectl -n trstctl scale deployment/trstctl --replicas=0
+   kubectl -n trstctl wait --for=delete pod \
+     -l app.kubernetes.io/instance=trstctl,app.kubernetes.io/component=control-plane \
+     --timeout=10m
+   ```
+
+3. Take a [coordinated backup](../migrations.md#upgrade-runbook) while
+   writes are stopped. Protect the saved values, Secret references,
+   external key material and signer state. Verify the backup, rehearse a
+   compatible rollback in isolation and rerun preflight on this exact
+   backup. Keep older pods blocked through startup. If the upgrade fails,
+   check which migrations ran before using the [rollback steps](#rollback-commands).
 
 The values that you saved name the image of the release that runs now (`image.digest`). Name the new
 one: verify it as [Install](../install.md#kubernetes-control-plane-via-helm) says, and give the digest
@@ -871,10 +905,15 @@ If isolated signer mode is enabled:
 kubectl -n trstctl rollout status deployment/trstctl-signer --timeout=10m
 ```
 
-A short job checks the settings with the new image before anything is replaced. When Helm says
-`pre-upgrade hooks failed`, the old pod goes on and nothing has changed; the job says why:
+A short job checks settings with the new image. If Helm says
+`pre-upgrade hooks failed`, keep stopped workers stopped. Check
 `kubectl -n trstctl logs job/trstctl-preflight`. `flag provided but not defined` there means that the
 values still name the image of the old release.
+
+Confirm the expected image on every running replica and identify the
+leader. Review schedules, files, pending reads and CMDB approvals before
+reconnecting relays or external targets. Restore normal automation only
+when it cannot place an older pod on these stores.
 
 ## Update the host agents
 
@@ -907,7 +946,8 @@ Once you are sure that you will not roll back, apply the new release's DaemonSet
 
 ## Abort criteria
 
-Rollback immediately when:
+Stop the rollout and choose the [safe recovery path](#rollback-commands)
+immediately if any of these occur.
 
 - `/readyz` stays `503` for longer than two readiness probe periods.
 - `trstctl_signer_up == 0` after signer rollout completes.
@@ -932,14 +972,40 @@ Rollback immediately when:
 
 ## Rollback commands
 
-Stop the newer control plane first, so that it completes the read model. A rolling rollback
-would let the older pods start while the newer ones still write. Follow the log in a second
-terminal, because it goes away with the pod:
+**Choose the recovery path before any older pod starts.** End ordered
+rollouts above and complete the required [dynamic-secret lease checks](#dynamic-secret-principal-names-across-this-upgrade)
+first. Keep older pods blocked if either step is incomplete. Stop automatic
+restarts, block external actions, drain or revoke claims and isolate
+affected relays and imports. Stop the newer control plane and confirm
+every replica is gone. Follow logs in another terminal before scaling down.
 
 ```sh
 kubectl -n trstctl logs -f deployment/trstctl   # with several replicas, follow each pod by name
 kubectl -n trstctl scale deployment/trstctl --replicas=0
 ```
+
+### When a restore is required
+
+For `restore_backup` or a return across the scheduled job change, **skip
+`helm rollback`**. It can immediately start older workers on upgraded
+storage. A partial migration may already have changed worker permissions.
+
+Preserve the current stores and [account for later work](../disaster-recovery.md#recover-scheduled-jobs),
+including ServiceNow creates with missing replies. Restore the verified
+pre-upgrade set into isolated, empty stores using a compatible restore
+build. Check the previous chart, images, credentials, signing state,
+Secret references and volume bindings against that set before starting
+the previous version there. Keep live traffic, relays and outbound
+access blocked through [post-restore checks](../disaster-recovery.md#after-a-restore).
+If no compatible path was proven, keep old workers isolated and repair
+the newer release. **Stop here.**
+
+### Compatible chart rollback only
+
+Use the following commands only when the original preflight said
+`redeploy_previous_binary` and both releases support the same data,
+workers and events. Review [any failed migration](../migrations.md#a-failed-upgrade)
+before proceeding. The commands reuse the upgraded stores.
 
 Each pod must end with `the read model is complete up to the last record of the event log`
 and `complete_through_record`. If one says that the read model did not reach the end, scale
@@ -960,13 +1026,6 @@ If an organization is refused after the rollback because it is stopped (0.7.5 sa
 service is suspended or offboarded`), the older release met a record that it cannot read. Roll
 forward again: the newer release serves it again while it starts. See
 [a historical event cannot be projected](poisoned-event-quarantine.md).
-
-`helm rollback` runs the previous binary against the database as the upgrade
-left it. That is safe when the preflight's rollback method was
-`redeploy_previous_binary`, including after a migration failed partway (see
-[A failed upgrade](../migrations.md#a-failed-upgrade)). When it was
-`restore_backup` and the destructive migration ran, restore the pre-upgrade
-backup first ([Restoring](../disaster-recovery.md#restoring)).
 
 While the previous release runs, never run `trstctl --rebuild` with it: a rebuild reads
 the whole history again, and some records of the newer release can stop an organization,

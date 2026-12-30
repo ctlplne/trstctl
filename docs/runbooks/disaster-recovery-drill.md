@@ -15,6 +15,15 @@ changes. The target environment must be isolated from production clients. It may
 use smaller infrastructure, but it must use external PostgreSQL and external NATS
 so the restore path matches the production topology.
 
+For a rollback rehearsal across [the scheduled job change](../migrations.md#moving-scheduled-jobs-into-core),
+use the exact pre-upgrade backup and compatible previous restore build.
+Full restore applies the restoring binary's migrations. Never connect
+an older worker to a database or stream upgraded by another drill.
+[Reconcile later activity](../disaster-recovery.md#recover-scheduled-jobs)
+using independent records before you restore. Test that isolation blocks
+both incoming live agents and outgoing requests, including ServiceNow
+writes and relay claims. Keep real offline import files outside the drill.
+
 The drill proves:
 
 - a full artifact can be written with `trstctl --full-backup-dir`;
@@ -195,6 +204,8 @@ Expected result:
 
 ## Step 4: start the restored control plane
 
+Verify the target chart, images, key references, volumes and data services
+belong to this isolated drill and match the intended restore version.
 Start the target control plane with production-like chart values, then wait for
 readiness and signer health:
 

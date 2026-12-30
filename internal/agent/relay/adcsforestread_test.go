@@ -132,3 +132,57 @@ func TestForestReadReportsAnUnreachableCA(t *testing.T) {
 		t.Fatalf("report = %+v", report)
 	}
 }
+
+// The first read enumerates issued IDs. The second must account for every
+// one, including expired certificates that we omit from the live inventory.
+func TestForestPageRejectsInconsistentRequestSets(t *testing.T) {
+	const header = `"Issued Request ID"` + "\n"
+	const two = "\"2\"\n"
+	const both = two + "\"3\"\n"
+	row := func(id int, serial string) string {
+		return fmt.Sprintf(`"%d","20 -- Issued","%s","10/1/2099 9:00 AM","test.example","WebServer","CORP\svc"`, id, serial) + "\n"
+	}
+	for _, tc := range []struct {
+		name, ids, rows string
+		valid           bool
+	}{
+		{"reordered", both, row(3, "03") + row(2, "02"), true},
+		{"unreadable", two + "\"EMPTY\"\n", row(2, "02"), false},
+		{"before cursor", "\"1\"\n" + two, row(2, "02"), false},
+		{"repeated ID", two + two, row(2, "02"), false},
+		{"missing detail", both, row(2, "02"), false},
+		{"duplicated detail", both, row(3, "03") + row(3, "03"), false},
+		{"wrong ID", both, row(2, "02") + row(4, "04"), false},
+		{"invalid serial", two, row(2, "xyz"), false},
+		{"changed disposition", two, strings.Replace(row(2, "02"), "20 -- Issued", "21 -- Revoked", 1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			script := certutilForestStandIn(t, forestHeader+"\n"+tc.rows)
+			// Serve divergent snapshots and deliberately ignore the requested bounds.
+			// This is a fault injection, separate from the filtering stand-in above.
+			ids := filepath.Join(filepath.Dir(script), "ids.csv")
+			if err := os.WriteFile(ids, []byte(header+tc.ids), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			body := `#!/bin/sh
+case " $* " in
+  *" -out RequestID "*) cat "$(dirname "$0")/ids.csv" ;;
+  *) cat "$(dirname "$0")/db.csv" ;;
+esac
+`
+			if err := os.WriteFile(script, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			useCertutil(t, script)
+			report := forestRead(t, relay.ADCSForestReadIntent{ReadID: "read-1", ForestID: "forest-1", SourceID: "source-1", RequiredAgentID: "agent-1",
+				CAConfigs: []string{`ca.a.example\Issuing One`}, Page: 1, AfterRequestID: 1})
+			if tc.valid {
+				if report.Error != "" || report.Rejected != 0 || len(report.Certificates) != 2 || !report.Done {
+					t.Fatalf("complete page refused: %+v", report)
+				}
+			} else if report.Error == "" && report.Rejected == 0 {
+				t.Fatalf("accepted an incomplete or inconsistent page, got %d certificates", len(report.Certificates))
+			}
+		})
+	}
+}

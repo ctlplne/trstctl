@@ -1896,6 +1896,7 @@ func componentSchemas() map[string]*Schema {
 
 	problemSchema := object(map[string]*Schema{
 		"type": str(), "title": str(), "status": {Type: "integer"}, "detail": str(), "instance": str(), "code": str(),
+		"may_approve_alone": {Type: "boolean", Description: "The requester can review this pending certificate approval under single-operator mode. Approving it still requires explicit confirmation and a fresh permission check."},
 	})
 	managedKeyApprovalProblem := object(map[string]*Schema{
 		"type": str(), "title": str(), "status": {Type: "integer"}, "detail": str(), "instance": str(),

@@ -281,7 +281,7 @@ worker), `trstctl-operator`, `trstctl-cli`, `terraform-provider-trstctl`,
 `trstctl-license`, and `trstctl-spire-upstream-authority`. In single-node mode
 the control plane supervises the signer as a child; production-style Compose
 connects to the signer in its separate container.
-The repository contains ~11471 Go files across the internal subsystem packages, with
+The repository contains ~11541 Go files across the internal subsystem packages, with
 property, differential, fuzz, and real-PostgreSQL/NATS integration tests, plus
 the architecture linter in CI.
 
@@ -468,8 +468,13 @@ offline Ed25519-signed license. The official builds include that material switch
 off, and [ee/LICENSE](ee/LICENSE) lets anyone copy, build and run them that way and
 read the source for evaluation and security review. [TRADEMARKS.md](TRADEMARKS.md)
 covers use of the trstctl name and logos.
+
+Free Core includes [a consolidated CBOM](docs/features/several-installations.md),
+[migration across AD CS forests](docs/features/adcs-forest-migration.md) and
+[continuous ServiceNow CMDB reconciliation](docs/features/servicenow-sync.md).
+
 <!-- edition-ledger:begin readme-editions -->
-Enterprise adds FIPS artifact posture, HA support, BYOK, governance, tenant SAML/LDAP/SCIM (Enterprise SSO), audit anchoring, retention and compliance packaging, search across session recordings, one CBOM across several installations, continuous ServiceNow configuration database sync, cases for privileged access, recurring access reviews, central policy for several installations, migration across several Active Directory forests and Keys in an appliance's HSM. Provider / MSP adds Provider plane, metering, white label and siloed isolation on top of every Enterprise feature, with the rights to operate as a managed service and resell. See the [edition and qualification ledger](docs/editions-ledger.md).
+Enterprise adds FIPS artifact posture, HA support, BYOK, governance, tenant SAML/LDAP/SCIM (Enterprise SSO), audit anchoring, retention and compliance packaging, search across session recordings, cases for privileged access, recurring access reviews, central policy for several installations and Keys in an appliance's HSM. Provider / MSP adds Provider plane, metering, white label and siloed isolation on top of every Enterprise feature, with the rights to operate as a managed service and resell. See the [edition and qualification ledger](docs/editions-ledger.md).
 <!-- edition-ledger:end readme-editions -->
 Provider licenses include every Enterprise feature plus managed-service and resale
 rights. A Provider license is scoped by a managed-customer band; the MSP controls

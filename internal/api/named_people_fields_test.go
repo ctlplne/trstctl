@@ -28,7 +28,7 @@ var withheldWithoutTheRight = map[string]string{
 	"acceptExpiryNotice owner_name":                    "notification_visibility.go and nameNotificationOwners",
 	"createPolicyRelease change_set.owners":            "ee/policyfleet: left out without owners:read",
 	"getPolicyRelease change_set.owners":               "ee/policyfleet: left out without owners:read",
-	"listEstateItems items.owner":                      "ee/estate: left out without owners:read",
+	"listEstateItems items.owner":                      "internal/estate: left out without owners:read",
 	"listPolicyReleases items.change_set.owners":       "ee/policyfleet: left out without owners:read",
 	"publishPolicyRelease change_set.owners":           "ee/policyfleet: left out without owners:read",
 	"endMigrationRun waiting.agent_name":               "migrationWaits (withholdAgent)",

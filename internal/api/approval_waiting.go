@@ -47,7 +47,18 @@ func (a *API) sayWhoDecides(r *http.Request, tenantID string, err error) error {
 	}
 	who := "Nobody else holds the right to decide it yet; give it to another person on the Access page."
 	principal, known := ctx.Value(principalCtxKey).(authz.Principal)
+	// Show the exception only to an authorized requester of certificate
+	// work. Other domains can have independent or browser-only decisions.
+	// This guidance is computed after replay and never decides the request.
+	certificate := kind == authz.ApprovalCertificates &&
+		(request.ResourceKind == "identity" || request.ResourceKind == "deployment_target" ||
+			request.ResourceKind == "identity_profile" || request.ResourceKind == "revocation_set")
+	alone := certificate && len(others) == 0 && known && !principal.Delegated && !principal.Assistant &&
+		principal.TenantID == tenantID && principal.Subject != "" && authz.SameApprovalPrincipal(request.Requester, principal.Subject) &&
+		a.approvalPermissionAuthorized(r, principal, tenantID, kind.Right()) && a.hasSingleOperatorStanding(ctx, tenantID, kind)
 	switch {
+	case alone:
+		who = "Single-operator mode lets your explicit approval meet the full requirement. Review the request and digest before using trstctl-cli approval-requests approve " + id + " <intent-digest> --single-operator=true."
 	case len(others) > 0 && (!known || !a.mayReadPeople(r, principal)):
 		who, others = "Another person with the right to approve decides it.", nil
 	case len(others) > 0:
@@ -61,6 +72,9 @@ func (a *API) sayWhoDecides(r *http.Request, tenantID string, err error) error {
 		}
 		who = "Who can decide: " + strings.Join(others, ", ") + "."
 	}
+	if !alone && request.ResourceKind == "revocation_set" {
+		who = "This request needs a second person. " + who
+	}
 	completed := *refusal
 	completed.detail = strings.TrimSuffix(refusal.detail, ".") + ". " + who + " Open /approvals?request=" + id +
 		", or run trstctl-cli approval-requests list."
@@ -70,6 +84,9 @@ func (a *API) sayWhoDecides(r *http.Request, tenantID string, err error) error {
 	}
 	for name, value := range refusal.ext {
 		completed.ext[name] = value
+	}
+	if alone {
+		completed.ext["may_approve_alone"] = true
 	}
 	if completed.ext["code"] == nil {
 		completed.ext["code"] = "approval_required"

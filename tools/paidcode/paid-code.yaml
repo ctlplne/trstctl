@@ -451,22 +451,6 @@ features:
         state: stays
         reason: The command line catalog holds names only; the server behind each route refuses without a license.
         covers: ["/api/v1/access/recordings/search*"]
-  cmdb_sync:
-    ee: [ee/cmdbsync]
-    signals:
-      routes: [/api/v1/cmdb-sync]
-    outside:
-      - path: internal/api/cmdbsync.go
-        state: stays
-        reason: Routes, the refusal and the two-person seam; the work is ee/cmdbsync.
-        covers: ["/api/v1/cmdb-sync*"]
-      - path: internal/api/openapi_cmdbsync.go
-        state: stays
-        reason: The wire shapes of the routes, so that the contract and the clients are the same in every build.
-      - path: internal/cli/command.go
-        state: stays
-        reason: The command line catalog holds names only; the server behind each route refuses without a license.
-        covers: ["/api/v1/cmdb-sync*"]
   pam_cases:
     ee: [ee/pamcases]
     signals:
@@ -527,34 +511,6 @@ features:
         state: stays
         reason: The command line catalog holds names only; the server behind each route refuses without a license.
         covers: ["/api/v1/policy-fleet*"]
-  adcs_forests:
-    ee: [ee/adcsforests]
-    signals:
-      routes: [/api/v1/adcs-forests]
-    outside:
-      - path: internal/api/adcsforests.go
-        state: stays
-        reason: Routes and the refusal; the work is ee/adcsforests.
-        covers: ["/api/v1/adcs-forests*"]
-      - path: internal/api/openapi_adcsforests.go
-        state: stays
-        reason: The wire shapes of the routes, so that the contract and the clients are the same in every build.
-      - path: internal/api/issuer_move_seam.go
-        state: stays
-        reason: The free moves between authorities, called in process with the person's own rights; it holds no forest logic.
-      - path: internal/agent/relay/adcsforestread.go
-        state: stays
-        reason: The relay's read-only forest read. An agent holds no license; the control plane queues this job only where the installation has one.
-      - path: internal/server/adcs_forest_pages.go
-        state: stays
-        reason: Checks a relay's page against its job; without the licensed recorder it refuses the page.
-      - path: internal/cli/command.go
-        state: stays
-        reason: The command line catalog holds names only; the server behind each route refuses without a license.
-        covers: ["/api/v1/adcs-forests*"]
-      - path: internal/cli/adcsforests_verify.go
-        state: stays
-        reason: Checking an evidence package is free, for whoever receives one.
   appliance_hsm:
     ee: [ee/appliancehsm]
     signals:
@@ -586,22 +542,3 @@ features:
         state: stays
         reason: The command line catalog holds names only; the server behind each route refuses without a license.
         covers: ["/api/v1/appliance-hsm*"]
-  estate_cbom:
-    ee: [ee/estate]
-    signals:
-      routes: [/api/v1/estate]
-    outside:
-      - path: internal/api/estate.go
-        state: stays
-        reason: Routes and the refusal; the work is ee/estate.
-        covers: ["/api/v1/estate*"]
-      - path: internal/api/openapi_estate.go
-        state: stays
-        reason: The wire shapes of the routes, so that the contract and the clients are the same in every build.
-      - path: internal/cli/command.go
-        state: stays
-        reason: The command line catalog holds names only; the server behind each route refuses without a license.
-        covers: ["/api/v1/estate*"]
-      - path: internal/cli/estate_verify.go
-        state: stays
-        reason: Checking an evidence package is free, for whoever receives one.

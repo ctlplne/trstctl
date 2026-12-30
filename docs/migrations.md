@@ -3,9 +3,11 @@
 [Supported releases](supported-releases.md) says which versions get fixes.
 
 trstctl owns its PostgreSQL schema and applies migrations itself. This page is the
-operator runbook for upgrades: how migrations run, why concurrent instances are
-safe, the forward-only policy and its safeguard, and the step-by-step upgrade and
-rollback procedures.
+operator runbook for upgrades. It covers schema locking, the forward-only
+policy, backups and rollback. If you are crossing the change to consolidated
+CBOM, multi-forest AD CS or continuous ServiceNow reconciliation, read
+[Moving scheduled jobs into Core](#moving-scheduled-jobs-into-core) before starting
+a new process.
 
 ## How migrations work
 
@@ -65,8 +67,8 @@ pre-checksum row.
 Deployments installed before checksums existed have ledger rows with
 `checksum IS NULL`. The first run of a checksum-aware binary **adopts** the
 on-disk digest for those rows and stamps `checksum_adopted_at` — it does not
-fail. The upgrade is therefore an ordinary rolling upgrade: no data migration,
-no manual backfill, no downtime, and no new flag.
+fail. Checksum adoption alone requires no backfill or downtime. Other
+pending changes can require a [full shutdown](#moving-scheduled-jobs-into-core).
 
 Adoption is honest about its limit: it makes today's files the baseline and
 closes the window from here on; it **cannot** detect an edit made *before* the
@@ -177,8 +179,12 @@ before retrying. The usual pre-upgrade backup and bounded lock waits still apply
 
 ## Concurrent instances are safe (advisory lock)
 
-In a multi-replica deployment, several instances may boot at once and all try to
-migrate. trstctl serializes the **entire** migration run on a PostgreSQL
+The lock serializes migration sessions only. A running leader can still
+dispatch work while another process migrates the database. Follow any
+stopped-fleet instructions before starting the migration.
+
+In a multi-replica deployment, several instances of the same version may boot
+at once and all try to migrate. trstctl serializes the **entire** migration run on a PostgreSQL
 **session-level advisory lock** (`pg_try_advisory_lock` over the same advisory-lock
 family as `pg_advisory_lock`, with a fixed key shared by all instances of the
 deployment). The first instance to acquire it migrates; any other instance waits by
@@ -208,9 +214,8 @@ deliberate choice, not a gap.
   is the source of truth; the read model can be **rebuilt** from it at any time
   (see [Backup & disaster recovery](disaster-recovery.md)). Generic, automated
   rollback of arbitrary DDL is fragile theater by comparison.
-- Migrations are written to be **additive and non-destructive** (new tables and
-  columns, not drops/renames of live data), so a forward roll is low-risk and an
-  upgrade does not silently discard state.
+- Prefer **additive and non-destructive** changes such as new tables and columns.
+  Even an additive change can alter who may authorize a worker to run.
 
 The safeguard for forward-only is a **pre-migration backup gate**. Production
 deployments can disable silent auto-migration and require migrations to be an
@@ -223,11 +228,15 @@ export TRSTCTL_MIGRATE_AUTO=false
 
 With `TRSTCTL_MIGRATE_AUTO=false`, a control plane that boots and finds pending
 migrations **fails fast with guidance** instead of migrating — it will not change
-the schema until an operator has taken a backup and applied the migration
-deliberately. With the default `TRSTCTL_MIGRATE_AUTO=true` (convenient for
+the schema through those pending migrations until an operator applies
+them deliberately. With the default `TRSTCTL_MIGRATE_AUTO=true` (convenient for
 single-node eval and first boot), pending migrations are applied automatically on
 startup, still under the advisory lock, and the start logs how many, which are
 destructive or run outside a transaction, and the rollback method.
+
+Preflight checks the backup. Automatic startup can apply migrations
+without running that check. Run preflight and verify the rollback set
+before starting the new release or invoking `--migrate`.
 
 The gate counts every migration the binary carries: the core set and each
 extension family's (succession, agent delegation, remediation,
@@ -372,6 +381,84 @@ Live sanitation cannot alter an event export, backup, or signed/WORM audit archi
 already copied elsewhere. Retain or destroy those artifacts under their existing
 custody and retention policy; do not claim that this cutover erased them.
 
+## Moving scheduled jobs into Core
+
+**Plan a maintenance window and a verified pre-upgrade backup.** This applies
+when crossing the change that brings consolidated CBOM, multi-forest Active
+Directory Certificate Services (AD CS) migration and continuous ServiceNow
+CMDB reconciliation into Core. It applies to an existing installation even
+if a license has lapsed or every integration looks idle. Never mix workers
+from opposite sides of this change.
+
+Older workers can fetch a site's CBOM, process an old file or request a new
+directory read without the new schedule decision. A previously enabled
+ServiceNow writer may ignore the new approval and repeat a create whose
+reply was lost. A completed read model, an empty migration queue and a
+change of leader cannot rule these out.
+
+1. **Record the starting point.** Save the target build's preflight and the
+   exact versions, configuration references and backup identifiers in the
+   change record. Keep settings and credentials in secure custody.
+   With this change pending on an existing installation, preflight says
+   `restore_backup` and requires a verified backup from the last 26 hours.
+   After partial or complete application, keep that original decision.
+   Neither a later `none` nor a `schema_newer_than_binary` warning authorizes
+   a downgrade across the change.
+2. **Stop new work.** Block incoming changes, automatic restarts and
+   failover to old processes. Complete the required lease and rollout
+   procedures for your installation. Record the last confirmed collection,
+   pending files, forest read IDs, leases, CMDB commands and any requests
+   still awaiting replies. Revoke old workers' access or block it at the
+   targets, close existing sessions and prevent new relay claims. Drain or
+   revoke outstanding claims and confirm each relay has stopped. Isolate
+   disconnected hosts before they can reconnect. Preserve unresolved
+   results for review.
+3. **Stop the old fleet.** Stop every replica, including the leader, API,
+   dispatchers, import workers and affected relays. Verify that no old
+   session, scheduled task or recovery process can reach PostgreSQL,
+   JetStream, live credentials or the import directory. Quarantine queued
+   exports with their original signatures. An offline import needs no
+   network access. PostgreSQL row-level security checks on upgraded tenant
+   sessions cannot stop privileged connections, work already claimed or a
+   worker using a restored pre-upgrade database.
+4. **Back up while writes are stopped.** Preserve one consistent set of
+   database, event history, independent records, keys, credentials and
+   signing state. Keep the old binaries and settings with the recovery
+   procedure. Use your deployment's [backup method](disaster-recovery.md).
+   Verify the set and rehearse the intended rollback in isolation before
+   applying migrations. Keep external actions blocked through the first
+   start.
+5. **Start only the new version.** Confirm the expected leader and versions.
+   Review each [CBOM agreement and file](features/several-installations.md),
+   [forest source and relay](features/adcs-forest-migration.md) and
+   [ServiceNow destination](features/servicenow-sync.md#check-existing-schedules-after-an-upgrade).
+   One collection or one directory read leaves the schedule unchanged.
+   Decide each recurring schedule separately. A held file requires a new
+   submission. For continuous writes, allow the reviewed instance to
+   preview the target. Have a different person approve the exact settings.
+   The original requester then enables writes. Check the first result and
+   any replacement links in ServiceNow.
+
+If a step fails, keep the older workers isolated and prefer a repair on the
+new version. To return across this change, [recover scheduled jobs](disaster-recovery.md#recover-scheduled-jobs)
+from a compatible pre-upgrade set in isolation. Never start the previous
+binary against the upgraded database or event stream.
+
+### Retrying commands from before this upgrade
+
+For consolidated CBOM, multi-forest AD CS and ServiceNow changes that take
+JSON, keep the original request body and `Idempotency-Key` together. Keep
+credentials in your secret store. A retry with a different body can return
+HTTP 409. An empty body on a command that requires JSON returns HTTP 400.
+
+Some older versions recorded a successful action after reading its JSON,
+so the receipt has no binding to those bytes. Repeating that action with
+its original key and JSON can also return HTTP 409. Check the current
+resource, open approvals, audit history and external system before deciding
+whether anything still needs to change. Keep the existing receipt. Use a
+new key only for a reviewed change that is still needed. An automatic
+retry with a new key could repeat an effect that already happened.
+
 ## Upgrade runbook
 
 First check **Upgrade readiness** under System → Dependency health. The
@@ -414,9 +501,9 @@ does not qualify a different binary. The live API also returns
 
     | `rollback:` | Meaning and way back |
     | --- | --- |
-    | `none` | this release changes nothing in the database: start the previous programs |
-    | `redeploy_previous_binary` | every change is additive: start the previous programs on the same data |
-    | `restore_backup` | a change drops or rewrites data: restore the backup from before the upgrade, then start the previous programs |
+    | `none` | No migrations remain for this build. Check the original upgrade plan before changing versions. |
+    | `redeploy_previous_binary` | The pending SQL is additive. Confirm worker and event compatibility before reusing the data. |
+    | `restore_backup` | A data or worker compatibility change requires a coordinated pre-upgrade restore before going back. |
     | `rerun` | a new database: run the start again |
 
    Going back to 0.7.5 also loses the plain-HTTP listener for CRL and OCSP
@@ -435,13 +522,16 @@ does not qualify a different binary. The live API also returns
     | --- | --- |
     | `checksum_mismatch` | an applied migration's file changed since it ran; the runner will not start (see "If a node refuses to start") |
     | `migration_running` | another run holds the migration lock; wait, then run the preflight again |
-    | `backup_required` | a pending migration drops, renames, truncates or deletes data, changes a column's type or adds NOT NULL, and no verified backup from the last 26 hours is visible |
+    | `backup_required` | The upgrade requires a restore point and no verified backup from the last 26 hours is visible. |
     | `backup_unusable` | `TRSTCTL_BACKUP_DIRECTORY` names a folder that holds no complete backup whose files match its manifest; name one backup's own folder, take a new backup, or unset the variable if you keep backups elsewhere |
 
-   Warnings do not block: `no_fresh_backup` (additive upgrade, no recent
-   verified backup), `outside_transaction`, `invalid_index` (a failed concurrent
-   build's leftover) and `schema_newer_than_binary` (this binary is older than
-   the database). `trstctl --migrate-status` still lists the pending names alone.
+   The `worker_protocol_change` warning means the scheduled job controls
+   are pending or already present. It can appear with no migrations left.
+   Keep older workers stopped and follow the [schedule procedure](#moving-scheduled-jobs-into-core).
+   Other warnings include `no_fresh_backup` (no recent verified backup),
+   `outside_transaction`, `invalid_index` (a failed concurrent build's
+   leftover) and `schema_newer_than_binary` (this binary is older than the
+   database). `trstctl --migrate-status` still lists the pending names alone.
 
    A pipeline reads the same verdict as JSON (A246-L1):
    `trstctl --upgrade-preflight --upgrade-preflight-format json` writes one
@@ -456,7 +546,9 @@ does not qualify a different binary. The live API also returns
    upgrade-preflight`) and in **Upgrade readiness** under System → Dependency health.
    The API checks the running build. Use the target binary for the upgrade decision.
 
-3. **Back up** before applying anything (the gate). Use the full DR artifact so
+3. **Back up** before applying anything. Complete the required
+   [worker shutdown](#moving-scheduled-jobs-into-core) before the final
+   backup. Use the full DR artifact so
    the event log, independent PostgreSQL state, signer key store (including the
    sealed audit-evidence key),
    signer authorization secret, CA certificate, and manifest hashes move together:
@@ -467,17 +559,19 @@ does not qualify a different binary. The live API also returns
     trstctl --full-backup-dir=/backups/trstctl-pre-migration-$(date +%F)
     ```
 
-4. **Apply the migrations** explicitly (safe to run from one instance; the advisory
-   lock makes it safe even if others start):
+   Run preflight again against this exact backup. Continue only when the
+   backup is verified, recovery rehearsed and all blockers resolved.
+
+4. **Apply the migrations** from one instance.
 
     ```bash
     trstctl --migrate
     # -> "applied N migration(s)"
     ```
 
-5. **Start (or roll) the new version.** With auto-migration on, deploying
-   the new binary applies anything still pending on first boot; replicas booting
-   together are serialized by the lock.
+5. **Start the new version.** With auto-migration on, the new binary applies
+   pending migrations on first boot. Use a rolling upgrade only where the
+   old and new workers are compatible.
 6. **Verify** `/readyz` is green and spot-check the inventory.
 
 ## Rolling back
@@ -485,12 +579,12 @@ does not qualify a different binary. The live API also returns
 Migrations are forward-only, so there is no down-migration. The preflight names
 the rollback method before the upgrade starts:
 
-- **`redeploy_previous_binary`** — every pending migration is additive. The
-  previous binary runs against the newer schema: it skips versions it has no
-  file for, and its own preflight lists them under `schema_newer_than_binary`.
-  Roll back by deploying the previous version.
-- **`restore_backup`** — a pending migration is destructive, so once it is
-  applied the previous binary may not find what it needs. A migration is
+- **`redeploy_previous_binary`** allows a binary-only rollback when both
+  versions support the same worker permissions and event history. An older
+  binary may skip unfamiliar migrations and report `schema_newer_than_binary`.
+  Never use this path across [the move into Core](#moving-scheduled-jobs-into-core).
+- **`restore_backup`** applies when a previous worker could resume unauthorized
+  work or when the previous binary would lose data it needs. A migration is
   destructive when one of its statements drops, renames or retypes an object,
   makes a column `NOT NULL`, or removes rows (A246-L2: read statement by
   statement, with comments and quoted text left out). Removing rows only from
@@ -500,35 +594,37 @@ the rollback method before the upgrade starts:
   the disposable read-model snapshots, needs no backup. Roll back from the
   pre-upgrade backup:
 
-  1. Stop the control plane.
-  2. Restore the KEK from its separate custody backup, then run
+  1. Stop the fleet. Preserve the upgraded state and account for changes
+     since the backup, including uncertain external writes.
+  2. Follow [recovery in isolation](disaster-recovery.md#recover-scheduled-jobs).
+     For external PostgreSQL and NATS, restore the KEK from separate custody
+     and use a compatible restore binary with
      `trstctl --full-restore-dir=<pre-migration artifact>` from step 3.
-  3. Redeploy the **previous** binary version.
-  4. Confirm `/readyz` and the inventory.
-
-This is why the backup gate exists: before a destructive upgrade, the backup
-**is** the rollback path.
+  3. Start the **previous** version only on the verified restored set.
+  4. Confirm `/readyz`, inventory and signing identity. Resolve outstanding
+     effects and permission changes before reconnecting any destination.
 
 ## A failed upgrade
 
 A migration that fails stops the run, and the server does not start. The error
-names the migration and says what state the database is in, which is
-recoverable and compatible:
+names the migration. Check what actually ran before deciding how to recover.
 
-- Every migration before the failed one is applied and recorded. They are
-  additive, so the previous binary runs against them.
+- Every migration before the failed one is applied and recorded. A partial
+  upgrade can already have changed worker permissions or data.
 - A migration in a transaction (the default) is rolled back whole: nothing of
   it remains, and the ledger does not record it.
 - A migration outside a transaction (`-- migrate: no-transaction`, for online
   index builds) keeps what it did so far; it is written to be safe to retry,
   and the next run completes it. An index a failed concurrent build leaves
   invalid is dropped as soon as the build fails, and again before any later
-  run, so the previous binary writes as it did and the next run builds it.
+  run, so the next run can rebuild it.
 - The migration lock is released.
 
 Then either fix the cause (for example the duplicate rows a unique index
-refused) and start the new binary again, or run the previous binary.
-`trstctl --upgrade-preflight` shows where the database stands either way.
+refused) and start the new binary again, or follow [Rolling back](#rolling-back)
+using the original preflight. Compare the result of `trstctl --upgrade-preflight`
+with that original plan. Keep the old processes stopped if compatibility is
+uncertain.
 
 ## Online-safe migrations on populated tables (expand–contract)
 

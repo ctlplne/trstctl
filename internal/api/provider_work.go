@@ -310,6 +310,8 @@ var providerWorkOutlives = map[string]string{ // #nosec G101 -- names of operati
 	"createCMDBSyncInstance":         "a continuous ServiceNow write and its credential",
 	"updateCMDBSyncInstance":         "a continuous ServiceNow write and its credential",
 	"setCMDBSyncCredential":          "a continuous ServiceNow write and its credential",
+	"setADCSForestSchedule":          "recurring directory reads through a forest relay",
+	"setEstateInstallationSchedule":  "recurring collection with the installation's credential",
 	"enableCMDBSyncInstance":         "a continuous ServiceNow write and its credential",
 	"enrollPolicySite":               "a center that other installations accept",
 	"acceptPolicyCenter":             "a center whose offers this installation takes",

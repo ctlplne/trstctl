@@ -13,8 +13,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"trstctl.com/trstctl/ee/estate"
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/estate"
 )
 
 const (

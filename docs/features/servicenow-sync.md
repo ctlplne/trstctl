@@ -1,32 +1,41 @@
-# Keep ServiceNow's configuration database right (Enterprise)
+# Keep ServiceNow certificate records up to date
 
-<!-- edition-ledger:begin paid-cmdb_sync -->
-> **Needs an Enterprise license:** continuous ServiceNow configuration database sync (`cmdb_sync`). A Provider license includes it. Without one it is refused, and the message says that it needs a license.
-> When a license ends, everything goes on for 30 days of grace; after that, nothing more is written to ServiceNow. You can still read every record, keep a value, and switch instances off or remove them.
-<!-- edition-ledger:end paid-cmdb_sync -->
+Free Core can keep certificate records in the ServiceNow Configuration
+Management Database (CMDB) up to date after renewal, revocation, retirement
+or rollback. After you preview the changes and get independent approval,
+trstctl writes to the configured instance and reads the records back.
 
-With an Enterprise license, trstctl keeps the certificate records in ServiceNow up to date by
-itself. After a renewal, a revocation, a retirement or a rollback, the configuration item says
-what is true now.
+Scheduled ownership reads and [one-time certificate exports](policy-and-governance.md#certificate-ci-export)
+are separate operations. Neither enables continuous writes.
 
-Two things stay free and work as before: reading owners from ServiceNow on a schedule, and
-[exporting one certificate yourself](policy-and-governance.md#certificate-ci-export). Neither one
-lets trstctl write on its own.
-
-Maturity: **Conditional**. It runs with a license and is proven against a stand-in that follows
-ServiceNow's documentation of the Table API, the CMDB Instance API and rate limiting. It has not
-yet run against a real ServiceNow instance.
+Maturity is **Conditional**. Local tests use a stand-in for ServiceNow's
+[Table API](https://www.servicenow.com/docs/r/api-reference/rest-apis/c_TableAPI.html),
+[CMDB Instance API](https://www.servicenow.com/docs/r/api-reference/rest-apis/cmdb-instance-api.html)
+and rate limiting. A real instance still needs to be verified. Test the class,
+access rules and business rules on a non-production destination first.
+Use the same account and API you will use for sync. Confirm that it can
+create a test certificate record, read it by its full correlation ID and
+update only the mapped columns. An installation that relies on discovery
+may restrict direct creation. Verify those permissions with the instance
+administrator before enabling writes.
 
 ## What you need
 
-- A license with the `cmdb_sync` feature. Without it every command and page of this feature
-  answers that it needs an Enterprise license.
-- The permissions `connectors:read` and `certs:read` to look, and `connectors:write` to change.
-- In ServiceNow, an integration user of its own for these writes:
-  - For the CMDB Instance API (the default), the `itil` role.
-  - Read access to the certificate table. Without it trstctl cannot check what it wrote.
-  - No other rights.
-- In ServiceNow, a choice for `trstctl` in the `discovery_source` list of configuration items.
+- `connectors:read` to see instances and `connectors:write` to configure,
+  preview, enable or stop them. You also need `certs:read` to preview changes
+  or inspect individual certificate records.
+- A different reviewer with `access:write` to approve continuous writes. Follow
+  any additional approval requirements set for your installation.
+- A dedicated ServiceNow integration account with Table API read access to the
+  certificate class and permission to create and update the mapped fields.
+  The default CMDB Instance API also requires the `itil` role. If you configure
+  replacement links, grant access to read and create those relationships.
+- Permission to read every matching record, including `sys_id`, `sys_mod_count`,
+  `correlation_id` and each column trstctl manages. For CMDB tables grant read
+  access to `sys_class_name` too. A search on a base class may return records
+  of a different class. Check that your mapping targets the exact class.
+- A registered `discovery_source` choice matching the source you configure,
+  such as `trstctl`.
 
 ## 1. Allow a private address (only if you need it)
 
@@ -71,7 +80,7 @@ These settings are optional:
 | `class` | `cmdb_ci_certificate` | The table that gets the records. |
 | `api` | `cmdb_instance` | Write through the CMDB Instance API, or `table` for the Table API. |
 | `mode` | `update` | `update`: one record follows a certificate through its renewals. `link`: each renewal gets a new record and the old one becomes `retired`. |
-| `relation_type` | none | With `link`: the `sys_id` of the relationship type that joins the new record to the old one. |
+| `relation_type` | none | In `link` mode with `api` set to `cmdb_instance`, supply the relationship type's `sys_id` to link the new record to its predecessor. |
 | `scope` | every certificate that trstctl issued | `include_imported`, `owner_ids`, `issuer_contains`, `name_suffixes`. |
 | `fields` | the columns of the certificate export | Who owns each column, see below. |
 | `ca_pem` | the public authorities | The certificate authority of an instance with its own. |
@@ -80,6 +89,11 @@ These settings are optional:
 | `max_writes_per_minute` | 60 | The most records written in a minute (1 to 600). |
 
 ### Who owns a field
+
+In the console, enter your protected column names separated by spaces or
+commas when adding the instance. For example, enter `name, state, u_team` so
+that trstctl leaves those three columns alone. The draft saves ownership
+and connection settings together. Check the preview before seeking approval.
 
 Each field names a column, the value trstctl has for it and who owns it:
 
@@ -104,64 +118,125 @@ are `name`, `fingerprint`, `fingerprint_algorithm`, `serial_number`, `subject_co
 One column is always trstctl's: `correlation_id`. It holds the key by which trstctl finds its
 record again, whatever the record is called.
 
+Before enabling writes, confirm that the ServiceNow dictionary and business
+rules preserve the entire `trstctl:<tenant UUID>:<item UUID>` value. Two
+36-character UUIDs require 81 characters including the prefix and separators.
+On a test instance, read it back as the integration account and search by the
+full value. A truncated key can make an existing record look new.
+
 `state` is `issued`, `revoked` or `retired`.
 
 ## 3. Preview, then switch on
 
-```sh
-trstctl-cli cmdb-sync preview <id>
-```
-
-The answer lists up to 25 records: what would be created or changed, which existing records trstctl
-would take over, and any doubles. It reads ServiceNow and writes nothing. A wrong address, user or
-password shows here in ServiceNow's own words. Change the settings with
-`trstctl-cli cmdb-sync update <id> -f production.json` and preview again.
+Replace `INSTANCE_ID` with the ID returned when you added the instance.
 
 ```sh
-echo '{"reason": "CHG0040012"}' | trstctl-cli cmdb-sync enable <id> -f -
+trstctl-cli cmdb-sync preview INSTANCE_ID
 ```
 
-Where your installation asks for two people, the first try answers with a request ID. Another
-person signs in to the console and approves it under **Requests waiting for approval** (the right
-`access:write` decides; an access key made on the server's host cannot). The request shows the
-address, the user, the certificates and the fields. Then run the same command again. With one operator and single-operator mode on, you approve your own request.
+The preview reads ServiceNow without writing. It shows up to 25 records,
+including proposed changes, existing records trstctl would take over and
+possible duplicates. If the connection fails, check the address, credentials
+and permissions before trying again. Change the settings with
+`trstctl-cli cmdb-sync update INSTANCE_ID -f production.json` and preview again.
+
+If the preview is correct, request approval. Give a reason and choose a
+unique idempotency key for this decision.
+
+```sh
+trstctl-cli --idempotency-key cmdb-chg0040012-1 cmdb-sync enable INSTANCE_ID \
+  --reason "CHG0040012 - keep the approved certificate fields current"
+```
+
+Scripts can also pass `-f request.json` or `-f -` with a JSON body such as
+`{"reason":"CHG0040012 - keep the approved certificate fields current"}`.
+Choose one way to supply the reason and keep it unchanged for the retry.
+
+Enabling continuous writes always requires a different reviewer, even in
+single-operator mode. If you are the only approver, first give another member
+permission to approve access changes. The enable request returns a pending
+request ID. Each reviewer signs in under their own account and checks the
+address, account, certificate scope and field mappings under **Requests
+waiting for approval**.
+
+After the required approvals, the original requester repeats the same enable
+command with the same request body and idempotency key. Continuous writes
+can continue through an edition change until you switch them off. If the
+settings change or you stop writing, preview again and request fresh
+approval with a new key before re-enabling the instance.
 
 ## 4. Watch it
 
 ```sh
-trstctl-cli cmdb-sync get <id>
-trstctl-cli cmdb-sync items <id>
+trstctl-cli cmdb-sync get INSTANCE_ID
+trstctl-cli cmdb-sync items INSTANCE_ID
 ```
 
 `waiting` is the number of records that are behind. The first records are written within a few
 seconds. Writes to one instance happen one at a time, oldest change first. Several instances do
 not wait for each other.
 
-Every write is read back and compared. A record counts as `synced` only when ServiceNow says what
-trstctl sent.
+For each record, trstctl compares the returned fields with the values it
+intended to write. With `relation_type` configured, it also reads the new
+certificate's record again and checks for exactly one outbound link of the
+chosen type to its predecessor. A missing link discovered during a later
+check marks the record `failed`. A retry checks for an existing link before
+creating one.
 
 trstctl writes what is true at the moment of writing. An old or repeated event therefore never
 puts an old value back.
 
 ## When a record needs you
 
+If ServiceNow reports another page of matches, a count that disagrees with
+the visible records, a missing field or an unexpected class, check the access
+rules, dictionary and duplicates before retrying. An empty result alone cannot
+tell you whether the account can see all matching records. If a known record
+now has a different `correlation_id`, verify who owns it before changing
+anything. A saved `sys_id` alone does not authorize an update.
+
 trstctl sends a notification to your notification channels and shows the reason on the record.
 
 | State | What happened | What to do |
 | --- | --- | --- |
 | `conflict` | Somebody changed a field of trstctl's in ServiceNow. trstctl left the change in place and still writes the other fields. | Decide: `keep` leaves their value and stops writing that field on this record. `overwrite` writes trstctl's value. |
-| `duplicate` | Two records claim the certificate, or one belongs to another key. trstctl adds none. | Remove or merge the extra records in ServiceNow, then run `cmdb-sync sync <id>`. |
-| `failed` | ServiceNow refused, or kept something other than what was sent. Its words are on the record. | Fix the cause (often a right or a rule), then run `cmdb-sync sync <id>`. Without that, trstctl tries again after an hour. |
-| `missing` | The record was deleted, or the integration user may no longer read it. | Restore it or give the right back, or decide `recreate`. |
+| `duplicate` | Two records claim the certificate, or one belongs to another key. trstctl adds none. | Remove or merge the extra records in ServiceNow, then run `cmdb-sync sync INSTANCE_ID`. |
+| `failed` | ServiceNow refused, or kept something other than what was sent. The record shows the failure category. Check the instance log for details. | Fix the cause (often a right or a rule), then run `cmdb-sync sync INSTANCE_ID`. Without that, trstctl tries again after an hour. |
+| `missing` | A record disappeared, the account lost read access, or a create request may have succeeded without a usable reply. | Check the record in ServiceNow before authorizing another create. |
 
 ```sh
-trstctl-cli cmdb-sync items <id> --status conflict
+trstctl-cli cmdb-sync items INSTANCE_ID --status conflict
 echo '{"field": "state", "decision": "overwrite", "reason": "edited by mistake"}' |
-  trstctl-cli cmdb-sync decide <id> <item-id> -f -
+  trstctl-cli cmdb-sync decide INSTANCE_ID ITEM_ID -f -
 ```
 
 If the value in ServiceNow changed again after you looked, the decision does not cover it: it is a
 new conflict.
+
+### A create request lost its reply
+
+ServiceNow can save a record just before the connection drops. trstctl
+remembers which create it attempted. When a retry cannot find the original
+key, it holds that item as `missing`. Restarting, switching the instance
+off and on, or approving the settings again leaves the hold in place.
+
+1. Check ServiceNow with an administrator who can see all matching records.
+   Search by certificate fingerprint, serial number and issuer. Check recent
+   changes and the integration account's access.
+2. If the record exists, verify its owner. Restore its full `correlation_id`
+   from the item message and run `trstctl-cli cmdb-sync sync INSTANCE_ID`.
+   Verify that the same ServiceNow record was updated.
+3. Only if you have confirmed the create did not happen, authorize another
+   attempt with your reason. Replace the example reason with your own.
+
+```sh
+echo '{"decision":"recreate","reason":"The instance administrator checked the change history and confirmed no record was created"}' |
+  trstctl-cli cmdb-sync decide INSTANCE_ID ITEM_ID -f -
+```
+
+An older server cannot interpret these holds. Keep older writers disconnected
+from ServiceNow during an upgrade or rollback. Reconcile any uncertain creates
+with the administrator before enabling another writer.
 
 ## When the instance does not answer
 
@@ -171,19 +246,41 @@ new conflict.
   minutes.
 - `429 Too Many Requests`: trstctl waits as long as `Retry-After` says.
 - `401`: the password is wrong or the user is locked. Give the new one with
-  `trstctl-cli cmdb-sync credential <id> -f credential.json`, where the file is
+  `trstctl-cli cmdb-sync credential INSTANCE_ID -f credential.json`, where the file is
   `{"credential": "..."}`.
 - Five refusals in a row: the right or the table is wrong for every record. trstctl pauses.
 
 Nothing is lost while it waits. When the instance is back, trstctl writes what changed, oldest
-first. `cmdb-sync sync <id>` ends the pause at once.
+first. `cmdb-sync sync INSTANCE_ID` ends the pause at once.
+
+## Check existing schedules after an upgrade
+
+Jobs from before independent approval stay on hold, even if the instance
+still shows `enabled`. You can inspect the settings and prior results with
+`cmdb-sync get` and `cmdb-sync items`. Replaying history or requesting an
+immediate sync cannot authorize writes. Leave intentionally stopped instances
+off.
+
+For each old job you want to resume, take these steps in order.
+
+1. Choose **Switch off** or run `trstctl-cli cmdb-sync disable INSTANCE_ID`. This
+   keeps the settings, saved results and records already in ServiceNow.
+2. Choose **Preview** or run `trstctl-cli cmdb-sync preview INSTANCE_ID`. Confirm the
+   address, user, class, certificate scope and fields. Resolve duplicates and
+   unexpected changes first.
+3. Submit a new enable request with a reason. Have a different reviewer
+   approve the exact settings. Then re-enable as the original requester,
+   following [step 3](#3-preview-then-switch-on).
+4. Check the first result directly in ServiceNow and compare the fields and
+   any replacement link with the approved preview before resuming another job.
 
 ## Recover after a restore
 
 Keep the full encrypted backup and the original deployment keys separately.
 The event history contains the instance settings. The PostgreSQL backup carries
-the sealed write credential. An enabled instance can resume queued work after
-recovery. Keep a rehearsal copy isolated from ServiceNow.
+the sealed write credential. Queued work can resume only if the instance is
+enabled and trstctl can verify the independent approval for those settings.
+Keep a rehearsal copy isolated from ServiceNow.
 
 Backups made by v0.7.8 omitted this credential. If the preview says the
 credential is missing or cannot be opened, check the deployment keys first.
@@ -191,33 +288,42 @@ Disable the instance before replacing the credential so it cannot resume writes
 during review. Confirm the instance address and user, then run these commands.
 
 ```sh
-trstctl-cli cmdb-sync disable <id>
-trstctl-cli cmdb-sync credential <id> -f credential.json
-trstctl-cli cmdb-sync preview <id>
+trstctl-cli cmdb-sync disable INSTANCE_ID
+trstctl-cli cmdb-sync credential INSTANCE_ID -f credential.json
+trstctl-cli cmdb-sync preview INSTANCE_ID
 ```
 
 Protect the credential file and delete it after use. Review the preview and get
 approval before enabling writes again. Check the result in ServiceNow.
 
+## Check for overlapping instances
+
+Each destination table has one registration per tenant. The instance list
+includes every draft and active instance. Older versions could omit entries
+after the first 50 and accept duplicate destinations. If two point to the
+same table, keep both off until you have checked their scope and records.
+Keep the intended registration, remove or redirect the other, then preview
+and seek approval again. Changing the name alone does not change the table.
+
 ## Switch off and leave
 
 ```sh
-trstctl-cli cmdb-sync disable <id>
-trstctl-cli cmdb-sync remove <id> --force
+trstctl-cli cmdb-sync disable INSTANCE_ID
+trstctl-cli cmdb-sync remove INSTANCE_ID --force
 ```
 
-`disable` stops the writing and says what stays: the records remain in ServiceNow as they were
-last written, and they grow out of date. `remove` also forgets the settings, the password and
-trstctl's list of records. Then delete or keep the records in ServiceNow, and remove the
-integration user there.
+Wait for confirmation that the instance is off. An update already in flight
+can finish before the stop takes effect. If you see a conflict, reload the
+instance and retry the stop. Check the latest changes directly in ServiceNow
+before removing the instance. A confirmed stop prevents that run from
+starting another write, including a relationship update.
+
+Records stay in ServiceNow and grow out of date. Removing the instance also
+forgets the settings, credential and local list of records. Decide which
+remote records to retain, then retire the integration user there.
 
 To change the address, the user or another setting, switch the instance off first. A new address
 or user needs the password again.
-
-## When the license ends
-
-trstctl writes nothing more. You can still read every instance and record, keep a value, switch
-instances off and remove them.
 
 ## Limits
 

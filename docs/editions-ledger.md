@@ -7,7 +7,7 @@ trstctl's core is source-available under BUSL-1.1 (it converts to MPL-2.0, four 
 ## What each edition lets you do
 
 - **Free.** Run the core in production for your organization, its affiliates, and its employees and staff contractors: the Business Source License's Additional Use Grant permits it, no signed license is needed, and deployments are unmetered. A provider may do one-off setup work in a customer's own deployment; running trstctl for others as a hosted or managed service needs a Provider license. Keep the trstctl name and attribution visible. Each release becomes MPL-2.0 four years after it is published.
-- **Enterprise.** Adds FIPS artifact posture, HA support, BYOK, governance, tenant SAML/LDAP/SCIM (Enterprise SSO), audit anchoring, retention and compliance packaging, search across session recordings, one CBOM across several installations, continuous ServiceNow configuration database sync, cases for privileged access, recurring access reviews, central policy for several installations, migration across several Active Directory forests and Keys in an appliance's HSM, activated by an offline Ed25519-signed license. You self-host; the license covers 1 production + 3 signed non-production deployment slots.
+- **Enterprise.** Adds FIPS artifact posture, HA support, BYOK, governance, tenant SAML/LDAP/SCIM (Enterprise SSO), audit anchoring, retention and compliance packaging, search across session recordings, cases for privileged access, recurring access reviews, central policy for several installations and Keys in an appliance's HSM, activated by an offline Ed25519-signed license. You self-host; the license covers 1 production + 3 signed non-production deployment slots.
 - **Provider / MSP.** Everything in Enterprise, plus Provider plane, metering, white label and siloed isolation, and the rights to operate as a managed service and resell for your customers. The license covers 1 production + 3 signed non-production deployment slots per Provider control plane.
 - **In every edition.** PCAS, AGID, XREC, VDEC and PQC attach in every build and take no license gate; multi-tenancy, the crypto boundary, audit and export, and the offline license verifier stay in the core. FIPS is artifact-gated (make fips-build), never a runtime license gate.
 
@@ -16,8 +16,8 @@ trstctl's core is source-available under BUSL-1.1 (it converts to MPL-2.0, four 
 | Edition | Features | Use rights | Deployments |
 |---|---|---|---|
 | Free | the core | self-host | unmetered |
-| Enterprise | the core, plus FIPS artifact posture, HA support, BYOK, governance, tenant SAML/LDAP/SCIM (Enterprise SSO), audit anchoring, retention and compliance packaging, search across session recordings, one CBOM across several installations, continuous ServiceNow configuration database sync, cases for privileged access, recurring access reviews, central policy for several installations, migration across several Active Directory forests, Keys in an appliance's HSM | self-host | 1 production + 3 signed non-production deployment slots |
-| Provider / MSP | the core, plus FIPS artifact posture, HA support, BYOK, governance, tenant SAML/LDAP/SCIM (Enterprise SSO), audit anchoring, retention and compliance packaging, search across session recordings, one CBOM across several installations, continuous ServiceNow configuration database sync, cases for privileged access, recurring access reviews, central policy for several installations, migration across several Active Directory forests, Keys in an appliance's HSM, Provider plane, metering, white label, siloed isolation | self-host, operate as a managed service, resell | 1 production + 3 signed non-production deployment slots |
+| Enterprise | the core, plus FIPS artifact posture, HA support, BYOK, governance, tenant SAML/LDAP/SCIM (Enterprise SSO), audit anchoring, retention and compliance packaging, search across session recordings, cases for privileged access, recurring access reviews, central policy for several installations, Keys in an appliance's HSM | self-host | 1 production + 3 signed non-production deployment slots |
+| Provider / MSP | the core, plus FIPS artifact posture, HA support, BYOK, governance, tenant SAML/LDAP/SCIM (Enterprise SSO), audit anchoring, retention and compliance packaging, search across session recordings, cases for privileged access, recurring access reviews, central policy for several installations, Keys in an appliance's HSM, Provider plane, metering, white label, siloed isolation | self-host, operate as a managed service, resell | 1 production + 3 signed non-production deployment slots |
 
 ## Licensed features
 
@@ -30,12 +30,9 @@ trstctl's core is source-available under BUSL-1.1 (it converts to MPL-2.0, four 
 | `enterprise_sso` | tenant SAML/LDAP/SCIM (Enterprise SSO) | Enterprise | Enterprise, Provider / MSP |
 | `audit_compliance` | audit anchoring, retention and compliance packaging | Enterprise | Enterprise, Provider / MSP |
 | `pam_recording_search` | search across session recordings | Enterprise | Enterprise, Provider / MSP |
-| `estate_cbom` | one CBOM across several installations | Enterprise | Enterprise, Provider / MSP |
-| `cmdb_sync` | continuous ServiceNow configuration database sync | Enterprise | Enterprise, Provider / MSP |
 | `pam_cases` | cases for privileged access | Enterprise | Enterprise, Provider / MSP |
 | `access_campaigns` | recurring access reviews | Enterprise | Enterprise, Provider / MSP |
 | `policy_fleet` | central policy for several installations | Enterprise | Enterprise, Provider / MSP |
-| `adcs_forests` | migration across several Active Directory forests | Enterprise | Enterprise, Provider / MSP |
 | `appliance_hsm` | Keys in an appliance's HSM | Enterprise | Enterprise, Provider / MSP |
 | `provider_plane` | Provider plane | Provider / MSP | Provider / MSP |
 | `metering` | metering | Provider / MSP | Provider / MSP |

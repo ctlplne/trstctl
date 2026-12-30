@@ -27,6 +27,34 @@ func paidFeatures() []license.Feature {
 	return out
 }
 
+// The editions API and the generated Free list share FreeCommitments. Check
+// each workflow independently of the generator and the old license payloads.
+func TestTransferredWorkflowsStayInFreeCore(t *testing.T) {
+	ledger, err := editionledger.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	free := strings.Join(license.FreeCommitments(), "\n")
+	for _, tc := range []struct{ retired, description, guide string }{
+		{"estate_cbom", "one consolidated CBOM across several installations", "several-installations"},
+		{"adcs_forests", "AD CS migration across multiple Active Directory forests", "adcs-forest-migration"},
+		{"cmdb_sync", "continuous ServiceNow CMDB reconciliation", "servicenow-sync"},
+	} {
+		if !strings.Contains(free, tc.description) {
+			t.Errorf("Free edition omits %q", tc.description)
+		}
+		for _, feature := range ledger.Features {
+			if feature.Feature == tc.retired {
+				t.Errorf("the ledger still lists %s as paid", tc.retired)
+			}
+		}
+		page := read(t, "features/"+tc.guide+".md")
+		if !strings.Contains(page, "Free Core") || strings.Contains(page, "edition-ledger:begin paid-"+tc.retired) {
+			t.Errorf("the %s guide must describe this workflow as Free Core", tc.guide)
+		}
+	}
+}
+
 // Every paid feature has a page or a section that begins by saying that it
 // needs a license, which edition, and what stays when a license ends.
 func TestEveryPaidFeatureSaysSoFirst(t *testing.T) {
@@ -60,13 +88,14 @@ func TestEveryPaidFeatureSaysSoFirst(t *testing.T) {
 }
 
 // freeSubjects are the things that need no license, as a sentence would name
-// them. A sentence may name the paid neighbor of one (search across recordings,
-// several forests) with the words of the exception.
+// them. Some sentences describe a separate paid feature, such as search
+// across recordings. Only those features get an exception.
 var freeSubjects = []struct{ name, subject, except string }{
 	{"the KMIP server", `KMIP`, ``},
 	{"OIDC sign-in", `OIDC`, `SAML|LDAP`},
-	{"the CBOM of one installation", `CBOM`, `several|across`},
-	{"AD CS inside one forest", `AD CS`, `forests`},
+	{"the CBOM of one or several installations", `CBOMs?`, ``},
+	{"AD CS migration within or across forests", `AD CS`, ``},
+	{"ServiceNow CMDB reconciliation", `(?:ServiceNow )?CMDB (?:sync|reconciliation)|ServiceNow sync`, ``},
 	{"session recordings", `(?:session )?recordings?`, `search|case`},
 	{"upgrading agents", `agent (?:upgrade|rollout)`, ``},
 	{"custom roles", `custom roles?`, ``},
@@ -100,8 +129,15 @@ func TestNothingFreeIsCalledLicensed(t *testing.T) {
 		claims[i] = claimsLicense(free.subject)
 	}
 	sentences := regexp.MustCompile(`[.!?]["')]?\s+|\n\s*\n|\n[-*|#]|",\n`)
+	// A link can use a short label, such as "the continuous sync", that
+	// does not name the feature. Check the target and relay job name too.
+	paidReference := regexp.MustCompile(`(?i)(?:(?:several-installations|adcs-forest-migration|servicenow-sync)\.md\)|adcs\.forest_read\x60)\s*\((?:Enterprise|Provider)\b`)
 	for _, file := range repotree.Trees(t, files...) {
-		for _, sentence := range sentences.Split(read(t, file), -1) {
+		body := read(t, file)
+		if match := paidReference.FindString(body); match != "" {
+			t.Errorf("%s gives a paid edition to a Free Core workflow: %q", file, match)
+		}
+		for _, sentence := range sentences.Split(body, -1) {
 			sentence = strings.Join(strings.Fields(sentence), " ")
 			for i, free := range freeSubjects {
 				claim := claims[i].FindString(sentence)
@@ -120,6 +156,9 @@ func TestFreeGuardFindsAContradiction(t *testing.T) {
 		"the licensed tenant-bound KMIP appliance listener is optional",
 		"the optional licensed KMIP mTLS listener",
 		"Restore needs an Enterprise license",
+		"one CBOM across several installations needs an Enterprise license",
+		"AD CS migration across several forests requires a commercial license",
+		"continuous ServiceNow CMDB reconciliation needs an Enterprise license",
 	} {
 		found := false
 		for _, free := range freeSubjects {

@@ -362,6 +362,16 @@ func RegisterPersonColumns(names, texts []string) {
 	}
 }
 
+// RegisterPersonJSONColumns registers JSONB documents containing names
+// or free text. The erasure reads the document as text, replaces subject
+// tokens, then writes a valid JSON value back to the original column.
+func RegisterPersonJSONColumns(keys ...string) {
+	for _, key := range keys {
+		table, column, _ := strings.Cut(key, ".")
+		extensionColumns = append(extensionColumns, privacyPersonColumn{table: table, column: column, kind: jsonColumn})
+	}
+}
+
 // privacyRegistryTx is the Core's registry and the extension columns whose table
 // this database has.
 func privacyRegistryTx(ctx context.Context, tx pgx.Tx) ([]privacyPersonColumn, error) {

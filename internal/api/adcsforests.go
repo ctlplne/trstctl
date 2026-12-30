@@ -3,40 +3,78 @@
 package api
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
 
 	"trstctl.com/trstctl/internal/api/problem"
 	"trstctl.com/trstctl/internal/authz"
 )
 
-// Migrating certificates across several Active Directory forests is an
-// Enterprise feature. Core keeps the routes, their contract and the refusal; the
-// work is attached from outside and stays nil without a license. Discovery,
-// template modernization and migration inside one forest are free and need
-// nothing here.
-
-// ADCSForestsUnlicensed is what every way into the feature answers when no
-// license attached it.
-const ADCSForestsUnlicensed = "Migration across several Active Directory forests needs an Enterprise license. Discovery, template modernization and migration inside one forest stay free."
+const ADCSForestsUnavailable = "The multi-forest migration service is unavailable."
 
 // ADCSForestsService answers the routes of the feature. op is the route's operation ID.
 type ADCSForestsService interface {
 	ServeADCSForests(a *API, op string, w http.ResponseWriter, r *http.Request)
 }
 
-// WithADCSForests attaches the licensed service.
+// WithADCSForests attaches the Core service.
 func WithADCSForests(svc ADCSForestsService) Option {
 	return func(c *config) { c.adcsForests = svc }
 }
 
-func (a *API) adcsForestsHandler(op string) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
+// MutateADCSForest records a forest change once. The original and replayed
+// responses must respect today's permissions, including receipts produced
+// before the service started filtering cached relay IDs.
+func (a *API) MutateADCSForest(w http.ResponseWriter, r *http.Request, idempotencyKey string, fn func(context.Context, string) (int, any, error)) {
+	present := func(_ context.Context, tenantID string, body []byte, _ bool) ([]byte, error) {
+		if a.Permits(r, tenantID, authz.AgentsRead) {
+			return body, nil
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(body, &fields); err != nil {
+			return nil, err
+		}
+		delete(fields, "relay_id")
+		return json.Marshal(fields)
+	}
+	a.mutateWithReferenceView(w, r, idempotencyKey, "", fn, true, present)
+}
+
+// A forest ledger can name a certificate and its requester before any
+// inventory or move exists. Check the whole response type before dispatch,
+// including commands that might change state or replay a stored response.
+func (a *API) adcsForestRoute(rt route) route {
+	var details bool
+	switch rt.resSchema {
+	case "ADCSForest", "ADCSForestList":
+		rt.alsoRequires = []conditionalPermission{{Permission: authz.AgentsRead, When: "to include the relay ID"}}
+	case "ADCSProgram", "ADCSProgramPreview", "ADCSWaveResult", "ADCSRetirement", "ADCSEvidencePackage":
+		details = true
+		rt.alsoRequires = requiredTenantPermissions(authz.CertsRead)
+	}
+	op := rt.opID
+	rt.handler = func(w http.ResponseWriter, r *http.Request) {
 		if a.adcsForests == nil {
-			a.writeProblem(w, problem.New(http.StatusForbidden, ADCSForestsUnlicensed))
+			a.writeProblem(w, problem.New(http.StatusServiceUnavailable, ADCSForestsUnavailable))
 			return
+		}
+		if details {
+			p, ok := r.Context().Value(principalCtxKey).(authz.Principal)
+			scope := authz.Scope{TenantID: p.TenantID}
+			if !ok || p.TenantID == "" || !p.Can(authz.CertsRead, scope) {
+				w.Header().Set("X-Trstctl-Audit-Status", a.denialAudit.record(r, p, authz.CertsRead))
+				a.writeProblem(w, deniedRoutePermission(authz.CertsRead))
+				return
+			}
+			if err := a.checkABAC(r.Context(), r, p, authz.CertsRead, scope); err != nil {
+				a.writeError(w, err)
+				return
+			}
 		}
 		a.adcsForests.ServeADCSForests(a, op, w, r)
 	}
+	return rt
 }
 
 func (a *API) adcsForestsRoutes() []route {
@@ -44,12 +82,12 @@ func (a *API) adcsForestsRoutes() []route {
 	id := []param{pathUUID("id")}
 	group := []param{pathUUID("id"), pathUUID("group")}
 	read := func(path, op, summary, res string, params []param, query ...param) route {
-		return route{method: "GET", path: base + path, opID: op, summary: summary, handler: a.adcsForestsHandler(op),
-			pathParams: params, query: query, resSchema: res, successCode: "200", perm: authz.DiscoveryRead}
+		return a.adcsForestRoute(route{method: "GET", path: base + path, opID: op, summary: summary,
+			pathParams: params, query: query, resSchema: res, successCode: "200", perm: authz.DiscoveryRead})
 	}
 	change := func(method, path, op, summary, req, res, code string, params []param, perm authz.Permission) route {
-		return route{method: method, path: base + path, opID: op, summary: summary, handler: a.adcsForestsHandler(op),
-			pathParams: params, reqSchema: req, resSchema: res, successCode: code, mutation: true, perm: perm}
+		return a.adcsForestRoute(route{method: method, path: base + path, opID: op, summary: summary,
+			pathParams: params, reqSchema: req, resSchema: res, successCode: code, mutation: true, perm: perm})
 	}
 	preview := read("/programs/{id}/preview", "previewADCSProgram", "Say what each group of a migration would move, what cannot move and why, and what waits", "ADCSProgramPreview", id)
 	evidence := read("/programs/{id}/evidence", "getADCSProgramEvidence", "Get the signed evidence of a migration by forest, which verifies offline", "ADCSEvidencePackage", id)
@@ -62,6 +100,7 @@ func (a *API) adcsForestsRoutes() []route {
 	// the second person that the plan needs.
 	approval := func(r route) route {
 		r.approval = true
+		r.alsoRequires = requiredTenantPermissions(authz.CertsRead, authz.CertsIssue)
 		return r
 	}
 	return []route{
@@ -69,6 +108,7 @@ func (a *API) adcsForestsRoutes() []route {
 		change("POST", "/forests", "addADCSForest", "Add a forest from its AD CS discovery source and the authorities to read", "ADCSForestRequest", "ADCSForest", "201", nil, authz.DiscoveryWrite),
 		read("/forests/{id}", "getADCSForest", "One forest: authorities, templates, trusts and what was last read", "ADCSForest", id),
 		change("DELETE", "/forests/{id}", "removeADCSForest", "Stop reading a forest and forget what was read; the directory is not touched", "", "ADCSForest", "200", id, authz.DiscoveryWrite),
+		change("POST", "/forests/{id}/schedule", "setADCSForestSchedule", "Start or stop recurring reads through this forest's relay", "ADCSForestScheduleRequest", "ADCSForest", "200", id, authz.DiscoveryWrite),
 		change("POST", "/forests/{id}/read", "readADCSForest", "Ask the forest's relay to read its trusts and issued certificates now", "", "ADCSForest", "202", id, authz.DiscoveryWrite),
 		certificates,
 		read("/forests/{id}/dependencies", "getADCSForestDependencies", "Say what depends on each authority of a forest, and what would break if it ended today", "ADCSDependencies", id),

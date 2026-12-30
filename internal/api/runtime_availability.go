@@ -149,14 +149,14 @@ func (a *API) runtimeRouteAvailability(r route, tenantID string) (bool, string) 
 		_, ok := a.pam.(PAMRecordingService)
 		return a.pamRouteAvailability(ok)
 	case "listEstateShares", "createEstateShare", "endEstateShare", "exportEstateShare", "listEstateInstallations", "registerEstateInstallation",
-		"removeEstateInstallation", "importEstateBundle", "collectEstateInstallation", "getEstatePicture", "listEstateItems", "listEstateConflicts",
+		"removeEstateInstallation", "importEstateBundle", "collectEstateInstallation", "setEstateInstallationSchedule", "getEstatePicture", "listEstateItems", "listEstateConflicts",
 		"decideEstateConflict", "getEstateProgress", "exportEstate", "getEstateEvidence", "setEstateViewer", "listEstateViewers",
 		"listEstateShareFetches", "confirmEstateShare", "previewEstateCard":
-		return runtimeDependency(a.estate != nil, EstateUnlicensed)
+		return runtimeDependency(a.estate != nil, EstateUnavailable)
 	case "listCMDBSyncInstances", "createCMDBSyncInstance", "getCMDBSyncInstance", "updateCMDBSyncInstance", "removeCMDBSyncInstance",
 		"setCMDBSyncCredential", "previewCMDBSyncInstance", "enableCMDBSyncInstance", "disableCMDBSyncInstance", "syncCMDBSyncInstance",
 		"listCMDBSyncItems", "decideCMDBSyncItem":
-		return runtimeDependency(a.cmdbSync != nil, CMDBSyncUnlicensed)
+		return runtimeDependency(a.cmdbSync != nil, CMDBSyncUnavailable)
 	case "listPAMCases", "openPAMCase", "getPAMCase", "setPAMCasePerson", "linkPAMCaseSession", "unlinkPAMCaseSession", "addPAMCaseEvidence",
 		"getPAMCaseTimeline", "addPAMCaseLine", "listPAMCaseNotes", "addPAMCaseNote", "holdPAMCaseRecordings", "releasePAMCaseHolds",
 		"submitPAMCase", "reviewPAMCase", "reopenPAMCase", "exportPAMCase":
@@ -175,10 +175,10 @@ func (a *API) runtimeRouteAvailability(r route, tenantID string) (bool, string) 
 		return runtimeDependency(a.policyFleet != nil, PolicyFleetUnlicensed)
 	case "listApplianceHSMSupport", "listApplianceHSMKeys", "markApplianceHSMKeyRemoved":
 		return runtimeDependency(a.applianceHSM != nil, ApplianceHSMUnlicensed)
-	case "listADCSForests", "addADCSForest", "getADCSForest", "removeADCSForest", "readADCSForest", "listADCSForestCertificates", "getADCSForestDependencies", "listADCSPrograms",
+	case "listADCSForests", "addADCSForest", "getADCSForest", "removeADCSForest", "readADCSForest", "setADCSForestSchedule", "listADCSForestCertificates", "getADCSForestDependencies", "listADCSPrograms",
 		"saveADCSProgram", "getADCSProgram", "removeADCSProgram", "previewADCSProgram", "decideADCSGroup", "startADCSWave", "continueADCSGroup",
 		"rollbackADCSGroup", "getADCSRetirement", "acceptADCSException", "retireADCSAuthority", "getADCSProgramEvidence":
-		return runtimeDependency(a.adcsForests != nil, ADCSForestsUnlicensed)
+		return runtimeDependency(a.adcsForests != nil, ADCSForestsUnavailable)
 	case "searchPAMRecordings":
 		if a.pamRecordingSearch == nil {
 			return false, PAMRecordingSearchUnlicensed

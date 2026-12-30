@@ -1084,17 +1084,21 @@ export function Notifications() {
               <dl className="mt-2 grid gap-2 text-sm">
                 <NotificationDetailRow term="Destination">{detail.destination}</NotificationDetailRow>
                 <NotificationDetailRow term="Status">
-                  <StatusBadge
-                    value={detail.status}
-                    label={
-                      stoppedDetail
-                        ? t("notifications.failure.stopped")
-                        : detail.waiting_for_channel
-                          ? t("notifications.failure.waitingChannel")
-                          : detail.status
-                    }
-                    tone={stoppedDetail ? "neutral" : statusTone(detail.status)}
-                  />
+                  {stoppedDetail === "notifications.siteClosed" ? (
+                    <StatusBadge vocabulary="delivery" value="closed" />
+                  ) : (
+                    <StatusBadge
+                      value={detail.status}
+                      label={
+                        stoppedDetail
+                          ? t("notifications.failure.stopped")
+                          : detail.waiting_for_channel
+                            ? t("notifications.failure.waitingChannel")
+                            : detail.status
+                      }
+                      tone={stoppedDetail ? "neutral" : statusTone(detail.status)}
+                    />
+                  )}
                 </NotificationDetailRow>
                 <NotificationDetailRow term="Attempts">
                   {detail.waiting_for_channel
@@ -2084,10 +2088,10 @@ function NotificationsTable({
       id: "status",
       header: "Status",
       cell: (notification) =>
-        stoppedNotice(notification) ? (
+        notification.site_closed ? (
+          <StatusBadge vocabulary="delivery" value="closed" />
+        ) : stoppedNotice(notification) ? (
           <StatusBadge value="stopped" label={t("notifications.failure.stopped")} tone="neutral" />
-        ) : notification.site_closed ? (
-          <StatusBadge value="closed" label={t("notifications.siteClosedBadge")} tone="neutral" />
         ) : notification.recovered ? (
           <StatusBadge value="recovered" label={t("notifications.recovered")} tone="success" />
         ) : notification.waiting_for_channel ? (
@@ -2178,6 +2182,7 @@ function NotificationFailureHelp({ alert }: { alert: Notification }) {
   const canWrite = useCan("notifications:write");
   const { t } = useTranslation();
   const reason = alert.last_error;
+  if (alert.site_closed) return null;
   if (alert.kind === "approval.requested" && !canRetryDelivery(alert)) return null;
   if (inactiveExpiryReminder(alert)) return <p>{t("notifications.failure.inactiveHelp")}</p>;
   if (reason === "notification_test_destination_changed") return <p>{t("notifications.failure.changedHelp")}</p>;

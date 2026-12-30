@@ -17,6 +17,7 @@ import (
 	"trstctl.com/trstctl/internal/adcsdb"
 	"trstctl.com/trstctl/internal/crypto/ldapbind"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/discovery/adcs"
 )
 
 // The read of one Active Directory forest for a migration across forests: the
@@ -41,24 +42,8 @@ const (
 	forestCertColumns        = "RequestID,Request.Disposition,SerialNumber,NotAfter,CommonName,CertificateTemplate,Request.RequesterName"
 )
 
-// ADCSForestReadIntent asks for one page. CAIndex and AfterRequestID say where
-// the page before stopped; page 0 also reads the trusts.
-type ADCSForestReadIntent struct {
-	ReadID          string   `json:"read_id"`
-	ForestID        string   `json:"forest_id"`
-	SourceID        string   `json:"source_id"`
-	URL             string   `json:"url"`
-	ConfigurationDN string   `json:"configuration_dn"`
-	BindDN          string   `json:"bind_dn"`
-	PasswordRef     string   `json:"password_ref"`
-	TLSCARef        string   `json:"tls_ca_ref,omitempty"`
-	TLSServerName   string   `json:"tls_server_name,omitempty"`
-	CAConfigs       []string `json:"ca_configs"`
-	Page            int      `json:"page"`
-	CAIndex         int      `json:"ca_index"`
-	AfterRequestID  int      `json:"after_request_id"`
-	RequiredAgentID string   `json:"required_agent_id"`
-}
+// ADCSForestReadIntent is the same page the store checks at each handoff.
+type ADCSForestReadIntent = adcs.ForestReadIntent
 
 // ADCSForestCertificate is one unexpired certificate an authority issued.
 type ADCSForestCertificate struct {
@@ -172,13 +157,22 @@ func forestPage(ctx context.Context, certutil string, intent ADCSForestReadInten
 	if err != nil {
 		return out, err
 	}
-	var ids []int
-	for _, row := range idRows {
-		if id := adcsdb.RequestIDOf(row); id > intent.AfterRequestID {
-			ids = append(ids, id)
+	// The second query must cover exactly the selected request IDs. A
+	// missing or duplicated row can make an authority look safe to retire.
+	ids := make([]int, 0, len(idRows))
+	for _, fields := range idRows {
+		row, err := adcsdb.ParseDBRow(fields)
+		if err != nil || row.RequestID <= intent.AfterRequestID {
+			return out, errors.New("relay: certutil returned an unreadable or stale request ID")
 		}
+		ids = append(ids, row.RequestID)
 	}
 	sort.Ints(ids)
+	for i := 1; i < len(ids); i++ {
+		if ids[i-1] == ids[i] {
+			return out, errors.New("relay: certutil repeated a request ID")
+		}
+	}
 	more := len(ids) > ADCSForestPageRows
 	if more {
 		ids = ids[:ADCSForestPageRows]
@@ -191,17 +185,25 @@ func forestPage(ctx context.Context, certutil string, intent ADCSForestReadInten
 		if err != nil {
 			return out, err
 		}
-		if len(rows) > ADCSForestPageRows {
-			return out, errors.New("relay: certutil printed more rows than the range holds")
+		if len(rows) != len(ids) {
+			return out, errors.New("relay: the issued request set changed during the forest read")
+		}
+		expected := make(map[int]bool, len(ids))
+		for _, id := range ids {
+			expected[id] = true
 		}
 		for _, fields := range rows {
 			row, err := adcsdb.ParseDBRow(fields)
+			if err != nil || !expected[row.RequestID] {
+				return out, errors.New("relay: certutil returned a request outside the selected set or repeated a row")
+			}
+			delete(expected, row.RequestID)
 			serial := ForestSerial(row.Serial)
-			if err != nil || serial == "" || row.NotAfter.IsZero() {
+			if !ValidADCSSerial(serial) || row.NotAfter.IsZero() || row.Disposition != adcsdb.DispositionIssued {
 				out.Rejected++
 				continue
 			}
-			if row.Disposition != adcsdb.DispositionIssued || !row.NotAfter.After(now) {
+			if !row.NotAfter.After(now) {
 				continue
 			}
 			out.Certificates = append(out.Certificates, ADCSForestCertificate{CAConfig: config, RequestID: row.RequestID,

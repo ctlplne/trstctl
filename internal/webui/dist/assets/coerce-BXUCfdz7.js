@@ -1,0 +1,1 @@
+import{_ as s,n as o}from"./schemas-BvT3ANa7.js";function r(r){return s(o,r)}export{r as t};

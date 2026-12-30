@@ -1,28 +1,27 @@
 # Migrate several Active Directory forests
 
-<!-- edition-ledger:begin paid-adcs_forests -->
-> **Needs an Enterprise license:** migration across several Active Directory forests (`adcs_forests`). A Provider license includes it. Without one it is refused, and the message says that it needs a license.
-> When a license ends, everything goes on for 30 days of grace; after that, what was read of each forest, the plan and the evidence stay readable, and a group that has started can be finished or put back, but no forest is added and no new group starts.
-<!-- edition-ledger:end paid-adcs_forests -->
+Free Core supports Active Directory Certificate Services (AD CS) migration
+across multiple forests. Use the console, API or command line.
+Each forest can have its own certificate authorities,
+templates and trusts. A relay inside each forest reads the inventory. You can
+see which systems depend on each authority, move certificates to the issuers
+you choose in approved waves, and check when an old authority can be retired.
 
-**Served** in the console, the API and the command line.
-
-A company that grew by buying others has several Active Directory forests, each with its own
-certificate authorities, templates and trusts. With an Enterprise license, trstctl reads each forest
-from inside it, shows what depends on each authority, moves the certificates to the issuers you
-choose in approved waves, and tells you when an old authority can be retired. A forest that cannot be
-reached is shown as **unknown since** a time, and nothing starts for it.
-
-Discovery, template modernization and migration inside one forest stay free. So are the checks and
-rollback of each move: see [moving certificates when a CA contract ends](../guides/end-of-a-ca-contract.md).
+If a forest cannot be reached, trstctl shows **unknown since** with a timestamp
+and starts no work for that forest. Discovery, template modernization, migration
+and rollback are also available for a single forest. See
+[moving certificates when a CA contract ends](../guides/end-of-a-ca-contract.md).
 
 trstctl changes no Active Directory object and no trust. Where an administrator has to act, the page
 gives the exact step, and trstctl checks the result.
 
 ## What you need
 
-- A license with the `adcs_forests` feature. Without it, every command and page of this feature
-  answers that it needs an Enterprise license.
+- An operator with `discovery:write` to add forests, request a read and
+  control schedules. Use `discovery:read` to see the forests and `certs:read`
+  to list their certificates. Opening detailed migration results or retirement
+  checks also requires `certs:read`. Signed evidence requires `audit:read` and
+  `certs:read`.
 - In each forest, a **relay**: a trstctl agent with the network role on a domain-joined Windows
   machine, started with `--relay-claim` and `--adcs-certutil` (certutil is `certutil.exe` by default
   on Windows). Its domain account needs read rights on each CA database.
@@ -56,12 +55,57 @@ two forests never mix: every finding carries its forest.
 
 ### 2. Read the forest
 
-The relay reads each forest within a minute, and again every six hours. To read it now:
+New forests start with recurring reads off. Forests registered before this
+control was introduced also need an explicit decision. An earlier inventory
+stays visible. Check its timestamp before planning a move.
+
+Choose **Read alpha now** for the example forest, or use the commands
+below to request one read and check the result. A one-time read leaves
+the schedule unchanged.
 
 ```sh
 trstctl-cli adcs-forests forests read FOREST_ID
 trstctl-cli adcs-forests forests get FOREST_ID
 ```
+
+For recurring reads every six hours, first verify the forest, relay,
+discovery source and authority names. In the console, choose **Start scheduled
+reads for alpha**. To pause them, choose **Stop scheduled reads for alpha**.
+
+On the command line, replace `FOREST_ID` with the forest ID and use
+`--enabled=true` to start reads. To stop them, use `--enabled=false`.
+
+```sh
+trstctl-cli adcs-forests forests schedule FOREST_ID --enabled=true
+```
+
+Through the API, send this authenticated request over HTTPS with
+`discovery:write` for each forest you want to monitor. Replace `{id}` with
+its forest ID and use your own unique request key.
+
+```http
+POST /api/v1/adcs-forests/forests/{id}/schedule
+Content-Type: application/json
+Idempotency-Key: alpha-forest-start-1
+
+{"enabled":true}
+```
+
+The `enabled` field must be a JSON boolean. Send `{"enabled":false}` with a
+new key to stop recurring reads and keep the forest and its last inventory.
+Reuse a key only to retry the same decision. Check `schedule_enabled` and
+`last_read_at` with `trstctl-cli adcs-forests forests get FOREST_ID` after a
+change or restore. An explicitly enabled schedule can survive a replay. Keep
+a rehearsal restore isolated from live relays. A schedule allows inventory
+reads only. Moving certificates still requires separate approval.
+
+Check the timestamp after each read. While the relay is collecting pages,
+trstctl keeps the last complete certificate inventory visible. An interrupted
+read or a rejected certificate row cannot replace that inventory. Correct
+the failed read and request a new one before approving a move. Check the
+discovery source if the directory, relay, bind account or TLS settings have
+changed. A queued page for the old configuration loses permission to run.
+A change cannot undo work the relay already performed.
 
 A forest is **known** when its relay is connected and the last complete read is less than a day old.
 Otherwise it is **unknown since** a time, with the reason. What was read before stays visible.
@@ -170,6 +214,13 @@ For each authority the page lists what is left to do:
 4. The CA publishes no template (remove them in `certsrv.msc`, then run discovery again).
 5. No request waits at the CA.
 
+On **Posture**, read the CA database with the relay for this forest. Confirm
+the pending list is complete and comes from the same read as the database
+summary. A newer summary without the list requires another full read.
+If different relays report the same `HOST\CA-Name`, refresh it through
+the intended relay before each retirement check. If two forests on one
+relay use the same configuration, resolve that ambiguity first.
+
 A certificate that stays behind is accepted by the group's approver, with a reason:
 
 ```sh
@@ -180,10 +231,19 @@ echo '{"forest_id": "FOREST_ID", "ca_config": "ca01.a.example\\Alpha Issuing CA"
 trstctl-cli adcs-forests programs retire PROGRAM_ID -f retire.json --force
 ```
 
-Retiring records the decision and its criteria. It changes nothing in the directory. When you are
-sure, the forest's administrator removes the CA from `NTAuthCertificates` and the AIA and CDP
-containers with `pkiview.msc` (**Manage AD Containers**), and decommissions the CA server by your own
-procedure. If the CA issues a certificate after it was retired, the page says so.
+Retirement in trstctl records a decision. It leaves the Windows CA,
+directory and publication points unchanged. If trstctl detects issuance
+after that decision, the page flags it.
+
+Before decommissioning Windows Certificate Services, ask the PKI
+administrator to review every remaining dependency, including accepted
+exceptions. Follow [Microsoft's enterprise CA decommissioning procedure](https://learn.microsoft.com/en-us/troubleshoot/windows-server/certificates-and-public-key-infrastructure-pki/decommission-enterprise-certification-authority-and-remove-objects).
+Plan how to revoke outstanding certificates, publish a final revocation
+list with adequate validity and resolve pending requests. Keep CA certificates
+and revocation lists available at their AIA and CDP locations as long as
+clients need them to process previous certificates. Check authentication
+dependencies before changing NTAuth. A local exception does not remove
+a client's need to validate the certificate.
 
 ### 8. Keep the evidence
 
@@ -204,14 +264,11 @@ and can be taken back on **Move certificates**. Remove a forest with
 `trstctl-cli adcs-forests forests remove FOREST_ID --force`, after removing its groups. The discovery
 sources, agents and certificates stay.
 
-When the license ends, you can still read everything, finish and take back what was started, and
-export the evidence. Nothing new is read, planned, approved or started.
-
 ## Why it does not work
 
 | You see | Do this |
 | --- | --- |
-| unknown, "has not been read yet" | Wait a minute, or choose **Read now**. |
+| unknown, "has not been read yet" | Request one read for this forest or explicitly enable recurring reads. |
 | "The control plane does not hand forest reads to relays" | Add `adcs.forest_read` to `agent_channel.claimable_job_kinds` and restart. |
 | "The forest's relay is not connected" | Start the agent in that forest; check its network path to the control plane. |
 | "The relay has not answered the read" | Start the relay with `--relay-claim` and `--adcs-certutil`. |

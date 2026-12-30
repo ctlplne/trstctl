@@ -37,7 +37,7 @@ func estateSchemas() map[string]*Schema {
 		"EstateEarlier":            object(map[string]*Schema{"name": str(), "key_fingerprint": str(), "removed": yes()}, "name", "key_fingerprint", "removed"),
 		"EstateCardPreview": object(map[string]*Schema{"center": str(), "data": words(), "expires_at": stamp(), "key_fingerprint": str(),
 			"earlier": list("EstateEarlier")}, "center", "data", "expires_at", "key_fingerprint", "earlier"),
-		"EstateUpload": object(map[string]*Schema{"state": {Type: "string", Enum: []string{"queued", "working", "done", "failed"}}, "source": str(),
+		"EstateUpload": object(map[string]*Schema{"state": {Type: "string", Enum: []string{"queued", "working", "done", "failed", "held"}}, "source": str(),
 			"received_at": stamp(), "data_taken_at": stamp(), "entries": num(), "to_record": num(), "recorded": num(), "added": num(),
 			"changed": num(), "removed": num(), "unchanged": yes(), "error": str()},
 			"state", "source", "received_at", "data_taken_at", "entries", "to_record", "recorded", "added", "changed", "removed", "unchanged"),
@@ -45,7 +45,8 @@ func estateSchemas() map[string]*Schema {
 			"name": str(), "business_unit": str(), "card": ref("EstateCard"), "url": str(), "token": {Type: "string", Format: "password"},
 			"interval_minutes": num(), "ca_pem": str(), "private_egress_cidrs": words(), "fingerprint": str(),
 		}, "name", "business_unit", "card", "fingerprint"),
-		"EstateInstallation": object(map[string]*Schema{
+		"EstateInstallationScheduleRequest": object(map[string]*Schema{"enabled": yes()}, "enabled"),
+		"EstateInstallation": object(map[string]*Schema{"schedule_enabled": yes(),
 			"id": str(), "name": str(), "business_unit": str(), "method": {Type: "string", Enum: []string{"network", "file"}},
 			"url": str(), "share_id": str(), "key_fingerprint": str(), "import": ref("EstateUpload"), "registered_at": stamp(), "removed_at": stamp(), "data_taken_at": stamp(), "received_at": stamp(),
 			"age_seconds": num(), "stale": yes(), "items": num(), "missing": words(), "why": str(),

@@ -1,1 +1,0 @@
-import{t}from"./api-CT5xvWKW.js";import{a as e}from"./query-VXv2gTug.js";function a(){return e(["home-attention"],()=>t.homeAttention(),{live:{intervalMs:3e4},retry:!1}).data?.installations_refused??[]}export{a as t};

@@ -55,7 +55,7 @@ describe("U8-6 navigation & IA refresh", () => {
     // A251 spends one row on agent access: bundles, grants, runs and their
     // activity, a workspace of its own beside Access. Ceiling: 44.
     // One more row lists every identity that is no person. Ceiling: 45.
-    // The Enterprise picture of several installations is one more row of the paid console.
+    // The consolidated inventory keeps its own row in Core. Forest migration and ServiceNow sync stay under their existing rows.
     // Privileged access has its own row. Inspected sites has one too. Ceiling: 48. A row that belongs to another one shows
     // only while that page is open, so it takes no room.
     expect(sidebarItems.filter((item) => !item.under).length + taskNavItems.length).toBeLessThanOrEqual(48);

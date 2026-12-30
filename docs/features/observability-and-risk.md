@@ -911,9 +911,9 @@ each identity before and whether the notice was queued. You need permission to c
 owners; without it the button stays off and the page says so. At most 100 identities go in
 one hand-over.
 
-To put the CBOMs of several independent installations together, see
-[One CBOM across several installations](several-installations.md) (Enterprise). The CBOM of one
-installation needs nothing from it.
+Free Core can [combine the CBOMs of several installations](several-installations.md).
+Each site chooses what to share. The center can import a signed file, collect
+once or enable recurring collection separately for each network site.
 
 ## Use it
 

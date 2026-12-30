@@ -19,8 +19,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"trstctl.com/trstctl/ee/estate"
 	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/estate"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/eventstest/serving"
 	"trstctl.com/trstctl/internal/projections"

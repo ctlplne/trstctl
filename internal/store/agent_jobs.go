@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"trstctl.com/trstctl/internal/discovery/adcs"
 )
 
 // The agent job ledger (epic A1).
@@ -30,6 +32,54 @@ import (
 // work rather than blocking on each other or both taking the same job. Every
 // query here is tenant-scoped under RLS (AN-1); the one cross-tenant call is the
 // leader's lease sweep and is marked as such.
+
+// ADCSForestReadKeyPrefix distinguishes jobs issued by the explicit-read
+// protocol. A backup can restore a legacy job (including a live lease) after
+// the migration that recalled it. Reject those jobs at every handoff.
+const ADCSForestReadKeyPrefix = "adcs-forest-read-v2:"
+
+// holdForestReadTx checks one page against its tenant's live projection.
+// A matching key format alone does not authorize an outbox snapshot restored
+// after a stop. Lock the outbox row through handoff, so a concurrent recall
+// either happens first or sees the lease it must withdraw. Never lock the
+// forest here: its writer takes the forest lock before recalling outbox rows.
+func holdForestReadTx(ctx context.Context, tx pgx.Tx, tenantID string, jobID int64, destination, key string) (bool, error) {
+	if destination != "adcs.forest_read" {
+		return true, nil
+	}
+	if !strings.HasPrefix(key, ADCSForestReadKeyPrefix) {
+		return false, nil
+	}
+	// Serialize a source change with the handoff. Removal preserves the
+	// source for retained findings, but ends its read authority.
+	var payload, config []byte
+	var forestID, sourceID, readID, relayID string
+	var configs []string
+	var page int
+	err := tx.QueryRow(ctx, `SELECT o.payload, d.config, f.forest_id::text, f.source_id::text,
+            f.read_id::text, f.relay_agent_id::text, f.ca_configs, f.read_page
+        FROM outbox o JOIN adcs_forests f
+        ON f.tenant_id = $1 AND f.relay_agent_id = o.required_agent_id
+        JOIN discovery_sources d
+          ON d.tenant_id = $1 AND d.id = f.source_id AND d.kind='adcs' AND d.deleted_at IS NULL
+        WHERE o.tenant_id = $1 AND o.id = $2 AND o.idempotency_key = $3
+          AND o.claimed_by_agent_id = o.required_agent_id AND o.status = 'pending'
+          AND o.agent_recalled_at IS NULL AND o.claim_completed_at IS NULL
+          AND f.removed_at IS NULL AND (f.read_mode = 'manual' OR (f.read_mode = 'scheduled' AND f.schedule_enabled))
+          AND o.idempotency_key = $4 || f.read_id::text || ':' || f.read_page::text
+        FOR UPDATE OF o FOR SHARE OF d`, tenantID, jobID, key, ADCSForestReadKeyPrefix).
+		Scan(&payload, &config, &forestID, &sourceID, &readID, &relayID, &configs, &page)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var intent adcs.ForestReadIntent
+	return json.Unmarshal(payload, &intent) == nil && intent.ForestID == forestID && intent.SourceID == sourceID &&
+		intent.ReadID == readID && intent.Page == page && intent.RequiredAgentID == relayID &&
+		slices.Equal(intent.CAConfigs, configs) && intent.MatchesSource(config), nil
+}
 
 // AgentJob is one claimable unit of estate-touching work.
 type AgentJob struct {
@@ -308,8 +358,11 @@ func (s *Store) AgentJobClaimForResult(ctx context.Context, tenantID, agentID st
 		if err != nil {
 			return err
 		}
-		found = true
-		return nil
+		found, err = holdForestReadTx(ctx, tx, tenantID, jobID, out.Destination, out.IdempotencyKey)
+		if !found {
+			out = AgentJobResultClaim{}
+		}
+		return err
 	})
 	return out, found, err
 }
@@ -376,6 +429,7 @@ func (s *Store) ClaimAgentJobs(ctx context.Context, tenantID, agentID string, de
 			           AND c.delivered_at IS NULL
 			           AND c.claim_completed_at IS NULL
 			           AND c.agent_recalled_at IS NULL
+			           AND (c.destination <> 'adcs.forest_read' OR starts_with(c.idempotency_key, '`+ADCSForestReadKeyPrefix+`'))
 			           AND (c.claimed_by_agent_id IS NULL OR c.claim_expires_at < $5)
 			           AND (c.required_agent_role = '' OR c.required_agent_role = ANY($7::text[]))
 			           AND (c.required_agent_id IS NULL OR c.required_agent_id = $2::uuid)
@@ -518,6 +572,17 @@ func (s *Store) ClaimAgentJobs(ctx context.Context, tenantID, agentID string, de
 			if !current {
 				continue
 			}
+			current, err = holdForestReadTx(ctx, tx, tenantID, job.ID, job.Destination, job.IdempotencyKey)
+			if err != nil {
+				return err
+			}
+			if !current {
+				if _, err := tx.Exec(ctx, `UPDATE outbox SET status='cancelled',agent_recalled_at=$3,last_error='adcs_forest_read_stopped',
+                    claimed_by_agent_id=NULL,claim_expires_at=NULL WHERE tenant_id=$1 AND id=$2 AND status='pending'`, tenantID, job.ID, now); err != nil {
+					return err
+				}
+				continue
+			}
 			admitted = append(admitted, job)
 			if _, err := tx.Exec(ctx, `INSERT INTO agent_job_attempt_bindings
 			 (tenant_id, job_id, attempt, agent_id, destination) VALUES ($1,$2,$3,$4,$5)`,
@@ -564,17 +629,20 @@ func stoppedUpgradeOrderTx(ctx context.Context, tx pgx.Tx, tenantID string, jobI
 func (s *Store) ExtendAgentJobClaim(ctx context.Context, tenantID, agentID string, jobID int64, attempt int, now, until time.Time) (bool, error) {
 	var extended bool
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		var destination string
+		var destination, key string
 		var payload []byte
-		err := tx.QueryRow(ctx, `SELECT destination, payload FROM outbox
+		err := tx.QueryRow(ctx, `SELECT destination, idempotency_key, payload FROM outbox
 		 WHERE tenant_id=$1 AND id=$2 AND claimed_by_agent_id=$3::uuid
 		 AND claim_attempts=$4 AND claim_completed_at IS NULL
 		 AND agent_recalled_at IS NULL
-		 AND status='pending' AND claim_expires_at>$5`, tenantID, jobID, agentID, attempt, now.UTC()).Scan(&destination, &payload)
+		 AND status='pending' AND claim_expires_at>$5`, tenantID, jobID, agentID, attempt, now.UTC()).Scan(&destination, &key, &payload)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
+			return err
+		}
+		if current, err := holdForestReadTx(ctx, tx, tenantID, jobID, destination, key); err != nil || !current {
 			return err
 		}
 		if destination == "agent.upgrade" {
@@ -810,6 +878,9 @@ func (s *Store) RedeemAgentJobCredential(
 				return err
 			}
 		}
+		if current, err := holdForestReadTx(ctx, tx, tenantID, jobID, expected.Destination, expected.IdempotencyKey); err != nil || !current {
+			return err
+		}
 		scanErr := tx.QueryRow(ctx,
 			`WITH held AS (
 			        SELECT o.id, o.claim_attempts, o.claim_expires_at
@@ -989,8 +1060,12 @@ func (s *Store) GetAgentJobForRedemption(
 			return scanErr
 		}
 		out.ID = jobID
-		found = true
-		return nil
+		var err error
+		found, err = holdForestReadTx(ctx, tx, tenantID, jobID, out.Destination, out.IdempotencyKey)
+		if !found {
+			out = AgentJobForRedemption{}
+		}
+		return err
 	})
 	return out, found, err
 }

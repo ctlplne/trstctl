@@ -89,7 +89,7 @@ TOOL_WORDS = {
     "managed_key": "byok", "report_schedule": "audit_compliance", "audit_anchor": "audit_compliance",
     "managed_offering_tenant": "provider_plane", "saml": "enterprise_sso", "scim": "enterprise_sso",
     "ldap": "enterprise_sso", "enterprise_support": "ha_support", "recording_search": "pam_recording_search",
-    "search_access_recording": "pam_recording_search", "estate": "estate_cbom", "cmdb_sync": "cmdb_sync",
+    "search_access_recording": "pam_recording_search",
     "pam_case": "pam_cases", "access_campaign": "access_campaigns", "policy_release": "policy_fleet",
     "policy_rollout": "policy_fleet", "policy_site": "policy_fleet", "policy_center": "policy_fleet",
 }
@@ -112,9 +112,8 @@ SIGNER_FLAGS = (
 PAID_EVENTS = {
     "managed_key.": "byok", "compliance.report": "audit_compliance", "audit.anchored": "audit_compliance",
     "federation.": "ha_support", "provider.tenant": "provider_plane", "scim.": "enterprise_sso",
-    "estate.": "estate_cbom", "cmdb_sync.": "cmdb_sync", "pam.case.": "pam_cases",
+    "pam.case.": "pam_cases",
     "access_campaign.": "access_campaigns", "policy_fleet.": "policy_fleet",
-    "adcs.forest.": "adcs_forests", "adcs.program.": "adcs_forests",
     "appliance_hsm.": "appliance_hsm",
 }
 
@@ -284,8 +283,8 @@ def ee_only_routes() -> list[str]:
 
 # The feature behind each refusal that internal/api declares.
 REFUSALS = {
-    "ADCSForestsUnlicensed": "adcs_forests", "ApplianceHSMUnlicensed": "appliance_hsm",
-    "AccessCampaignsUnlicensed": "access_campaigns", "CMDBSyncUnlicensed": "cmdb_sync", "EstateUnlicensed": "estate_cbom",
+    "ApplianceHSMUnlicensed": "appliance_hsm",
+    "AccessCampaignsUnlicensed": "access_campaigns",
     "PAMCasesUnlicensed": "pam_cases", "PAMRecordingSearchUnlicensed": "pam_recording_search",
     "PolicyFleetUnlicensed": "policy_fleet",
 }

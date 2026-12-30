@@ -700,7 +700,7 @@ func (s *Store) withTenantTxOptions(ctx context.Context, tenantID string, option
 				return fmt.Errorf("store: set tenant search_path: %w", err)
 			}
 		}
-		if _, err := tx.Exec(ctx, "SELECT set_config('trstctl.tenant_id', $1, true)", tenantID); err != nil {
+		if _, err := tx.Exec(ctx, "SELECT set_config('trstctl.tenant_id', $1, true), "+scheduleProtocolSetting, tenantID); err != nil {
 			return fmt.Errorf("store: set tenant: %w", err)
 		}
 	}

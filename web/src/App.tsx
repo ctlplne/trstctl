@@ -45,6 +45,9 @@ const Assistant = lazyPage(() => import("@/pages/Assistant"), "Assistant");
 const Profiles = lazyPage(() => import("@/pages/Profiles"), "Profiles");
 const Audit = lazyPage(() => import("@/pages/Audit"), "Audit");
 const Graph = lazyPage(() => import("@/pages/Graph"), "Graph");
+const AdcsForests = lazyPage(() => import("@/pages/AdcsForests"), "AdcsForests");
+const CmdbSync = lazyPage(() => import("@/pages/CmdbSync"), "CmdbSync");
+const Estate = lazyPage(() => import("@/pages/Estate"), "Estate");
 const Migration = lazyPage(() => import("@/pages/Migration"), "Migration");
 const AdminAccess = lazyPage(() => import("@/pages/AdminAccess"), "AdminAccess");
 const PrivilegedAccess = lazyPage(() => import("@/pages/AdminAccess"), "PrivilegedAccess");
@@ -200,6 +203,9 @@ export function AppRoutes() {
           <Route path="notifications" element={<Notifications />} />
           <Route path="posture" element={<Posture />} />
           <Route path="graph" element={<Graph />} />
+          <Route path="adcs-forests" element={<AdcsForests />} />
+          <Route path="cmdb-sync" element={<CmdbSync />} />
+          <Route path="estate" element={<Estate />} />
           <Route path="migration" element={<Migration />} />
           <Route path="audit" element={<Audit />} />
           <Route path="privacy" element={<Privacy />} />

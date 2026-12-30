@@ -75,7 +75,7 @@ func TestEveryReaderOfARequestBodyRefusesASecondField(t *testing.T) {
 		"../../ee/provider/uncertain_deliveries.go":   once, // behind serveIdempotentMutation
 		"../../ee/provider/scim.go":                   once,
 		"../../ee/enterpriseauth/scim_handler.go":     once,
-		"../../ee/estate/api.go":                      once,
+		"../estate/api.go":                            once,
 		"../api/access.go":                            once,    // only asks whether there is a body for decodeJSON
 		"../api/agents.go":                            once,    // the same
 		"../api/migration.go":                         once,    // the same
@@ -101,7 +101,7 @@ func TestEveryReaderOfARequestBodyRefusesASecondField(t *testing.T) {
 		t.Log("a copy without ee/: the paid readers are not checked here")
 	}
 	reads := regexp.MustCompile(`\br\.Body\b`)
-	for _, pattern := range []string{"../api/*.go", "../server/*.go", "../protocols/*/*.go", "../../ee/*/*.go"} {
+	for _, pattern := range []string{"../api/*.go", "../server/*.go", "../protocols/*/*.go", "../estate/*.go", "../cmdbsync/*.go", "../adcsforests/*.go", "../../ee/*/*.go"} {
 		files, err := filepath.Glob(pattern)
 		if err != nil {
 			t.Fatal(err)

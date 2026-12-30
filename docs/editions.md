@@ -39,7 +39,7 @@ Which code each paid feature has is on [what a license covers](paid-features.md)
 
 <!-- edition-ledger:begin editions-rights -->
 - **Free.** Run the core in production for your organization, its affiliates, and its employees and staff contractors: the Business Source License's Additional Use Grant permits it, no signed license is needed, and deployments are unmetered. A provider may do one-off setup work in a customer's own deployment; running trstctl for others as a hosted or managed service needs a Provider license. Keep the trstctl name and attribution visible. Each release becomes MPL-2.0 four years after it is published.
-- **Enterprise.** Adds FIPS artifact posture, HA support, BYOK, governance, tenant SAML/LDAP/SCIM (Enterprise SSO), audit anchoring, retention and compliance packaging, search across session recordings, one CBOM across several installations, continuous ServiceNow configuration database sync, cases for privileged access, recurring access reviews, central policy for several installations, migration across several Active Directory forests and Keys in an appliance's HSM, activated by an offline Ed25519-signed license. You self-host; the license covers 1 production + 3 signed non-production deployment slots.
+- **Enterprise.** Adds FIPS artifact posture, HA support, BYOK, governance, tenant SAML/LDAP/SCIM (Enterprise SSO), audit anchoring, retention and compliance packaging, search across session recordings, cases for privileged access, recurring access reviews, central policy for several installations and Keys in an appliance's HSM, activated by an offline Ed25519-signed license. You self-host; the license covers 1 production + 3 signed non-production deployment slots.
 - **Provider / MSP.** Everything in Enterprise, plus Provider plane, metering, white label and siloed isolation, and the rights to operate as a managed service and resell for your customers. The license covers 1 production + 3 signed non-production deployment slots per Provider control plane.
 - **In every edition.** PCAS, AGID, XREC, VDEC and PQC attach in every build and take no license gate; multi-tenancy, the crypto boundary, audit and export, and the offline license verifier stay in the core. FIPS is artifact-gated (make fips-build), never a runtime license gate.
 <!-- edition-ledger:end editions-rights -->
@@ -53,7 +53,10 @@ None of the following needs a license, in any edition:
 - The KMIP server.
 - OIDC sign-in for people and workloads.
 - All reporting about the cryptography of one installation, the CBOM included.
+- One consolidated CBOM across several installations.
 - AD CS discovery, template modernization and migration inside one forest.
+- AD CS migration across multiple Active Directory forests.
+- Continuous ServiceNow CMDB reconciliation.
 - Every connector for an organization's own systems.
 - Opening, replaying, verifying, exporting and holding session recordings.
 - Upgrading a fleet of agents.
@@ -64,6 +67,11 @@ None of the following needs a license, in any edition:
 - Tenant isolation and the offline license verifier.
 <!-- edition-ledger:end editions-free -->
 
+- **Who can start recurring work?** An authorized operator enables collection
+  separately for each [installation sharing its CBOM](features/several-installations.md)
+  or [AD CS forest](features/adcs-forest-migration.md). Continuous
+  [ServiceNow CMDB writes](features/servicenow-sync.md) require a preview,
+  a reason and an independent reviewer.
 - **Free rights never shrink.** A published version keeps the use grant it was
   published with. That grant can be widened later, and it will not be narrowed or
   withdrawn for a version already published.
@@ -186,7 +194,7 @@ and license** after the restart for `active` and the expected deployment ID.
 | Tenant isolation | PostgreSQL RLS and event spine | Included | Included; shared multi-tenant control plane is the normal shape |
 | Patent-pending families and PQC | Included: PCAS, agent delegation, reconciliation, VDEC, and post-quantum cryptography attach in every build | Included | Included |
 | Remediation | Incident response and guided remediation, subject to authorization and configured targets | Included | Included |
-| Enterprise features | Not included | FIPS artifact posture, HA support, BYOK, governance, tenant SAML/LDAP/SCIM (Enterprise SSO), audit anchoring, retention and compliance packaging, search across session recordings, one CBOM across several installations, continuous ServiceNow configuration database sync, cases for privileged access, recurring access reviews, central policy for several installations, migration across several Active Directory forests and Keys in an appliance's HSM | All Enterprise features |
+| Enterprise features | Not included | FIPS artifact posture, HA support, BYOK, governance, tenant SAML/LDAP/SCIM (Enterprise SSO), audit anchoring, retention and compliance packaging, search across session recordings, cases for privileged access, recurring access reviews, central policy for several installations and Keys in an appliance's HSM | All Enterprise features |
 | Provider operations | Not included | Not included | Provider plane, metering, white label and siloed isolation |
 | Product motion and commercial `ee/` rights | Self-hosted core under BUSL-1.1 | Self-hosted commercial feature set | Self-host, managed service, and resale of the commercial feature set |
 | Deployment flexibility | Customer operated | Customer operated | Shared control plane or dedicated customer deployments |
@@ -349,11 +357,8 @@ of runtime licensed features.
 | `audit_compliance` | Enterprise | Audit timestamp anchoring, retention, and compliance packaging. Plain signed history export stays core. |
 | `pam_recording_search` | Enterprise | Search across session recordings. Opening, replaying, verifying, exporting and holding a recording stay core. |
 | `pam_cases` | Enterprise | [Cases for privileged access](features/privileged-access-cases.md). Opening, replaying, verifying, exporting and holding a recording stay core, and so does verifying a saved case export. |
-| `estate_cbom` | Enterprise | [One CBOM across several installations](features/several-installations.md). The CBOM of one installation stays core, and so does verifying a saved evidence package. |
-| `cmdb_sync` | Enterprise | [Continuous ServiceNow configuration database sync](features/servicenow-sync.md). The certificate export and the reading of owners stay core. |
 | `access_campaigns` | Enterprise | [Recurring access reviews](features/recurring-access-reviews.md). A review that you start yourself stays core, and so does verifying a saved review result. |
 | `policy_fleet` | Enterprise | [Central policy for several installations](features/central-policy.md). Change sets, their preview and approval inside one installation stay core. |
-| `adcs_forests` | Enterprise | [Migration across several Active Directory forests](features/adcs-forest-migration.md). Discovery, template modernization and migration inside one forest stay core, and so does verifying a saved evidence package. |
 | `appliance_hsm` | Enterprise | [Keys in an appliance's HSM](features/bigip-hsm-keys.md): a BIG-IP's HSM makes the new key of a renewal. Refusing to replace a key in an HSM with a software key stays core. |
 | `provider_plane` | Provider | Managed-provider control plane features, gated by per-customer delegation (see below). |
 | `metering` | Provider | Provider usage metering, durable per-customer, pullable as invoice evidence (see below). |

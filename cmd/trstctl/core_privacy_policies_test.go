@@ -5,6 +5,10 @@ package main
 import (
 	"testing"
 
+	"trstctl.com/trstctl/internal/adcsforests"
+	"trstctl.com/trstctl/internal/cmdbsync"
+	"trstctl.com/trstctl/internal/estate"
+
 	"trstctl.com/trstctl/internal/agentid/delegation"
 	agidrevoke "trstctl.com/trstctl/internal/agentid/revoke"
 	"trstctl.com/trstctl/internal/decommission/depstate"
@@ -26,6 +30,43 @@ import (
 func coreFamilyPrivacyCoordinates() []events.ProductionPrivacyEventSchema {
 	const rollback = "licensed_crypto.migration.tls_posture.rollback_requested"
 	out := []events.ProductionPrivacyEventSchema{
+		{EventType: estate.EventShareAllowed, SchemaVersion: 1},
+		{EventType: estate.EventShareEnded, SchemaVersion: 1},
+		{EventType: estate.EventShareFetched, SchemaVersion: 1},
+		{EventType: estate.EventShareConfirmed, SchemaVersion: 1},
+		{EventType: estate.EventInstallationRegistered, SchemaVersion: 1},
+		{EventType: estate.EventInstallationRemoved, SchemaVersion: 1},
+		{EventType: estate.EventCollectRequested, SchemaVersion: 1},
+		{EventType: estate.EventInstallationScheduleSet, SchemaVersion: 1},
+		{EventType: estate.EventCollectOnceRequested, SchemaVersion: 1},
+		{EventType: estate.EventCollectStarted, SchemaVersion: 1},
+		{EventType: estate.EventCollectFailed, SchemaVersion: 1},
+		{EventType: estate.EventImportStarted, SchemaVersion: 1},
+		{EventType: estate.EventImportChunk, SchemaVersion: 1},
+		{EventType: estate.EventImportCompleted, SchemaVersion: 1},
+		{EventType: estate.EventConflictDecided, SchemaVersion: 1},
+		{EventType: estate.EventViewerSet, SchemaVersion: 1},
+		{EventType: adcsforests.EventForestSaved, SchemaVersion: 1},
+		{EventType: adcsforests.EventForestRemoved, SchemaVersion: 1},
+		{EventType: adcsforests.EventReadQueued, SchemaVersion: 1},
+		{EventType: adcsforests.EventScheduleSet, SchemaVersion: 1},
+		{EventType: adcsforests.EventReadAuthorized, SchemaVersion: 1},
+		{EventType: adcsforests.EventReadPage, SchemaVersion: 1},
+		{EventType: adcsforests.EventProgramSaved, SchemaVersion: 1},
+		{EventType: adcsforests.EventProgramRemoved, SchemaVersion: 1},
+		{EventType: adcsforests.EventGroupDecided, SchemaVersion: 1},
+		{EventType: adcsforests.EventGroupStarting, SchemaVersion: 1},
+		{EventType: adcsforests.EventGroupOutcome, SchemaVersion: 1},
+		{EventType: adcsforests.EventExceptionAccepted, SchemaVersion: 1},
+		{EventType: adcsforests.EventAuthorityRetired, SchemaVersion: 1},
+		{EventType: cmdbsync.EventInstanceSaved, SchemaVersion: 1},
+		{EventType: cmdbsync.EventInstancePreviewed, SchemaVersion: 1},
+		{EventType: cmdbsync.EventInstanceEnabled, SchemaVersion: 1},
+		{EventType: cmdbsync.EventInstanceDisabled, SchemaVersion: 1},
+		{EventType: cmdbsync.EventInstanceRemoved, SchemaVersion: 1},
+		{EventType: cmdbsync.EventInstanceState, SchemaVersion: 1},
+		{EventType: cmdbsync.EventCreateAttempted, SchemaVersion: 1},
+		{EventType: cmdbsync.EventItemRecorded, SchemaVersion: 1},
 		{EventType: pqcmigration.EventTLSFindingPrepared, SchemaVersion: 1},
 		{EventType: pqcmigration.EventTLSFindingCompleted, SchemaVersion: 1},
 		{EventType: pqcmigration.EventTLSFindingRollbackCompleted, SchemaVersion: 1},

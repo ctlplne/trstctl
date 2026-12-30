@@ -167,6 +167,12 @@ func TestADCSDatabaseReportMustMatchTheQueuedRead(t *testing.T) {
 		"rows off":          func(r *relay.ADCSDatabaseReport) { r.RowsRead = 3 },
 		"negative":          func(r *relay.ADCSDatabaseReport) { r.Summary.Pending, r.Summary.Issued = -1, 4 },
 		"unparsed > issued": func(r *relay.ADCSDatabaseReport) { r.Summary.Unparsed = 3 },
+		"wrapped total": func(r *relay.ADCSDatabaseReport) {
+			// These positive counts wrap to zero when added as machine ints.
+			largest := int(^uint(0) >> 1)
+			r.Summary = adcsdb.DBSummary{Issued: largest, Failed: largest, Revoked: 2}
+			r.RowsRead, r.RowsRejected = 0, 0
+		},
 	} {
 		bad := good
 		mutate(&bad)
@@ -246,10 +252,12 @@ for a in "$@"; do
   prev="$a"
 done
 if [ "$cols" = "RequestID" ]; then
+  if [ -f "$(dirname "$0")/ids.csv" ]; then cat "$(dirname "$0")/ids.csv"; exit; fi
   awk 'NR==1 { print "\"Issued Request ID\""; next } { split($0, f, "\",\""); id=f[1]; gsub(/"/, "", id); print "\"" id "\"" }' '` + data + `'
   exit 0
 fi
 if [ -n "$restrict" ]; then
+  if [ -f "$(dirname "$0")/page.csv" ]; then cat "$(dirname "$0")/page.csv"; exit; fi
   lo=$(echo "$restrict" | sed -n 's/^RequestID>\([0-9]*\),RequestID<=\([0-9]*\)$/\1/p')
   hi=$(echo "$restrict" | sed -n 's/^RequestID>\([0-9]*\),RequestID<=\([0-9]*\)$/\2/p')
   awk -v lo="$lo" -v hi="$hi" 'NR==1 { print; next } { split($0, f, "\",\""); id=f[1]; gsub(/"/, "", id); if (id ~ /^[0-9]+$/ && id+0 > lo+0 && id+0 <= hi+0) print }' '` + data + `'
@@ -375,6 +383,114 @@ func TestRelayADCSDatabaseReadChecksTheEgressPolicyA229L1(t *testing.T) {
 			if !tc.ran && (len(ch.reports) != 1 || ch.reports[0].outcome != transport.JobOutcomeFailed ||
 				!strings.Contains(ch.reports[0].detail, tc.detail)) {
 				t.Fatalf("reports = %+v", ch.reports)
+			}
+		})
+	}
+}
+
+// databaseObservation drives the actual relay job and checks the wire result.
+// The mock certutil controls only the bytes printed on the process's stdout.
+func databaseObservation(t *testing.T, script string, wantOK bool) relay.ADCSDatabaseReport {
+	t.Helper()
+	useCertutil(t, script)
+	const ca = `ca01.corp.example\CORP-CA`
+	ch := &fakeChannel{jobs: []relay.Job{adcsDatabaseJob(t, ca)}}
+	executed, err := relay.RunOnce(t.Context(), ch, nil, 1, 60)
+	if err != nil || len(ch.reports) != 1 {
+		t.Fatalf("relay reports: %+v %v", ch.reports, err)
+	}
+	got := ch.reports[0]
+	if !wantOK {
+		if got.outcome != transport.JobOutcomeFailed || executed != 0 || !strings.Contains(got.detail, "certutil could not read") {
+			t.Fatalf("an unreliable read produced a result: %+v", got)
+		}
+		return relay.ADCSDatabaseReport{}
+	}
+	if got.outcome != transport.JobOutcomeExecuted || executed != 1 {
+		t.Fatalf("valid read failed: %+v", got)
+	}
+	var r relay.ADCSDatabaseReport
+	if err := json.Unmarshal([]byte(got.detail), &r); err != nil {
+		t.Fatal(err)
+	}
+	if err := relay.ValidateADCSDatabaseReport(relay.ADCSDatabaseIntent{CAConfig: ca}, r); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestRelayADCSDatabaseMatchesPageToSelectedRequests(t *testing.T) {
+	const header = "RequestID,Request.Disposition\n"
+	const listed = "Issued Request ID\n3\n1\n7\n"
+	const page = header + "7,9\n1,99\n3,30\n"
+	for _, tc := range []struct {
+		name, ids, rows string
+		ok              bool
+		rejected        int
+	}{
+		{"reordered", listed, page, true, 0},
+		{"missing id counted", listed + "EMPTY\n", page, true, 1},
+		{"missing detail", listed, header + "1,99\n3,30\n", false, 0},
+		{"duplicate detail", listed, header + "3,30\n1,99\n3,30\n", false, 0},
+		{"wrong set same length", listed, header + "1,99\n2,30\n3,30\n", false, 0},
+		{"wrong range", listed, header + "1,99\n3,30\n8,9\n", false, 0},
+		{"extra row", listed, page + "8,30\n", false, 0},
+		{"malformed detail", listed, header + "1,99\n3,30\n7bad,9\n", false, 0},
+		{"missing detail id", listed, header + "1,99\n3,30\nEMPTY,9\n", false, 0},
+		{"duplicate selection", listed + "3\n", page, false, 0},
+		{"malformed selection", "RequestID\n1\n3\n7bad\n", page, false, 0},
+		{"empty selection after oversized view", "RequestID\n", header, false, 0},
+		{"failed command as header", "CertUtil: -view command FAILED\n", header, false, 0},
+		{"unknown id column", "Number\n3\n1\n7\n", page, false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// A large full view forces the two-step read. The ID and detail
+			// replies are independent so a wrong set cannot confirm itself.
+			script, _ := certutilPagingStandIn(t, header+strings.Repeat("1,30\n", 50))
+			for file, data := range map[string]string{"ids.csv": tc.ids, "page.csv": tc.rows} {
+				if err := os.WriteFile(filepath.Join(filepath.Dir(script), file), []byte(data), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			restore := relay.SetCertutilPagingForTest(128, 10)
+			defer restore()
+			r := databaseObservation(t, script, tc.ok)
+			if tc.ok && (r.RowsRead != 3+tc.rejected || r.RowsRejected != tc.rejected || r.Summary.Unknown != 1 ||
+				r.Summary.Pending != 1 || len(r.Pending) != 1 || r.Pending[0].RequestID != 7) {
+				t.Fatalf("incomplete summary: %+v", r)
+			}
+		})
+	}
+}
+
+func TestRelayADCSDatabaseNeedsRecognizableCompleteCSV(t *testing.T) {
+	const h = "Request ID,Disposition\n"
+	for _, tc := range []struct {
+		name, text string
+		ok         bool
+		count      int
+	}{
+		{"empty database", h, true, 0},
+		{"BOM and quoted header", "\ufeff\"Issued Request ID\",\"Request Disposition\"\r\n\"9\",\"9 -- Pending\"\r\n", true, 1},
+		{"reordered columns", "Disposition,RequestId,Extra\n9,9,\"a,b\"\n", true, 1},
+		{"no data", "", false, 0},
+		{"diagnostic only", "CertUtil: -view command FAILED\n", false, 0},
+		{"unrecognized id", "Number,Disposition\n", false, 0},
+		{"no disposition header", "RequestID\n", false, 0},
+		{"duplicate id header", "RequestID,Request ID,Disposition\n1,2,9\n", false, 0},
+		{"duplicate disposition header", "Request ID,Disposition,Request.Disposition\n1,9,20\n", false, 0},
+		{"duplicate id", h + "1,20\n1,9\n", false, 0},
+		{"bad id", h + "7bad,9\n", false, 0},
+		{"nonpositive id", h + "0,9\n", false, 0},
+		{"short record", h + "1\n", false, 0},
+		{"long record", h + "1,20,9\n", false, 0},
+		{"unterminated quote", h + "1,\"20\n2,9\n", false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			script, _ := certutilStandIn(t, tc.text, 0)
+			got := databaseObservation(t, script, tc.ok)
+			if tc.ok && (got.RowsRead != tc.count || got.Summary.Pending != tc.count || got.RowsRejected != 0) {
+				t.Fatalf("incorrect pending summary: %+v", got)
 			}
 		})
 	}

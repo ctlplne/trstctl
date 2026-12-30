@@ -12,10 +12,7 @@ import (
 
 	enterprise "trstctl.com/trstctl/ee"
 	"trstctl.com/trstctl/ee/accessreviews"
-	"trstctl.com/trstctl/ee/adcsforests"
 	"trstctl.com/trstctl/ee/appliancehsm"
-	"trstctl.com/trstctl/ee/cmdbsync"
-	"trstctl.com/trstctl/ee/estate"
 	"trstctl.com/trstctl/ee/governance/misuse"
 	"trstctl.com/trstctl/ee/pamcases"
 	"trstctl.com/trstctl/ee/policyfleet"
@@ -156,13 +153,6 @@ func fullBinaryProducerPrivacyCoordinates() []events.ProductionPrivacyEventSchem
 		{EventType: misuse.EventPolicySet, SchemaVersion: 1},
 		{EventType: misuse.EventIncidentOpened, SchemaVersion: 1},
 		{EventType: misuse.EventIncidentClosed, SchemaVersion: 1},
-		{EventType: cmdbsync.EventInstanceSaved, SchemaVersion: 1},
-		{EventType: cmdbsync.EventInstancePreviewed, SchemaVersion: 1},
-		{EventType: cmdbsync.EventInstanceEnabled, SchemaVersion: 1},
-		{EventType: cmdbsync.EventInstanceDisabled, SchemaVersion: 1},
-		{EventType: cmdbsync.EventInstanceRemoved, SchemaVersion: 1},
-		{EventType: cmdbsync.EventInstanceState, SchemaVersion: 1},
-		{EventType: cmdbsync.EventItemRecorded, SchemaVersion: 1},
 		{EventType: policyfleet.EventReleaseDrafted, SchemaVersion: 1},
 		{EventType: policyfleet.EventReleasePublished, SchemaVersion: 1},
 		{EventType: policyfleet.EventSiteEnrolled, SchemaVersion: 1},
@@ -195,30 +185,6 @@ func fullBinaryProducerPrivacyCoordinates() []events.ProductionPrivacyEventSchem
 		{EventType: appliancehsm.EventJobReported, SchemaVersion: 1},
 		{EventType: appliancehsm.EventRemovalQueued, SchemaVersion: 1},
 		{EventType: appliancehsm.EventRemovalMarked, SchemaVersion: 1},
-		{EventType: adcsforests.EventForestSaved, SchemaVersion: 1},
-		{EventType: adcsforests.EventForestRemoved, SchemaVersion: 1},
-		{EventType: adcsforests.EventReadQueued, SchemaVersion: 1},
-		{EventType: adcsforests.EventReadPage, SchemaVersion: 1},
-		{EventType: adcsforests.EventProgramSaved, SchemaVersion: 1},
-		{EventType: adcsforests.EventProgramRemoved, SchemaVersion: 1},
-		{EventType: adcsforests.EventGroupDecided, SchemaVersion: 1},
-		{EventType: adcsforests.EventGroupStarting, SchemaVersion: 1},
-		{EventType: adcsforests.EventGroupOutcome, SchemaVersion: 1},
-		{EventType: adcsforests.EventExceptionAccepted, SchemaVersion: 1},
-		{EventType: adcsforests.EventAuthorityRetired, SchemaVersion: 1},
-		{EventType: estate.EventShareAllowed, SchemaVersion: 1},
-		{EventType: estate.EventShareEnded, SchemaVersion: 1},
-		{EventType: estate.EventShareFetched, SchemaVersion: 1},
-		{EventType: estate.EventShareConfirmed, SchemaVersion: 1},
-		{EventType: estate.EventInstallationRegistered, SchemaVersion: 1},
-		{EventType: estate.EventInstallationRemoved, SchemaVersion: 1},
-		{EventType: estate.EventCollectRequested, SchemaVersion: 1},
-		{EventType: estate.EventCollectFailed, SchemaVersion: 1},
-		{EventType: estate.EventImportStarted, SchemaVersion: 1},
-		{EventType: estate.EventImportChunk, SchemaVersion: 1},
-		{EventType: estate.EventImportCompleted, SchemaVersion: 1},
-		{EventType: estate.EventConflictDecided, SchemaVersion: 1},
-		{EventType: estate.EventViewerSet, SchemaVersion: 1},
 		{EventType: pamcases.EventOpened, SchemaVersion: 1},
 		{EventType: pamcases.EventPersonSet, SchemaVersion: 1},
 		{EventType: pamcases.EventSessionLinked, SchemaVersion: 1},

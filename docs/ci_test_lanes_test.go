@@ -439,6 +439,8 @@ func TestEditionsGateTestsThePackagesTheTagChanges(t *testing.T) {
 	makefile := read(t, "../Makefile")
 	for _, want := range []string{
 		"editions-gate: editions-gate-build editions-gate-tests",
+		"$(GO) build -tags trstctl_core -o /dev/null ./cmd/trstctl\n",
+		"for pkg in succession agentid reconcile decommission pqc estate adcsforests cmdbsync; do",
 		"git ls-files -z '*.go' | xargs -0 grep -l -E '^//go:build .*trstctl_core'",
 		"the editions gate tests nothing\"; exit 1;",
 		"$(GO) test -tags trstctl_core -count=1 $$pkgs",

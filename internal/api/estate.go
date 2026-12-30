@@ -9,21 +9,14 @@ import (
 	"trstctl.com/trstctl/internal/authz"
 )
 
-// One picture of the cryptography of several installations is an Enterprise
-// feature. Core keeps the routes, their contract and the refusal; the work is
-// attached from outside and stays nil without a license. The CBOM of one
-// installation is free and needs nothing here.
-
-// EstateUnlicensed is what every way into the feature answers when no license
-// attached it.
-const EstateUnlicensed = "One CBOM across several installations needs an Enterprise license. The CBOM of this installation stays free."
+const EstateUnavailable = "The consolidated inventory service is unavailable."
 
 // EstateService answers the routes of the feature. op is the route's operation ID.
 type EstateService interface {
 	ServeEstate(a *API, op string, w http.ResponseWriter, r *http.Request)
 }
 
-// WithEstate attaches the licensed service.
+// WithEstate attaches the Core service.
 func WithEstate(svc EstateService) Option {
 	return func(c *config) { c.estate = svc }
 }
@@ -31,7 +24,7 @@ func WithEstate(svc EstateService) Option {
 func (a *API) estateHandler(op string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if a.estate == nil {
-			a.writeProblem(w, problem.New(http.StatusForbidden, EstateUnlicensed))
+			a.writeProblem(w, problem.New(http.StatusServiceUnavailable, EstateUnavailable))
 			return
 		}
 		a.estate.ServeEstate(a, op, w, r)
@@ -73,6 +66,7 @@ func (a *API) estateRoutes() []route {
 		change("POST", "/installations", "registerEstateInstallation", "Register an installation from the card it made, to collect over the network or by file", "EstateInstallationRequest", "EstateInstallation", "201", nil),
 		change("DELETE", "/installations/{id}", "removeEstateInstallation", "Remove an installation and what it sent", "", "EstateInstallation", "200", id),
 		change("POST", "/installations/{id}/import", "importEstateBundle", "Take a carried export of a registered installation and read it in the background", "EstateBundle", "EstateImport", "202", id),
+		change("POST", "/installations/{id}/schedule", "setEstateInstallationSchedule", "Start or stop recurring network collection from this installation", "EstateInstallationScheduleRequest", "EstateInstallation", "200", id),
 		change("POST", "/installations/{id}/collect", "collectEstateInstallation", "Collect from an installation now", "", "EstateInstallation", "202", id),
 		read("/picture", "getEstatePicture", "Counts of the estate by algorithm, issuer, owner, application, business unit or migration readiness", "EstatePicture",
 			param{name: "view", typ: "string", desc: "algorithm (default), issuer, owner, application, business_unit or readiness"}, riskOnly),

@@ -5,17 +5,19 @@
 This runbook is for the evaluation that the installer's `--compose` option starts. A
 Helm installation follows the [chart runbook](upgrade-rollback.md).
 
-The steps are the same from 0.7.5 and from any later release. You fetch the new
-release's Compose file first, and the new file makes the backup, because the file of
-0.7.5 has no `backup` service. Your running stack is not touched until you swap the
-files.
+**Plan downtime before [moving scheduled jobs into Core](../migrations.md#moving-scheduled-jobs-into-core).**
+This includes idle CBOM, AD CS and ServiceNow installations. Stop the old
+workers before the final backup. Going back requires a compatible restore
+in a separate project. Verify that path before changing the running stack.
 
-Sign-ins, certificates, keys and enrolled agents survive both directions. An agent
-keeps its connection to a newer or older control plane, so you can update agents
-later. Agents of 0.7.5 or earlier are the exception: update them within
+Fetch the new release's Compose file first. Its backup service also covers
+0.7.5, whose file has no `backup` or `restore` service.
+
+For ordinary host agents, you can update later. Keep affected relays
+isolated until you review their outstanding work and versions.
+Update agents of 0.7.5 or earlier within
 [90 days of the installation's first start](../operations.md#the-certificates-trstctl-signs-for-itself).
-The console is unavailable for less than a minute while containers restart. The
-backup and the check before it take a few minutes and stop nothing.
+Allow time for the backup, checks, restart and review before reconnecting.
 
 Run these commands in Bash, in the directory that holds the stack. You need your
 [backup key](compose-backup-restore.md#make-the-backup-key-once), and
@@ -50,6 +52,15 @@ Go on only when the last command ends without an error and `compose.new.yaml` ex
 
 ## Back up
 
+When crossing the scheduled job change, first block external activity,
+drain or revoke claims, isolate affected relays and quarantine import files.
+Stop the old control plane with `docker compose stop trstctl`. Stop any
+separate workers and replicas too. Prevent automatic restarts. Leave PostgreSQL,
+NATS and the signer available to the backup service. Protect a copy of
+`.env`, the exact images, every Compose file in order and any external
+settings. If you set `TRSTCTL_BACKUP_DIR`, substitute that directory
+for `backups/` below.
+
 ```bash
 mkdir -p backups
 docker compose -f compose.new.yaml run --rm -T --no-deps backup < /safe/place/backup.key
@@ -68,7 +79,9 @@ restore. The signing keys in it are encrypted with your backup key. The event hi
 so keep the folder as private as the keys, and delete it once you no longer want to
 go back. A backup that you take after the upgrade encrypts them too.
 
-Copy the folder, and your key, somewhere else before you go on. The
+Confirm `backup_name` exactly matches the name printed by the successful
+backup service. Stop if the backup failed or the names differ. Copy the
+folder and key off the host and keep them separately. The
 [backup and restore runbook](compose-backup-restore.md) says what a backup holds.
 
 ## Check the backup and ask what would change
@@ -84,14 +97,18 @@ Continue only when it says `upgrade preflight: ready` and `backup: verified`. A 
 that holds no complete backup, or one that cannot be restored, is a blocker, `backup_unusable`. Note the `rollback:`
 line:
 
-- `redeploy_previous_binary` or `none`: you go back by starting the previous file again.
-- `restore_backup`: going back also restores the backup you just took.
+- `restore_backup` or crossing the scheduled job change requires a restore
+  **before** any older worker starts.
+- `redeploy_previous_binary` allows a file swap only for compatible workers,
+  events and data. A later `none` cannot change the original decision.
 
 ## Rehearse first
 
 To look at the upgraded data before your stack changes,
 [rehearse on a copy](../disaster-recovery.md#compose-stack): a second project that
-restores this backup with the new release and reaches nobody.
+restores this backup with the new release and reaches nobody. Separately
+rehearse the [rollback](#roll-back) with the previous compatible restore
+version. Keep the two projects and their storage separate.
 
 ## Upgrade
 
@@ -115,6 +132,8 @@ docker compose exec -T trstctl /usr/local/bin/trstctl --ready-check && echo read
 ```
 
 If the stack does not become ready, `docker compose logs trstctl` says why.
+Review schedules, pending files, relay reads and CMDB approvals before
+reconnecting affected agents or allowing external actions.
 
 ## Update the agents
 
@@ -125,13 +144,38 @@ for an agent of 0.7.5 or earlier: it cannot finish a renewal that was interrupte
 
 ## Roll back
 
-First stop the newer release and check that it completed the read model:
+Block external work again and isolate relays. Stop all newer replicas
+and workers. For the Compose service, check its final log as well:
 
 ```bash
 docker compose stop trstctl
 docker compose logs trstctl | grep 'read model'
 ```
 
+### When a restore is required
+
+For `restore_backup` or a return across the scheduled job change,
+**never start the previous file against these volumes**. Follow
+[Recover scheduled jobs](../disaster-recovery.md#recover-scheduled-jobs)
+to reconcile later writes, including uncertain ServiceNow creates.
+
+Keep the original project intact. In an isolated, empty project with
+distinct volumes, select the verified pre-upgrade `backup_name`. Use
+the [Compose restore steps](compose-backup-restore.md#restore) with
+the compatible previous file and image proven in rehearsal. Supply the
+saved settings and overrides without reusing the original project name
+or storage. Keep jobs disconnected through the post-restore checks.
+
+The restore service applies its image's migrations. Do not use the
+rejected release's service to prepare a database for an older image.
+0.7.5 lacks a Compose restore service. Its backup format alone cannot
+prove a path back. If you have no tested compatible recovery procedure,
+keep the stack isolated and repair the newer release. **Stop here.**
+
+### Only for a compatible file swap
+
+Use this path only when the original preflight and release compatibility
+allow it and you are staying on the same side of the scheduled job change.
 The last line must say `the read model is complete up to the last record of the event log`
 with `complete_through_record`. `trstctl --upgrade-preflight` of the newer release shows the
 same number. If it says that the read model did not reach the end, start the newer release
@@ -162,14 +206,5 @@ release, or restore the backup from before the upgrade. 0.7.5 may also refuse to
 person whose records the newer release added to; that erasure waits until the newer
 release runs again.
 
-If the previous release does not come up on this data, or the preflight said
-`restore_backup`, restore the backup into an empty project. This deletes the
-project's data, so copy the backup folder elsewhere first. Changes made after the
-backup are gone. The new release's file does the restore, because the file of
-0.7.5 has no `restore` service; the previous release then starts on the result:
-
-```bash
-docker compose down --volumes
-docker compose -f compose.rejected.yaml run --rm -T restore "$backup_name" < /safe/place/backup.key
-docker compose up --detach --wait --wait-timeout 300
-```
+If this compatible file swap fails, stop the previous release and follow
+[the restore procedure](#when-a-restore-is-required).

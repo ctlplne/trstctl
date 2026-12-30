@@ -268,7 +268,7 @@ func (a *API) reviewAlreadyAsked(ctx context.Context, tenantID string, principal
 func setApprovalRefusal(denial *gateError, code, what string, extra map[string]any) *apiError {
 	detail := denial.detail
 	if denial.approval != nil && !denial.approval.Disposition.Terminal() {
-		detail = what + " needs a second person. " + detail
+		detail = what + " needs approval. " + detail
 	}
 	refusal := errStatus(denial.status, detail)
 	refusal.ext = approvalRefusalExtension(code, denial.approval, extra)

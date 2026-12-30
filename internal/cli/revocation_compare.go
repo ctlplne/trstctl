@@ -472,8 +472,8 @@ func applyCRLRevocationBatch(ctx context.Context, client *http.Client, server, t
 		return 0, err
 	}
 	if status == http.StatusForbidden && approvalIsWaiting(resp) {
-		return 0, fmt.Errorf("%d certificates revoked as %s wait for a second person to approve%s. When they have, run the same command again: it sends the same request, and the approval counts",
-			len(ids), reason, approvalRequestSuffix(resp))
+		return 0, fmt.Errorf("%d certificates revoked as %s wait %s. After approval, run the same command again with the same request",
+			len(ids), reason, approvalWaitMessage(resp))
 	}
 	if status != http.StatusOK {
 		return 0, fmt.Errorf("status %d: %s", status, problemDetail(resp))
@@ -508,6 +508,17 @@ func applyCRLRevocationBatch(ctx context.Context, client *http.Client, server, t
 		}
 	}
 	return applied, errors.Join(refused...)
+}
+
+// This is display guidance only. The CLI never sends an approval itself.
+func approvalWaitMessage(body []byte) string {
+	var p struct {
+		MayApproveAlone bool `json:"may_approve_alone"`
+	}
+	if json.Unmarshal(body, &p) == nil && p.MayApproveAlone {
+		return "for approval" + approvalRequestSuffix(body) + ". Review the request and intent digest before approving with --single-operator=true"
+	}
+	return "for a second person to approve" + approvalRequestSuffix(body)
 }
 
 // approvalRequestSuffix names the approval request that a refusal waits for.
@@ -628,7 +639,7 @@ func revokeIdentity(ctx context.Context, client *http.Client, server, token, ten
 		return false, err
 	}
 	if status == http.StatusForbidden && approvalIsWaiting(body) {
-		return false, fmt.Errorf("its revocation waits for a second person to approve%s; when they have, run the same command again", approvalRequestSuffix(body))
+		return false, fmt.Errorf("its revocation waits %s. After approval, run the same command again", approvalWaitMessage(body))
 	}
 	if status != http.StatusOK {
 		return false, fmt.Errorf("status %d: %s", status, problemDetail(body))

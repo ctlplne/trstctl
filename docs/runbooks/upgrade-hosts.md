@@ -12,8 +12,10 @@ The commands use the folder and settings of the [failover rehearsal](failover-re
 computer. Replace the folders and the way that you start and stop a process with your own, for example
 `systemctl restart trstctl`.
 
-Zero downtime needs two replicas. With one replica, requests wait while it restarts, and
-issuance waits for the signer.
+**Plan downtime for [moving scheduled jobs into Core](../migrations.md#moving-scheduled-jobs-into-core).**
+Stop all old workers before migrating, even with multiple replicas. A
+rolling upgrade is for compatible versions only. With one replica,
+requests wait while it restarts, and issuance waits for the signer.
 
 ## Before you start
 
@@ -48,30 +50,48 @@ issuance waits for the signer.
    With `TRSTCTL_BACKUP_ENCRYPTION_KEY_FILE` naming your backup key, it also tries to restore that backup into
    a throwaway database; without it, it checks signatures and digests only.
 
-   Write its `rollback:` line in your change ticket. `redeploy_previous_binary` means that the old programs
-   run against the new schema, and rolling back is [step 2 below](#roll-back). `restore_backup` means a migration is destructive: the
-   backup in the next step is your rollback.
+   Save the original `rollback:` line. `redeploy_previous_binary` assumes
+   compatible workers and events. `restore_backup` can also mean that
+   older workers could resume unauthorized activity.
 
-6. Take a full backup now, from the new program, and run the preflight again. A migration that drops or changes data blocks the upgrade until a verified backup from the last 26 hours exists. Follow
+6. For the scheduled job change, **stop the whole fleet first**. Block
+   external activity, drain or revoke claims, isolate affected relays and
+   quarantine pending files. Stop all replicas including the leader and
+   prevent automatic restarts on every host. Keep the stores and signer
+   available to the backup process. Save the protected settings, keys,
+   signer identity and precise backup path.
+
+   Take a full backup from the new program. The scheduled job change
+   and destructive migrations both require a verified backup from the
+   last 26 hours. Follow
    [One signer beside several replicas](../disaster-recovery.md#one-signer-beside-several-replicas-on-plain-hosts).
 
    ```bash
    "$NEW_BIN/trstctl" --full-backup-dir="$PWD/backups/pre-upgrade-$(date +%F-%H%M)"
    ```
 
+   Point the second preflight at this exact backup. Continue only after
+   verifying it, rehearsing the [rollback](#roll-back) in isolation and
+   resolving all blockers.
+
 ## Upgrade
 
-1. **Apply the migrations once**, from one host. The advisory lock makes a second run harmless:
+1. **Apply the migrations once**, from one host. The advisory lock
+   serializes migrations. It cannot stop a running worker.
 
    ```bash
    "$NEW_BIN/trstctl" --migrate-status
    "$NEW_BIN/trstctl" --migrate
    ```
 
-   The old replicas keep running: a migration that is not additive says so in the preflight, and
-   [Migration 0153](../migrations.md#migration-0153-requires-a-stopped-control-plane-fleet) is one that needs the whole fleet stopped.
+   **If the fleet is stopped**, including for this scheduled job change
+   or [migration 0153](../migrations.md#migration-0153-requires-a-stopped-control-plane-fleet),
+   leave the old replicas stopped. Replace the signer as in step 3.
+   Define the `ask` function in step 2 and use only the new replica
+   start and readiness lines there for each host. Skip leader discovery
+   and the old process stop commands. Go to step 4.
 
-2. **Upgrade the followers, then the leader.** Ask which replica leads (`leads` is `true` on it):
+2. **For compatible rolling upgrades, upgrade the followers, then the leader.** Ask which replica leads (`leads` is `true` on it):
 
    ```bash
    ask() { # port, command...
@@ -92,7 +112,8 @@ issuance waits for the signer.
    Then the leader, in the same way. Another replica takes over within a few seconds, and an issuance that the leader
    had in hand finishes there once. Requests to the replica that restarts fail until it is ready: a load balancer takes it out on `/readyz`.
 
-3. **Upgrade the signer last**, because its restart is the only part that pauses issuance. Requests that arrive meanwhile are
+3. **Replace the signer.** Do this last in a compatible rolling upgrade
+   to limit the pause in issuance. Requests that arrive meanwhile are
    accepted and stay `issuing` with the reason `signer_unavailable`, and finish by themselves when the signer is back. Stop it, and start it
    with the new program, the same key store and the same KEK or KMS key:
 
@@ -116,18 +137,33 @@ issuance waits for the signer.
    ```
 
    Both replicas answer and name the same `leader`, the preflight says `ready` with nothing pending, and an issuance through each replica works.
-   Compare the inventory with what you recorded.
+   Compare the inventory with what you recorded. Review schedules,
+   pending files, outstanding reads and CMDB approvals before reconnecting
+   the affected relays and targets.
 
 ## Roll back
 
-1. Stop the replicas, one at a time, and start them with the old programs. Do the signer last, as above.
-2. When the preflight said `redeploy_previous_binary`, that is all. The old replicas log that the schema is newer than they are, and run.
+Decide **before restarting any older process**. Keep external access
+blocked and affected relays isolated.
+
+- **Restore required.** For `restore_backup` or a return across the scheduled
+  job change, stop all replicas, workers and the signer. Preserve the
+  upgraded data. [Reconcile work since the backup](../disaster-recovery.md#recover-scheduled-jobs),
+  including any ServiceNow create whose outcome is uncertain. Restore the
+  verified step 6 backup with a compatible previous build into isolated,
+  empty stores as in [Restore everything onto new hosts](../disaster-recovery.md#restore-everything-onto-new-hosts).
+  Use its matching signer state, credentials, keys and settings.
+  Finish the [post-restore checks](../disaster-recovery.md#after-a-restore)
+  before reconnecting. If compatibility is uncertain, repair the new
+  release with the old fleet stopped.
+- **Compatible rolling rollback only.** When the original preflight said
+  `redeploy_previous_binary` and both releases support the same jobs and
+  events, stop the replicas one at a time and start them with the old
+  programs. Replace the signer last. The old replicas may log that the
+  schema is newer than they are.
    If an organization is refused because it is stopped (0.7.5 says `tenant service is suspended or offboarded`), the old programs met a
    record that they cannot read: start the new programs again, which serve it again while they start. During a rolling upgrade the same
    can happen while one old replica still reads; finish the upgrade. See [a historical event cannot be projected](poisoned-event-quarantine.md).
-3. When it said `restore_backup` and a destructive migration ran, stop every replica, and restore the backup of step 6 with the old program, as in
-   [One signer beside several replicas](../disaster-recovery.md#restore-everything-onto-new-hosts). Then read
-   [After a restore](../disaster-recovery.md#after-a-restore): everything after that backup is undone.
 
 If a replica does not become ready, its log names why. [A failed upgrade](../migrations.md#a-failed-upgrade) says what each migration
 failure means.

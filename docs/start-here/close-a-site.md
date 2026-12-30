@@ -21,6 +21,11 @@ passed on to nobody, warnings that are still queued are not sent, and the alerts
 read **Closed**. A certificate file that a scan still finds on the host ranks low, as a file that
 you can delete.
 
+The notification inbox marks a closed warning with `site_closed: true`.
+Its delivery status can stay `pending` until the worker records `canceled`.
+The identity's alert history shows **Closed** throughout. A warning about a
+shared certificate stays open for sites that still use it.
+
 The history stays. The command asks first for everything it needs, and changes nothing before:
 
 - **Rights.** Closing a site needs `identities:write` and the right to revoke (`certs:issue` or
@@ -29,6 +34,12 @@ The history stays. The command asks first for everything it needs, and changes n
 - **A second person.** Where another person approves revocations, one approval covers all the
   named sites. The preview says so (`approval_required`), the command names the request, and
   you run it again after the approval.
+  If the response says `may_approve_alone: true`, single-operator mode
+  applies to this request. Review its ID, sites and intent digest in
+  `trstctl-cli approval-requests list` before deciding. To approve, run
+  `trstctl-cli approval-requests approve REQUEST_ID INTENT_DIGEST --single-operator=true`.
+  The server rechecks your rights. Then repeat the original close command
+  with its original idempotency key.
 
 You can repeat the command at any time. A site that is closed is reported as `already_closed`,
 one that no certificate was issued for as `cannot_close`, and one that stopped halfway

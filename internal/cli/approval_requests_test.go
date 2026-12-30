@@ -318,3 +318,22 @@ func TestCertificatesBulkRevokeWaitingForASecondPersonKeepsItsKey(t *testing.T) 
 		t.Fatalf("the reuse was not announced: %s", second)
 	}
 }
+
+const certificateSoloWaiting = `{"status":403,"code":"certificate_approval_required","detail":"Review the request and use --single-operator=true to approve it alone.","approval_request_id":"r1","approval_status":"pending","may_approve_alone":true}`
+
+func TestPendingCertificateApprovalRespectsSoloGuidance(t *testing.T) {
+	var keys []string
+	srv := approvalWaitingServer(t, &keys, http.StatusForbidden, certificateSoloWaiting)
+	env := cli.Env{Server: srv.URL, Token: "t", Tenant: "tenant-1", HTTPClient: srv.Client(), ConfigDir: t.TempDir()}
+	args := []string{"--force", "certificates", "bulk-revoke", "-f", "-"}
+	body := `{"certificate_ids":["11111111-1111-1111-1111-111111111111"],"reason":"keyCompromise"}`
+	for i := 0; i < 2; i++ {
+		code, _, message := run(t, args, env, body)
+		if code == 0 || !strings.Contains(message, "--single-operator=true") || strings.Contains(message, "second person") || !strings.Contains(message, "run the same command again") {
+			t.Fatalf("run %d: exit %d: %s", i, code, message)
+		}
+	}
+	if len(keys) != 2 || keys[0] == "" || keys[0] != keys[1] {
+		t.Fatalf("pending operation was retried with different keys: %v", keys)
+	}
+}

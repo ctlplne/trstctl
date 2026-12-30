@@ -640,6 +640,32 @@ describe("Global Alert Center", () => {
     expect(apiMock.requeueNotification).toHaveBeenCalledTimes(1);
   });
 
+  it("shows a closed site in history and details without prompting a channel setup or retry", async () => {
+    const alert = {
+      id: "10778",
+      tenant_id: "t1",
+      destination: "notification.renewal_failure",
+      kind: "identity.renewal_failed",
+      subject: "shop.example.test",
+      status: "pending",
+      severity: "critical",
+      attempts: 0,
+      site_closed: true,
+      last_error: "notification_receiver_not_configured",
+      created_at: "2026-09-15T01:11:31Z",
+    };
+    apiMock.notifications.mockResolvedValue({ items: [alert] });
+    apiMock.notification.mockResolvedValue({ ...alert, deliveries: [] });
+    const user = userEvent.setup();
+    renderNotifications();
+    await user.click(await screen.findByRole("tab", { name: "History" }));
+    await user.click(await screen.findByRole("button", { name: "View details for notification 10778" }));
+    const evidence = within(await screen.findByRole("dialog", { name: "Notification 10778" }));
+    expect(await evidence.findByText("Closed")).toBeInTheDocument();
+    expect(evidence.queryByText(/Check that every channel|Waiting for a channel|Sending this notice again/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Delivery failures (1)" })).not.toBeInTheDocument();
+  });
+
   it("shows a notice that has no channel as waiting for a channel, not as failed attempts", async () => {
     const alert = {
       id: "10777",

@@ -34,7 +34,8 @@ export function inactiveExpiryReminder(notification: Notification): boolean {
 
 export function stoppedNotice(notification: Notification) {
   if (inactiveExpiryReminder(notification)) return "notifications.failure.inactiveReminder";
-  if (notification.last_error === "notification_site_closed") return "notifications.siteClosed";
+  if (notification.last_error === "notification_site_closed" || (notification.site_closed && !notification.delivered_at && notification.status !== "sent"))
+    return "notifications.siteClosed";
   if (
     notification.kind === "approval.requested" &&
     notification.destination === "notification.approval" &&

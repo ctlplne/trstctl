@@ -30,12 +30,9 @@
         "tenant SAML/LDAP/SCIM (Enterprise SSO)",
         "audit anchoring, retention and compliance packaging",
         "search across session recordings",
-        "one CBOM across several installations",
-        "continuous ServiceNow configuration database sync",
         "cases for privileged access",
         "recurring access reviews",
         "central policy for several installations",
-        "migration across several Active Directory forests",
         "Keys in an appliance's HSM"
       ],
       "rights": [
@@ -54,12 +51,9 @@
         "tenant SAML/LDAP/SCIM (Enterprise SSO)",
         "audit anchoring, retention and compliance packaging",
         "search across session recordings",
-        "one CBOM across several installations",
-        "continuous ServiceNow configuration database sync",
         "cases for privileged access",
         "recurring access reviews",
         "central policy for several installations",
-        "migration across several Active Directory forests",
         "Keys in an appliance's HSM",
         "Provider plane",
         "metering",
@@ -139,24 +133,6 @@
       ]
     },
     {
-      "feature": "estate_cbom",
-      "name": "one CBOM across several installations",
-      "tier": "enterprise",
-      "editions": [
-        "Enterprise",
-        "Provider / MSP"
-      ]
-    },
-    {
-      "feature": "cmdb_sync",
-      "name": "continuous ServiceNow configuration database sync",
-      "tier": "enterprise",
-      "editions": [
-        "Enterprise",
-        "Provider / MSP"
-      ]
-    },
-    {
       "feature": "pam_cases",
       "name": "cases for privileged access",
       "tier": "enterprise",
@@ -177,15 +153,6 @@
     {
       "feature": "policy_fleet",
       "name": "central policy for several installations",
-      "tier": "enterprise",
-      "editions": [
-        "Enterprise",
-        "Provider / MSP"
-      ]
-    },
-    {
-      "feature": "adcs_forests",
-      "name": "migration across several Active Directory forests",
       "tier": "enterprise",
       "editions": [
         "Enterprise",

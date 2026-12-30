@@ -88,12 +88,18 @@ adcs_exceptions.serial
 adcs_forest_certs.ca_config
 adcs_forest_certs.serial
 adcs_forest_certs.template
+adcs_forest_read_pages.ca_config
+adcs_forest_read_pages.serial
+adcs_forest_read_pages.template
 adcs_forest_trusts.direction
 adcs_forest_trusts.kind
 adcs_forest_trusts.partner
 adcs_forests.ca_configs
 adcs_forests.dns_name
 adcs_forests.last_error
+adcs_forests.read_mode
+adcs_forests.read_trust_error
+adcs_forests.read_trusts
 adcs_forests.trust_error
 adcs_groups.approved
 adcs_groups.decision
@@ -437,6 +443,7 @@ cmdb_reconcile_schedules.token_ref
 cmdb_sync_instances.check_cursor
 cmdb_sync_instances.last_error
 cmdb_sync_instances.name
+cmdb_sync_instances.pending_creates
 cmdb_sync_instances.previewed_digest
 cmdb_sync_instances.settings
 cmdb_sync_instances.state

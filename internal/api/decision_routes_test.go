@@ -151,7 +151,7 @@ var operationsThatDecideNothing = map[string]string{
 		"setPQCMigrationCampaignReadiness dispositionPQCMigrationFinding closePQCMigrationCampaign startPQCPilot " +
 		"recordObservation importCBOM ingestADCSDatabase collectADCSDatabase",
 	"manages what installations share, by its administrator": "createEstateShare endEstateShare registerEstateInstallation removeEstateInstallation importEstateBundle " +
-		"collectEstateInstallation setEstateViewer",
+		"collectEstateInstallation setEstateInstallationSchedule setEstateViewer",
 	"manages identities; an action that needs two people asks for their approvals": "retireSSHHost createIdentity closeIdentities handOverIdentities takeBackIdentities bulkRevokeIdentities " +
 		"transitionIdentity changeIdentityProfile resumeIdentityRenewal executeKeyCompromise " +
 		"retryKeyCompromiseEffect decommissionNHI bulkRevokeCertificates revokeRogueCertificateAtIssuer " +
@@ -162,7 +162,7 @@ var operationsThatDecideNothing = map[string]string{
 	"runs what was approved, or puts it back": "startOrderedRolloutRun retryOrderedRolloutRun takeBackOrderedRolloutRun " +
 		"pauseOrderedRolloutRun resumeOrderedRolloutRun",
 	"moves certificates to another authority; each group and each exception is decided on its own": "addADCSForest removeADCSForest " +
-		"readADCSForest saveADCSProgram removeADCSProgram startADCSWave continueADCSGroup rollbackADCSGroup",
+		"readADCSForest setADCSForestSchedule saveADCSProgram removeADCSProgram startADCSWave continueADCSGroup rollbackADCSGroup",
 	"responds to incidents; an action that needs two people asks for their approvals": "executeIncident startFleetReissuance closeServiceNowTicket createServiceNowTicket " +
 		"dispatchResponseIntegrations pauseFleetReissuance resumeFleetReissuance rollbackFleetReissuance " +
 		"takeBackFleetReissuance revokeReplacedFleetReissuance removeFleetReissuanceAnchors runRemediationPlaybook " +

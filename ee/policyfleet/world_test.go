@@ -17,10 +17,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"trstctl.com/trstctl/ee/estate"
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto/jose"
+	"trstctl.com/trstctl/internal/estate"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/license"
 	"trstctl.com/trstctl/internal/orchestrator"
@@ -83,7 +83,7 @@ func (w *world) newInstallation(name string, twoPeople bool) *installation {
 	in := &installation{t: t, name: name, tenant: uuid.NewString(), log: log, key: key, mode: license.ModeEnabled}
 	clock := func() time.Time { return w.clock }
 	mode := func() license.Mode { return in.mode }
-	in.est = &estate.Service{Store: st, Log: log, Signer: key, Mode: mode, Now: clock}
+	in.est = &estate.Service{Store: st, Log: log, Signer: key, Now: clock}
 	in.svc = &Service{Store: st, Log: log, Outbox: orchestrator.NewOutbox(st), Crypto: plainCipher{}, Signer: key, Mode: mode, Now: clock}
 	in.build(twoPeople)
 	return in

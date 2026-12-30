@@ -92,31 +92,49 @@ It ends with `backup: verified` and what was tried. It also tells what an upgrad
 
 ## Restore
 
-A restore goes into an **empty project**: a new host, or this one after `docker compose down
---volumes`. Put `compose.yaml` and `.env` in a folder (the stack folder of the lost host will
-do), put the backup folder in `backups/`, and run:
+Restore into an **empty, isolated project**. Keep the original stopped and
+intact. Use the compatible `compose.yaml` and protected `.env`, with a
+distinct project name, volumes and bind mounts. Keep live agents, import
+files and external targets disconnected. Put the backup in `backups/`.
+
+For [rollback](compose-upgrade.md#roll-back), use the restore image proven
+compatible with the previous release. It applies its own migrations.
+Set `backup_name` to the exact verified pre-upgrade folder name.
+Stop if the variable is empty or the name is uncertain.
+
+```bash
+docker compose run --rm -T restore "$backup_name" < /safe/place/backup.key
+```
+
+For same-version recovery from the newest complete backup in `backups/`,
+use this instead.
 
 ```bash
 docker compose run --rm -T restore < /safe/place/backup.key
+```
+
+Either command puts the stack's keys in place, restores the signer's key
+store, runs its own signer on that store, replays the event history,
+restores the database and prints the recovery time. Verify that time and
+the restored settings. Only after a successful restore, start the isolated
+stack with the same overrides you saved.
+
+```bash
 docker compose up --detach --wait --wait-timeout 300
 ```
 
-The first command restores the newest complete backup in `backups/`. To pick another one, put its
-folder name after `restore`: `docker compose run --rm -T restore stack-<date>T<time>Z < /safe/place/backup.key`.
-It puts the stack's keys in place, restores the signer's key store, runs its own signer on that
-store, replays the event history, restores the database, and ends with the time to which
-everything went back. The second command starts the stack. Nothing is left to copy by hand, and
-every file already has the owner that the services need.
-
-Then sign in. Passphrases, access keys and enrolled agents work as before. Agents reconnect by
-themselves. Renew a certificate and ask the CA's OCSP responder about one you know. Then go through
-[After a restore](../disaster-recovery.md#after-a-restore): the console shows a notice to
-administrators until one of them confirms it.
+Sign in while still isolated. Restored passphrases and access keys can
+work again and enrolled agents can reconnect automatically. Follow
+[Recover scheduled jobs](../disaster-recovery.md#recover-scheduled-jobs)
+and [After a restore](../disaster-recovery.md#after-a-restore) before
+allowing that access. The console shows a notice to administrators until
+one of them confirms it. Once authorized, renew a certificate and ask the
+CA's OCSP responder about one you know.
 
 ### If the restore stops
 
-- `this project already has its own ... file`: the project is not empty. Run
-  `docker compose down --volumes`, which deletes that project's data, and restore again.
+- `this project already has its own ... file` means you need a different,
+  empty project. Preserve the existing volumes and check the project name.
 - `open the ... file of the backup (is this the key that made it?)`: the key on standard input is
   not the backup key of that backup.
 - `opens under neither the old KEK nor the signer's own KEK`: a key in the signer's store was
@@ -128,6 +146,6 @@ A restore that stopped can be run again.
 
 ## Roll back after an upgrade
 
-The [upgrade runbook](compose-upgrade.md#roll-back) asks for a backup before it changes anything, and
-says how to go back: first by starting the previous file again, and by restoring the backup when that is
-not enough.
+Choose the [rollback path](compose-upgrade.md#roll-back) before starting
+any older image. Crossing the CBOM, AD CS and ServiceNow scheduling change
+requires an isolated pre-upgrade restore even if all migrations were additive.

@@ -999,6 +999,7 @@ ADCSForest = TypedDict(
         'reading': bool,
         'relay_id': str,
         'rows_rejected': int,
+        'schedule_enabled': bool,
         'source_id': str,
         'trust_error': str,
         'trusts': list[dict[str, Any]],
@@ -1048,6 +1049,14 @@ ADCSForestRequest = TypedDict(
         'dns_name': str,
         'name': str,
         'source_id': str,
+    },
+    total=False,
+)
+
+ADCSForestScheduleRequest = TypedDict(
+    'ADCSForestScheduleRequest',
+    {
+        'enabled': bool,
     },
     total=False,
 )
@@ -10061,6 +10070,7 @@ EstateInstallation = TypedDict(
         'received_at': str,
         'registered_at': str,
         'removed_at': str,
+        'schedule_enabled': bool,
         'share_id': str,
         'stale': bool,
         'url': str,
@@ -10090,6 +10100,14 @@ EstateInstallationRequest = TypedDict(
         'private_egress_cidrs': list[str],
         'token': str,
         'url': str,
+    },
+    total=False,
+)
+
+EstateInstallationScheduleRequest = TypedDict(
+    'EstateInstallationScheduleRequest',
+    {
+        'enabled': bool,
     },
     total=False,
 )
@@ -19629,6 +19647,7 @@ Problem = TypedDict(
         'code': str,
         'detail': str,
         'instance': str,
+        'may_approve_alone': bool,
         'status': int,
         'title': str,
         'type': str,

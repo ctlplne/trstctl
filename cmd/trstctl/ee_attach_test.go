@@ -478,22 +478,23 @@ func TestC0431EEBYOKAttachWiresReadOnlyCheckIntoKMIPAndOutbox(t *testing.T) {
 	}
 }
 
-// One CBOM across installations attaches only with its license, and stays
-// attached after the license expires so that what exists is read and ended.
-func TestAttachEEEstateNeedsItsLicense(t *testing.T) {
-	workers := func(lic *license.Manager) int {
+// The three Core services already run before the commercial seam. Enabling
+// Enterprise or Provider must not schedule their collectors a second time.
+func TestPaidEditionsKeepOneOfEachCoreWorker(t *testing.T) {
+	for _, tier := range []license.Tier{license.TierEnterprise, license.TierProvider} {
 		deps := &server.Deps{}
-		attachEEEstate(nil, lic, deps)
-		if (deps.LicensedAPIOptionsFactory != nil) != (len(deps.LicensedBackgroundWorkers) == 1) {
-			t.Fatal("the service and its collector attach together")
+		if err := attachAll(t.Context(), &config.Config{}, nil, commercialLicense(t, tier), deps); err != nil {
+			t.Fatal(err)
 		}
-		return len(deps.LicensedBackgroundWorkers)
-	}
-	if got := workers(license.Community()); got != 0 {
-		t.Fatalf("community: %d estate workers", got)
-	}
-	if got := workers(enterpriseLicense(t)); got != 1 {
-		t.Fatalf("enterprise: %d estate workers", got)
+		counts := map[string]int{}
+		for _, w := range deps.LicensedBackgroundWorkers {
+			counts[w.Name()]++
+		}
+		for _, name := range []string{"estate_collector", "cmdb_sync", "adcs_forest_reader"} {
+			if counts[name] != 1 {
+				t.Errorf("%s: got %d workers for %s", tier, counts[name], name)
+			}
+		}
 	}
 }
 

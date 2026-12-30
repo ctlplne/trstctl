@@ -719,6 +719,7 @@ export interface ADCSForest {
   reading: boolean;
   relay_id?: string;
   rows_rejected?: number;
+  schedule_enabled?: boolean;
   source_id: string;
   trust_error?: string;
   trusts?: ADCSTrust[];
@@ -752,6 +753,10 @@ export interface ADCSForestRequest {
   dns_name: string;
   name: string;
   source_id: string;
+}
+
+export interface ADCSForestScheduleRequest {
+  enabled: boolean;
 }
 
 export interface ADCSForestTemplate {
@@ -7285,6 +7290,7 @@ export interface EstateInstallation {
   received_at?: string;
   registered_at: string;
   removed_at?: string;
+  schedule_enabled?: boolean;
   share_id: string;
   stale: boolean;
   url?: string;
@@ -7306,6 +7312,10 @@ export interface EstateInstallationRequest {
   private_egress_cidrs?: string[];
   token?: string;
   url?: string;
+}
+
+export interface EstateInstallationScheduleRequest {
+  enabled: boolean;
 }
 
 export interface EstateItem {
@@ -7408,7 +7418,7 @@ export interface EstateUpload {
   recorded: number;
   removed: number;
   source: string;
-  state: "queued" | "working" | "done" | "failed";
+  state: "queued" | "working" | "done" | "failed" | "held";
   to_record: number;
   unchanged: boolean;
 }
@@ -14161,6 +14171,7 @@ export interface Problem {
   code?: string;
   detail?: string;
   instance?: string;
+  may_approve_alone?: boolean;
   status?: number;
   title?: string;
   type?: string;

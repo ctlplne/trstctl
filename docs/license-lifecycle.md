@@ -83,12 +83,20 @@ After grace, renewal turns everything on again: no data was removed.
 | SAML, LDAP and SCIM | SAML and LDAP sign-in keep working. SCIM can still delete and deactivate people and take them out of groups; it cannot add or reactivate a person or add to a group. |
 | Audit anchoring, retention, compliance packaging | What is scheduled goes on. No new schedule. |
 | Search across session recordings | Keeps working. |
-| Several installations, ServiceNow sync, cases, recurring reviews | You read, export and finish what exists. Nothing new starts, and nothing is written to ServiceNow. |
+| Privileged access cases and recurring reviews | You can read, export and finish existing cases and rounds. You cannot start new ones. |
 | Keys in an appliance's HSM | Installed certificates keep working, can be rolled back, and replaced keys are still removed. No new renewal with a key in an HSM starts; owners are told from 60 days before. |
 | Cross-cluster federation and support list | Federation goes on. The support list is read-only. |
 | Provider features | The Provider console only reads. Customers keep their sign-in and their control over your access. |
 
 Each feature's own page says this in more detail.
+
+[Consolidated CBOMs](features/several-installations.md),
+[migration across AD CS forests](features/adcs-forest-migration.md) and
+[continuous ServiceNow reconciliation](features/servicenow-sync.md) are in
+Free Core. A license change leaves explicitly enabled read schedules and
+approved writes in place. To stop them, turn off each schedule or switch off
+the ServiceNow instance in trstctl. Upgrading an older registration or job
+does not authorize it to resume.
 
 ## Go on without a license
 

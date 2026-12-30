@@ -12,11 +12,11 @@ import (
 	"trstctl.com/trstctl/internal/authz"
 )
 
-// Without the licensed service every way into the estate answers one sentence.
-func TestEstateRoutesRefuseWithoutALicense(t *testing.T) {
+// A partial API without the service must report an unavailable dependency.
+func TestEstateRoutesReportMissingService(t *testing.T) {
 	a := New(nil, nil, nil)
 	routes := a.estateRoutes()
-	if len(routes) != 21 {
+	if len(routes) != 22 {
 		t.Fatalf("%d estate routes", len(routes))
 	}
 	admin := authz.Principal{TenantID: "t", Subject: "admin", Grants: []authz.Grant{{
@@ -26,10 +26,10 @@ func TestEstateRoutesRefuseWithoutALicense(t *testing.T) {
 		req = req.WithContext(context.WithValue(req.Context(), principalCtxKey, admin))
 		rec := httptest.NewRecorder()
 		rt.handler.ServeHTTP(rec, req)
-		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), EstateUnlicensed) {
+		if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), EstateUnavailable) {
 			t.Errorf("%s = %d %s", rt.opID, rec.Code, rec.Body.String())
 		}
-		if ready, why := a.runtimeRouteAvailability(rt, "t"); ready || why != EstateUnlicensed {
+		if ready, why := a.runtimeRouteAvailability(rt, "t"); ready || why != EstateUnavailable {
 			t.Errorf("%s availability = %v %q", rt.opID, ready, why)
 		}
 	}

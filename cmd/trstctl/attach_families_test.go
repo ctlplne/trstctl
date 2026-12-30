@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"io/fs"
 	"testing"
 
 	"trstctl.com/trstctl/internal/config"
@@ -95,5 +96,46 @@ func TestKMIPAttachesInEveryBuildWithoutLicense(t *testing.T) {
 	}
 	if deps.KMIPFactory == nil {
 		t.Fatal("an unlicensed attachAll must still attach the KMIP factory")
+	}
+}
+
+// All three services, their original and follow-up migrations and the relay receiver must be present
+// exactly once in both distributions, even on a never-licensed installation.
+func TestCoreOperationalServices(t *testing.T) {
+	deps := &server.Deps{}
+	if err := attachAll(t.Context(), &config.Config{}, nil, license.Community(), deps); err != nil {
+		t.Fatal(err)
+	}
+	workers := map[string]int{}
+	for _, w := range deps.LicensedBackgroundWorkers {
+		workers[w.Name()]++
+	}
+	for _, name := range []string{"estate_collector", "adcs_forest_reader", "cmdb_sync"} {
+		if workers[name] != 1 {
+			t.Errorf("got %d workers for %s", workers[name], name)
+		}
+	}
+	if deps.ADCSForestPages == nil {
+		t.Error("forest read pages have no receiver")
+	}
+	count := map[string]int{}
+	for _, source := range extraMigrationSources() {
+		if err := fs.WalkDir(source, ".", func(_ string, d fs.DirEntry, err error) error {
+			if err == nil {
+				count[d.Name()]++
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{
+		"945001_estate.sql", "945002_estate_records.sql", "945003_estate_schedule.sql", "945004_estate_worker_protocol.sql",
+		"950001_adcs_forests.sql", "950002_adcs_forest_schedule.sql", "950003_adcs_forest_snapshots.sql", "950004_adcsforests_worker_protocol.sql",
+		"955001_cmdb_sync.sql", "955002_cmdb_preview.sql", "955003_cmdb_pending_creates.sql", "955004_cmdbsync_worker_protocol.sql",
+	} {
+		if count[name] != 1 {
+			t.Errorf("found %d copies of %s", count[name], name)
+		}
 	}
 }

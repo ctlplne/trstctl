@@ -8,11 +8,8 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/ee/accessreviews"
-	"trstctl.com/trstctl/ee/adcsforests"
 	"trstctl.com/trstctl/ee/appliancehsm"
 	"trstctl.com/trstctl/ee/billing"
-	"trstctl.com/trstctl/ee/cmdbsync"
-	"trstctl.com/trstctl/ee/estate"
 	"trstctl.com/trstctl/ee/governance/misuse"
 	"trstctl.com/trstctl/ee/pamcases"
 	"trstctl.com/trstctl/ee/provider"
@@ -417,31 +414,6 @@ var licensedProductionPrivacyEventCatalog = func() []licensedPrivacyEventPolicy 
 				licensedPrivacyRule("/note", events.PrivacyFieldFreeTextClear),
 			)),
 
-		// ServiceNow sync: the settings name the integration user; a record holds
-		// what a certificate and ServiceNow say, and why a person decided.
-		entry(cmdbsync.EventInstanceSaved, 1,
-			typedLicensedPrivacyPolicy[cmdbsync.InstanceSaved](
-				licensedPrivacyRule("/settings/username", events.PrivacyFieldIdentityExact),
-				licensedPrivacyRule("/settings/name", events.PrivacyFieldSubjectToken),
-			)),
-		entry(cmdbsync.EventInstancePreviewed, 1, rejectingTypedLicensedPrivacyPolicy[cmdbsync.InstanceRef]()),
-		entry(cmdbsync.EventInstanceEnabled, 1, rejectingTypedLicensedPrivacyPolicy[cmdbsync.InstanceRef]()),
-		entry(cmdbsync.EventInstanceDisabled, 1, rejectingTypedLicensedPrivacyPolicy[cmdbsync.InstanceRef]()),
-		entry(cmdbsync.EventInstanceRemoved, 1, rejectingTypedLicensedPrivacyPolicy[cmdbsync.InstanceRef]()),
-		entry(cmdbsync.EventInstanceState, 1,
-			typedLicensedPrivacyPolicy[cmdbsync.InstanceStateRecorded](
-				licensedPrivacyRule("/last_error", events.PrivacyFieldFreeTextClear),
-			)),
-		entry(cmdbsync.EventItemRecorded, 1,
-			typedLicensedPrivacyPolicy[cmdbsync.Item](
-				licensedPrivacyRule("/name", events.PrivacyFieldSubjectToken),
-				licensedPrivacyRule("/written/*", events.PrivacyFieldSubjectToken),
-				licensedPrivacyRule("/kept/*", events.PrivacyFieldSubjectToken),
-				licensedPrivacyRule("/conflicts/*/ours", events.PrivacyFieldSubjectToken),
-				licensedPrivacyRule("/conflicts/*/theirs", events.PrivacyFieldSubjectToken),
-				licensedPrivacyRule("/error", events.PrivacyFieldFreeTextClear),
-				licensedPrivacyRule("/decision/reason", events.PrivacyFieldFreeTextClear),
-			)),
 		// Keys in appliance HSMs: who set a destination up and who removed a
 		// remaining key are people; object, unit and agent names may name one.
 		entry(appliancehsm.EventDestinationSet, 1,
@@ -490,88 +462,6 @@ var licensedProductionPrivacyEventCatalog = func() []licensedPrivacyEventPolicy 
 		entry(appliancehsm.EventRemovalMarked, 1,
 			typedLicensedPrivacyPolicy[appliancehsm.RemovalMarked](
 				licensedPrivacyRule("/marked_by", events.PrivacyFieldIdentityExact),
-			)),
-
-		// Migration across forests. Accounts that asked for certificates, planners,
-		// approvers and what they write are people.
-		entry(adcsforests.EventForestSaved, 1,
-			typedLicensedPrivacyPolicy[adcsforests.ForestSaved](
-				licensedPrivacyRule("/name", events.PrivacyFieldSubjectToken),
-			)),
-		entry(adcsforests.EventForestRemoved, 1, rejectingTypedLicensedPrivacyPolicy[adcsforests.ForestRef]()),
-		entry(adcsforests.EventReadQueued, 1, rejectingTypedLicensedPrivacyPolicy[adcsforests.ReadQueued]()),
-		entry(adcsforests.EventReadPage, 1,
-			typedLicensedPrivacyPolicy[adcsforests.ReadPage](
-				licensedPrivacyRule("/report/certificates/*/requester", events.PrivacyFieldSubjectToken),
-				licensedPrivacyRule("/report/certificates/*/common_name", events.PrivacyFieldSubjectToken),
-			)),
-		entry(adcsforests.EventProgramSaved, 1,
-			typedLicensedPrivacyPolicy[adcsforests.ProgramSaved](
-				licensedPrivacyRule("/name", events.PrivacyFieldSubjectToken),
-				licensedPrivacyRule("/plan/groups/*/name", events.PrivacyFieldSubjectToken),
-				licensedPrivacyRule("/plan/groups/*/approver", events.PrivacyFieldIdentityExact),
-				licensedPrivacyRule("/plan/writers/*/*", events.PrivacyFieldIdentityExact),
-			)),
-		entry(adcsforests.EventProgramRemoved, 1, rejectingTypedLicensedPrivacyPolicy[adcsforests.ProgramRef]()),
-		entry(adcsforests.EventGroupDecided, 1,
-			typedLicensedPrivacyPolicy[adcsforests.GroupDecided](
-				licensedPrivacyRule("/reason", events.PrivacyFieldFreeTextClear),
-			)),
-		entry(adcsforests.EventGroupStarting, 1, rejectingTypedLicensedPrivacyPolicy[adcsforests.GroupStarting]()),
-		entry(adcsforests.EventGroupOutcome, 1,
-			typedLicensedPrivacyPolicy[adcsforests.GroupOutcome](
-				licensedPrivacyRule("/detail", events.PrivacyFieldFreeTextClear),
-			)),
-		entry(adcsforests.EventExceptionAccepted, 1,
-			typedLicensedPrivacyPolicy[adcsforests.ExceptionAccepted](
-				licensedPrivacyRule("/reason", events.PrivacyFieldFreeTextClear),
-			)),
-		entry(adcsforests.EventAuthorityRetired, 1,
-			typedLicensedPrivacyPolicy[adcsforests.AuthorityRetired](
-				licensedPrivacyRule("/criteria/*/detail", events.PrivacyFieldFreeTextClear),
-				licensedPrivacyRule("/criteria/*/step", events.PrivacyFieldFreeTextClear),
-			)),
-
-		// One CBOM across installations. A reader is a person; an owner name may
-		// be one, and so may what a certificate names or a person typed.
-		entry(estate.EventShareAllowed, 1,
-			typedLicensedPrivacyPolicy[estate.ShareAllowed](
-				licensedPrivacyRule("/reader", events.PrivacyFieldIdentityExact),
-				licensedPrivacyRule("/center", events.PrivacyFieldSubjectToken),
-			)),
-		entry(estate.EventShareFetched, 1,
-			typedLicensedPrivacyPolicy[estate.ShareFetched](
-				licensedPrivacyRule("/reader", events.PrivacyFieldIdentityExact),
-			)),
-		entry(estate.EventShareConfirmed, 1, rejectingTypedLicensedPrivacyPolicy[estate.ShareConfirmed]()),
-		entry(estate.EventShareEnded, 1, rejectingTypedLicensedPrivacyPolicy[estate.ShareEnded]()),
-		entry(estate.EventInstallationRegistered, 1,
-			typedLicensedPrivacyPolicy[estate.InstallationRegistered](
-				licensedPrivacyRule("/name", events.PrivacyFieldSubjectToken),
-				licensedPrivacyRule("/center", events.PrivacyFieldSubjectToken),
-				licensedPrivacyRule("/url", events.PrivacyFieldSubjectToken),
-			)),
-		entry(estate.EventInstallationRemoved, 1, rejectingTypedLicensedPrivacyPolicy[estate.InstallationRef]()),
-		entry(estate.EventCollectRequested, 1, rejectingTypedLicensedPrivacyPolicy[estate.InstallationRef]()),
-		entry(estate.EventCollectFailed, 1, rejectingTypedLicensedPrivacyPolicy[estate.CollectFailed]()),
-		entry(estate.EventImportStarted, 1, rejectingTypedLicensedPrivacyPolicy[estate.ImportStarted]()),
-		entry(estate.EventImportChunk, 1,
-			typedLicensedPrivacyPolicy[estate.ImportChunk](
-				licensedPrivacyRule("/facts/*/owner", events.PrivacyFieldSubjectToken),
-				licensedPrivacyRule("/facts/*/name", events.PrivacyFieldSubjectToken),
-				licensedPrivacyRule("/facts/*/subject", events.PrivacyFieldSubjectToken),
-				licensedPrivacyRule("/facts/*/locations/*", events.PrivacyFieldSubjectToken),
-			)),
-		entry(estate.EventImportCompleted, 1, rejectingTypedLicensedPrivacyPolicy[estate.ImportCompleted]()),
-		entry(estate.EventConflictDecided, 1,
-			typedLicensedPrivacyPolicy[estate.ConflictDecided](
-				licensedPrivacyRule("/value", events.PrivacyFieldSubjectToken),
-				licensedPrivacyRule("/considered/*", events.PrivacyFieldSubjectToken),
-				licensedPrivacyRule("/reason", events.PrivacyFieldFreeTextClear),
-			)),
-		entry(estate.EventViewerSet, 1,
-			typedLicensedPrivacyPolicy[estate.ViewerSet](
-				licensedPrivacyRule("/subject", events.PrivacyFieldIdentityExact),
 			)),
 
 		// Cases for privileged access. Who acts and who a case names are people;

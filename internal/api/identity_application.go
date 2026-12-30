@@ -626,6 +626,11 @@ func (a *API) identityAlertsPage(ctx context.Context, tenantID, id string, befor
 			if n.IdentityID != id {
 				continue
 			}
+			// This compact history has no separate site_closed flag. Show closure
+			// before and after the worker cancels, preserving delivered history.
+			if n.SiteClosed && n.DeliveredAt == nil {
+				n.Status = "closed"
+			}
 			out = append(out, applicationAlert{ID: n.ID, Kind: n.Kind, Destination: n.Destination, Status: n.Status, CreatedAt: n.CreatedAt})
 			if len(out) == applicationListPage {
 				return out, encodeNotificationCursor(tenantID, cursor), nil

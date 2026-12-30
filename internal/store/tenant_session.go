@@ -17,6 +17,12 @@ import (
 // server's standard_conforming_strings, so no caller text is ever quoted in.
 var plainTenantID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 
+// The extension policies recognize workers that understand explicit opt-in,
+// recalled relay jobs and uncertain ServiceNow creates. This protocol marker
+// is transaction-local (including on pooled connections), not a credential.
+// The existing tenant policies, permissions and per-job approvals still apply.
+const scheduleProtocolSetting = "set_config('trstctl.work_schedule', 'explicit-v1', true)"
+
 // tenantTxSetup is a tenant transaction's whole setup as one simple-protocol
 // message: BEGIN, the shared backup write fence, the RLS role, the tenant's
 // schema route when it has one, and the tenant GUC — the statements and the
@@ -38,7 +44,7 @@ func tenantTxSetup(tenantID, schema string) (string, bool) {
 	}
 	b.WriteString("; SELECT set_config('trstctl.tenant_id', '")
 	b.WriteString(tenantID)
-	b.WriteString("', true)")
+	b.WriteString("', true), " + scheduleProtocolSetting)
 	return b.String(), true
 }
 

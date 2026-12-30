@@ -260,3 +260,48 @@ func TestFailedStartupMigrationSaysHowToRecover(t *testing.T) {
 		t.Fatalf("startup failure %q; want the migration named and the recovery hint", err)
 	}
 }
+
+// A SQL-only classifier cannot see that older workers interpret a
+// registration, a queue entry or an approval differently.
+func TestWorkerProtocolRequiresIsolatedRollback(t *testing.T) {
+	now := time.Now()
+	for _, version := range []int64{945004, 950004, 955004} {
+		plan := store.UpgradePlan{SchemaVersion: 530, BinaryVersion: 530, Pending: []store.UpgradeMigration{{Version: version, Name: "worker_protocol.sql", Transactional: true}}}
+		for _, mode := range []string{recoveryExternal, recoveryStandalone, recoveryCustom} {
+			for _, fresh := range []bool{false, true} {
+				got := evaluateUpgradePreflight(plan, UpgradeBackup{Verified: fresh, Fresh: fresh}, now, mode)
+				if got.Ready != fresh || got.Rollback.Method != "restore_backup" || !strings.Contains(got.Rollback.Detail, "isolation") || !strings.Contains(got.Rollback.Detail, "ServiceNow") || !slices.Contains(findingCodes(got.Warnings), "worker_protocol_change") {
+					t.Errorf("migration %d mode %s fresh %v returned ready %v, rollback %+v, warnings %v", version, mode, fresh, got.Ready, got.Rollback, got.Warnings)
+				}
+				if !fresh && !slices.Contains(findingCodes(got.Blockers), "backup_required") {
+					t.Errorf("no backup requirement for %d", version)
+				}
+			}
+		}
+		plan.SchemaVersion = 0
+		got := EvaluateUpgradePreflight(plan, UpgradeBackup{}, now)
+		if !got.Ready || got.Rollback.Method != "rerun" || len(got.Warnings) > 0 {
+			t.Errorf("unexpected first install: %+v", got)
+		}
+	}
+}
+
+func TestWorkerProtocolRemainsVisibleAfterUpgrade(t *testing.T) {
+	for _, tc := range []struct {
+		name, method string
+		pending      []store.UpgradeMigration
+	}{
+		{"already applied", "none", nil},
+		{"partially applied", "restore_backup", []store.UpgradeMigration{{Version: 950004, Transactional: true}}},
+		{"later compatible upgrade", "redeploy_previous_binary", []store.UpgradeMigration{{Version: 961001, Transactional: true}}},
+		{"later incompatible upgrade", "restore_backup", []store.UpgradeMigration{{Version: 961002, Transactional: true, Destructive: true, Name: "drop.sql"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := store.UpgradePlan{SchemaVersion: 530, ScheduleProtocolApplied: true, Pending: tc.pending}
+			got := evaluateUpgradePreflight(p, UpgradeBackup{Verified: true, Fresh: true}, time.Now(), recoveryStandalone)
+			if !got.Ready || got.Rollback.Method != tc.method || !strings.Contains(got.Rollback.Detail, "isolation") || !slices.Contains(findingCodes(got.Warnings), "worker_protocol_change") {
+				t.Fatalf("rollback %+v warnings %+v blockers %+v", got.Rollback, got.Warnings, got.Blockers)
+			}
+		})
+	}
+}

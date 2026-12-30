@@ -10,11 +10,17 @@ their own.
 Read [what behaves differently after 0.7.5](upgrade-rollback.md#what-behaves-differently-after-075)
 first when you come from 0.7.5 or earlier.
 
+**Before [moving scheduled jobs into Core](../migrations.md#moving-scheduled-jobs-into-core),**
+plan for a stopped service and an isolated restore. This includes idle
+CBOM, AD CS and ServiceNow jobs. Never run the previous program on the
+upgraded installation, even if the read model is complete.
+
 ## How long it takes
 
 The check of your data reads a backup file, so your old service runs while the check and a
 rehearsal run. The service is stopped twice: for the first backup, a few seconds, and for
-the change itself, which is a second backup and the first start of the new release. The
+the change itself, which includes a second backup and the first start of the new release.
+Allow extra time to drain work, verify that backup and review the schedules. The
 first start changes the database. On a small installation that took about 25 seconds: 3 for
 the backup and 21 until `/readyz` answered. Larger data takes longer; your rehearsal shows
 how much. Servers on your hosts keep serving their certificates. Renewals that fall due
@@ -79,12 +85,22 @@ test -f "$safe/recovery.key" || openssl rand -out "$safe/recovery.key" 32
    [rehearse on a copy](../disaster-recovery.md#rehearse-on-a-copy). The copy reaches
    nobody.
 
-4. **Change over.** Stop the old service, take the backup that you go back to, and start
-   the new release with the same settings:
+4. **Change over.** For the scheduled job change, first block external
+   activity, drain or revoke claims, isolate affected relays, quarantine
+   imports and prevent automatic restarts. Stop the old service. Create the
+   final backup and repeat the checks in step 3 on that archive.
 
    ```bash
    archive="$safe/before-$new.trstctl"
    "$root/bin/trstctl" standalone backup --home "$root/evaluation" --archive "$archive" --key-file "$safe/recovery.key"
+   "$root/bin/trstctl" standalone verify --archive "$archive" --key-file "$safe/recovery.key"
+   "$root/bin/trstctl" standalone preflight --archive "$archive" --key-file "$safe/recovery.key"
+   ```
+
+   Keep the verified archive and its key separately. Save the rollback
+   decision. Only when ready, start the new release with the same settings.
+
+   ```bash
    "$root/bin/trstctl-eval"
    ```
 
@@ -98,6 +114,9 @@ test -f "$safe/recovery.key" || openssl rand -out "$safe/recovery.key" 32
 
    It answers with `"status":"ok"`. Sign in, open a certificate you know and compare its
    fingerprint, and check that the number of certificates and owners is what it was.
+
+   Review each schedule and outstanding request before reconnecting relays
+   or allowing external work. Confirm the first result at the destination.
 
 ## Replace the host agents
 
@@ -127,8 +146,16 @@ where the agent shows its version and a recent heartbeat.
 
 ## Go back
 
-Stop the service with its usual command, not with `kill -9`. A stop completes the read
-model, and the log says `the read model is complete up to the last record of the event
+Isolate workers and relays again and stop the service normally. Avoid
+`kill -9` so the service can complete the read model. For
+`restore_backup` or a return across the scheduled job change, go directly
+to [Restore the stopped installation](#restore-the-stopped-installation).
+A later `none` cannot change that decision.
+
+### Compatible program change only
+
+Use this path only when the original preflight and release compatibility
+permit reusing this installation. Confirm the log says `the read model is complete up to the last record of the event
 log` with `complete_through_record`. `trstctl --upgrade-preflight` of the new release
 shows the same number as `read model: complete up to record N`. While the server runs, the
 Operations page shows the number too. If the log says instead that the read model did not reach the end,
@@ -153,18 +180,32 @@ release, or restore the backup from before the upgrade. 0.7.5 may also refuse to
 person whose records the newer release added to; that erasure waits until the newer
 release runs again.
 
-If the previous programs do not start on this
-data, or the preflight said `restore_backup`, restore the backup into a new folder with
-the new program, which is the one that can do it, and start the previous programs on the
-result. Changes made after the backup are gone, including certificates issued or revoked
-since then: see [after a restore](../disaster-recovery.md#after-a-restore).
+### Restore the stopped installation
+
+Use this path for a required restore or if a compatible program change
+fails. Before restoring, [account for later work](../disaster-recovery.md#recover-scheduled-jobs),
+including any ServiceNow create without a confirmed result. Keep the
+installation isolated. Set `archive` to the verified final pre-upgrade
+file and confirm `old` still names the previous programs and signer.
+Use the recovery-capable binary to unpack the stopped physical copy.
+Both `restored` and `evaluation.upgraded` must be unused paths. Stop if
+any step fails.
 
 ```bash
 "$root/versions/<folder of the new release>/trstctl" standalone restore \
   --archive "$archive" --key-file "$safe/recovery.key" --home "$root/restored"
 mv "$root/evaluation" "$root/evaluation.upgraded"
 mv "$root/restored" "$root/evaluation"
+ln -sfn "$old" "$root/bin"
+```
+
+Check the saved settings and matching offline PostgreSQL archive before
+starting the previous version in isolation.
+
+```bash
 cd "$root/evaluation" && "$root/bin/trstctl"
 ```
 
-Keep `evaluation.upgraded` until you no longer need it.
+Keep `evaluation.upgraded` until you no longer need it. Complete the
+[post-restore checks](../disaster-recovery.md#after-a-restore) before
+allowing live access. An old worker can ignore later approvals and pauses.

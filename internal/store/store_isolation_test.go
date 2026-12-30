@@ -204,6 +204,12 @@ func TestStoreSystemPoolIsTheNamedRLSBypassAccessor(t *testing.T) {
 func TestSystemPoolProductionUseInventory(t *testing.T) {
 	root := filepath.Clean(filepath.Join("..", ".."))
 	approved := map[string]int{
+		// These projection resets each open one deployment-wide transaction
+		// to clear their own read model before a full event replay. Tenant
+		// removal and normal reads still use the tenant's row security.
+		"internal/adcsforests/events.go": 1,
+		"internal/cmdbsync/events.go":    1,
+		"internal/estate/events.go":      1,
 		// CR-045: source-pair custody takes one system transaction only to
 		// pin the deployment-wide key-state cut. It checks the one requested
 		// tenant's rewrap pair and never reads another tenant's payload.

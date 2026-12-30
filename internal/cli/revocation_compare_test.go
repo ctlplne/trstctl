@@ -28,7 +28,8 @@ type crlServer struct {
 	ca      *cryptoca.CA
 	listed  []map[string]any
 	refuse  map[string]string // certificate id to the reason the server gives
-	waiting bool              // two-person control: every revocation waits for a second person
+	solo    bool
+	waiting bool // two-person control: every revocation waits for a second person
 }
 
 func (s *crlServer) handler(t *testing.T) http.HandlerFunc {
@@ -50,7 +51,11 @@ func (s *crlServer) handler(t *testing.T) http.HandlerFunc {
 			s.keys = append(s.keys, r.Header.Get("Idempotency-Key"))
 			if s.waiting {
 				w.WriteHeader(http.StatusForbidden)
-				_, _ = io.WriteString(w, certificateSetWaiting)
+				if s.solo {
+					_, _ = io.WriteString(w, certificateSoloWaiting)
+				} else {
+					_, _ = io.WriteString(w, certificateSetWaiting)
+				}
 				return
 			}
 			s.revoked = append(s.revoked, req)
@@ -299,5 +304,15 @@ func TestRevocationCompareNamesALostAuthorityRevocationAndOpensItsCeremony(t *te
 	if code != 0 || len(ceremonies) != 1 || ceremonies[0]["operation"] != "revoke_ca" || ceremonies[0]["authority_id"] != "a-lost" ||
 		ceremonies[0]["reason"] != "key_compromise" || !strings.Contains(stdout, "ceremonies approve k-1") {
 		t.Fatalf("apply: exit %d, ceremonies %v: %s%s", code, ceremonies, stdout, stderr)
+	}
+}
+
+func TestRevocationCompareShowsAvailableSingleOperatorApproval(t *testing.T) {
+	s, srv, path := newCRLFixture(t, time.Now().Add(time.Hour))
+	s.waiting, s.solo = true, true
+	env := cli.Env{Server: srv.URL, Token: "tok", HTTPClient: srv.Client()}
+	code, _, message := run(t, []string{"revocation", "compare", "--crl", path, "--apply"}, env, "")
+	if code == 0 || !strings.Contains(message, "approval request r1") || !strings.Contains(message, "--single-operator=true") || strings.Contains(message, "second person") || !strings.Contains(message, "run the same command again") {
+		t.Fatalf("exit %d: %s", code, message)
 	}
 }

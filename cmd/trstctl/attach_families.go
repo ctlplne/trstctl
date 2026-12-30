@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"trstctl.com/trstctl/internal/adcsforests"
 	agentapi "trstctl.com/trstctl/internal/agentid/api"
 	agentdelegation "trstctl.com/trstctl/internal/agentid/delegation"
 	agentbrokerstore "trstctl.com/trstctl/internal/agentid/delegation/brokerstore"
@@ -21,12 +22,14 @@ import (
 	agentreach "trstctl.com/trstctl/internal/agentid/reach"
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/cbom"
+	"trstctl.com/trstctl/internal/cmdbsync"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	decommission "trstctl.com/trstctl/internal/decommission"
 	_ "trstctl.com/trstctl/internal/decommission/depstate/eventpolicy" // registers the VDEC dependency-state privacy policies (AN-4)
 	decommissionstore "trstctl.com/trstctl/internal/decommission/store"
 	"trstctl.com/trstctl/internal/editionseam"
+	"trstctl.com/trstctl/internal/estate"
 	"trstctl.com/trstctl/internal/kmip"
 	"trstctl.com/trstctl/internal/license"
 	"trstctl.com/trstctl/internal/orchestrator"
@@ -61,6 +64,9 @@ func attachAll(ctx context.Context, cfg *config.Config, log *slog.Logger, lic *l
 	if err := attachFamilies(cfg, log, deps); err != nil {
 		return err
 	}
+	if deps.RestoreDrill != nil {
+		deps.RestoreDrill = server.RestoreDrillRunnerWithMigrations(cfg, extraMigrationSources(), attachEEProjectionOptions)
+	}
 	return attachEE(ctx, cfg, log, lic, deps)
 }
 
@@ -76,7 +82,58 @@ func attachFamilies(cfg *config.Config, log *slog.Logger, deps *server.Deps) err
 	}
 	attachPQC(cfg, log, deps)
 	attachKMIP(deps)
+	attachEstate(log, deps)
+	attachADCSForests(cfg, log, deps)
+	attachCMDBSync(log, deps)
 	return nil
+}
+
+// These workers share the API's tenant-scoped dependencies. The relay and
+// outbox callbacks stay attached even before the first worker tick.
+func attachEstate(log *slog.Logger, deps *server.Deps) {
+	collector := &estate.Collector{}
+	deps.LicensedProjectionOptions = append(deps.LicensedProjectionOptions, projections.WithEventProjection(estate.NewProjection(deps.Store)))
+	deps.LicensedBackgroundWorkers = append(deps.LicensedBackgroundWorkers, collector)
+	deps.LicensedAPIOptionsFactory = appendAPIFactory(deps.LicensedAPIOptionsFactory,
+		func(d editionseam.LicensedAPIOptionsDeps) ([]api.Option, error) {
+			service := &estate.Service{Store: d.Store, Log: d.Log, Crypto: d.TenantCrypto, Signer: d.ArtifactSigner,
+				Ceiling: d.PrivateEgressCeiling, Logger: log}
+			collector.Use(service)
+			return []api.Option{api.WithEstate(service)}, nil
+		})
+}
+
+func attachCMDBSync(log *slog.Logger, deps *server.Deps) {
+	runner := &cmdbsync.Runner{}
+	deps.LicensedProjectionOptions = append(deps.LicensedProjectionOptions, projections.WithEventProjection(cmdbsync.NewProjection(deps.Store)))
+	deps.LicensedBackgroundWorkers = append(deps.LicensedBackgroundWorkers, runner)
+	deps.LicensedOutboxFactory = appendOutboxFactory(deps.LicensedOutboxFactory,
+		func(editionseam.LicensedOutboxDeps) (editionseam.LicensedOutboxHandler, error) { return runner, nil })
+	deps.LicensedAPIOptionsFactory = appendAPIFactory(deps.LicensedAPIOptionsFactory,
+		func(d editionseam.LicensedAPIOptionsDeps) ([]api.Option, error) {
+			service := &cmdbsync.Service{Store: d.Store, Log: d.Log, Outbox: d.Outbox, Crypto: d.TenantCrypto,
+				Ceiling: d.PrivateEgressCeiling, Egress: deps.EgressGuard, Logger: log}
+			runner.Use(service)
+			return []api.Option{api.WithCMDBSync(service)}, nil
+		})
+}
+
+func attachADCSForests(cfg *config.Config, log *slog.Logger, deps *server.Deps) {
+	reader := &adcsforests.Reader{}
+	var claimable []string
+	if cfg != nil {
+		claimable = cfg.AgentChannel.ClaimableJobKinds
+	}
+	deps.LicensedProjectionOptions = append(deps.LicensedProjectionOptions, projections.WithEventProjection(adcsforests.NewProjection(deps.Store)))
+	deps.LicensedBackgroundWorkers = append(deps.LicensedBackgroundWorkers, reader)
+	deps.ADCSForestPages = reader.RecordPage
+	deps.LicensedAPIOptionsFactory = appendAPIFactory(deps.LicensedAPIOptionsFactory,
+		func(d editionseam.LicensedAPIOptionsDeps) ([]api.Option, error) {
+			service := &adcsforests.Service{Store: d.Store, Log: d.Log, Outbox: d.Outbox, Signer: d.ArtifactSigner,
+				Claimable: claimable, Logger: log}
+			reader.Use(service)
+			return []api.Option{api.WithADCSForests(service)}, nil
+		})
 }
 
 // attachPCAS is the Proof-Carrying Algorithm Succession stage (HARNESS §1.6.6).
@@ -242,14 +299,17 @@ func agentReachCeilingPolicy(cfg *config.Config) (*agentreach.CeilingPolicy, err
 }
 
 // The one-shot rebuild/restore entry points do not call attachFamilies, so the
-// core AGID trust projections must be included in their explicit projection options.
-func agentRootRecoveryProjectionOptions(st *corestore.Store) []projections.Option {
+// trust, inventory, forest and sync projections must also be registered here.
+func coreRecoveryProjectionOptions(st *corestore.Store) []projections.Option {
 	if st == nil {
 		return nil
 	}
 	return []projections.Option{
 		projections.WithEventProjection(agentstore.NewRootAnchorProjection(st)),
 		projections.WithEventProjection(agentstore.NewAttestorProjection(st)),
+		projections.WithEventProjection(estate.NewProjection(st)),
+		projections.WithEventProjection(adcsforests.NewProjection(st)),
+		projections.WithEventProjection(cmdbsync.NewProjection(st)),
 	}
 }
 
@@ -691,6 +751,9 @@ func extraMigrationSources() []fs.FS {
 		agentstore.MigrationsFS(),
 		reconcileplanremediation.MigrationsFS(),
 		decommissionstore.MigrationsFS(),
+		estate.MigrationsFS(),
+		adcsforests.MigrationsFS(),
+		cmdbsync.MigrationsFS(),
 	}, eeMigrationSources()...)
 }
 

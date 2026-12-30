@@ -57,10 +57,18 @@ func TestEditionLedgerIsGeneratedAndCurrent(t *testing.T) {
 	seen := map[string]bool{}
 	for _, row := range rows {
 		seen[row[1]] = true
+		found := false
 		for _, f := range l.Features {
-			if f.Feature == row[1] && f.Tier != edition[row[2]] {
+			if f.Feature != row[1] {
+				continue
+			}
+			found = true
+			if f.Tier != edition[row[2]] {
 				t.Errorf("editions.md lists %s under %s; the license table grants it at %s", row[1], row[2], f.Tier)
 			}
+		}
+		if !found {
+			t.Errorf("editions.md lists %s as paid but the license table has no such feature", row[1])
 		}
 	}
 	for _, f := range l.Features {

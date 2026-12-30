@@ -2136,6 +2136,16 @@
    }
   ]
  },
+ "POST /api/v1/adcs-forests/forests/{id}/schedule": {
+  "schema": "ADCSForestScheduleRequest",
+  "fields": [
+   {
+    "name": "enabled",
+    "type": "boolean",
+    "required": true
+   }
+  ]
+ },
  "POST /api/v1/adcs-forests/programs": {
   "schema": "ADCSProgramRequest",
   "fields": [
@@ -4704,7 +4714,8 @@
   "fields": [
    {
     "name": "reason",
-    "type": "string"
+    "type": "string",
+    "description": "An independent reviewer must approve this reason and the preview"
    }
   ]
  },
@@ -6257,6 +6268,16 @@
    {
     "name": "signed",
     "type": "string",
+    "required": true
+   }
+  ]
+ },
+ "POST /api/v1/estate/installations/{id}/schedule": {
+  "schema": "EstateInstallationScheduleRequest",
+  "fields": [
+   {
+    "name": "enabled",
+    "type": "boolean",
     "required": true
    }
   ]

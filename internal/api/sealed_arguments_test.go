@@ -42,13 +42,13 @@ func TestASealedArgumentIsNeverShownToAnApprover(t *testing.T) {
 		"../api/tenant_baseline.go":                   {"endpoint_url", "endpoint_url_sealed"},
 		"../api/vault_compat.go":                      {"data"},
 		"../api/vault_compat_wrapping.go":             {"data"},
-		"../../ee/cmdbsync/service.go":                {"credential"},
-		"../../ee/estate/service.go":                  {"token"},
+		"../cmdbsync/service.go":                      {"credential"},
+		"../estate/service.go":                        {"token"},
 		"../../ee/policyfleet/site.go":                {"token"},
 		"../../ee/tenantkek/custody.go":               {}, // keys that the server makes
 	}
 	seals := regexp.MustCompile(`(\.seal\(|\.Seal\(|\bRedactEndpoint\()`)
-	for _, pattern := range []string{"../api/*.go", "../../ee/*/*.go"} {
+	for _, pattern := range []string{"../api/*.go", "../estate/*.go", "../cmdbsync/*.go", "../adcsforests/*.go", "../../ee/*/*.go"} {
 		files, err := filepath.Glob(pattern)
 		if err != nil {
 			t.Fatal(err)

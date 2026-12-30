@@ -50,7 +50,7 @@ func attachEEProjectionOptions(
 	if err := agidstore.BackfillLegacyRootAnchorEvents(ctx, st, log, nil); err != nil {
 		return nil, err
 	}
-	return agentRootRecoveryProjectionOptions(st), nil
+	return coreRecoveryProjectionOptions(st), nil
 }
 
 // eeMigrationSources is the core-only twin: no paid tables.

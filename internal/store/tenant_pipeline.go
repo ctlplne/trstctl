@@ -57,7 +57,7 @@ func queueTenantSetup(batch *pgx.Batch, begin, tenantID string) {
 	batch.Queue(begin)
 	batch.Queue("SELECT pg_advisory_xact_lock_shared($1)", BackupWriteFenceAdvisoryLockKey)
 	batch.Queue("SET LOCAL ROLE " + appRole)
-	batch.Queue("SELECT set_config('trstctl.tenant_id', $1, true)", tenantID)
+	batch.Queue("SELECT set_config('trstctl.tenant_id', $1, true), "+scheduleProtocolSetting, tenantID)
 }
 
 // pipelinesTenant reports whether a transaction for tenantID may start as one

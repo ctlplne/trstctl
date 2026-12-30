@@ -1,1 +1,0 @@
-import{r}from"./rolldown-runtime-BlsbPO0-.js";import{Z as t}from"./transport-DdJegUM7.js";var o=r(t(),1);function s(r,t){const s=r.get("q");(0,o.useEffect)(()=>{null!==s&&t(s)},[s,t])}export{s as t};

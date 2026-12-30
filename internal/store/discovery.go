@@ -778,7 +778,7 @@ func (s *Store) DiscoverySourceReferenceAuthority(ctx context.Context, tenantID,
 	var configuredBy string
 	var config json.RawMessage
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT configured_by, config FROM discovery_sources WHERE tenant_id = $1 AND id = $2`,
+		return tx.QueryRow(ctx, `SELECT configured_by, config FROM discovery_sources WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL`,
 			tenantID, id).Scan(&configuredBy, &config)
 	})
 	return configuredBy, config, err

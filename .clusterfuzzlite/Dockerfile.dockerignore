@@ -8,10 +8,10 @@
 !internal/**/*.go
 !ee/**/*.go
 !ee/accessreviews/migrations/*.sql
-!ee/cmdbsync/migrations/*.sql
-!ee/adcsforests/migrations/*.sql
+!internal/cmdbsync/migrations/*.sql
+!internal/adcsforests/migrations/*.sql
 !ee/appliancehsm/migrations/*.sql
-!ee/estate/migrations/*.sql
+!internal/estate/migrations/*.sql
 !ee/pamcases/migrations/*.sql
 !ee/policyfleet/migrations/*.sql
 !ee/provider/migrations/*.sql

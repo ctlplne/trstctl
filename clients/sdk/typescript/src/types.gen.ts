@@ -2919,6 +2919,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/adcs-forests/forests/{id}/schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start or stop recurring reads through this forest's relay */
+        post: operations["setADCSForestSchedule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/adcs-forests/programs": {
         parameters: {
             query?: never;
@@ -5475,7 +5492,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Switch the writing on; a second person decides where the installation asks for two */
+        /** Enable ServiceNow writes after an independent reviewer approves the preview */
         post: operations["enableCMDBSyncInstance"];
         delete?: never;
         options?: never;
@@ -7451,6 +7468,23 @@ export interface paths {
         put?: never;
         /** Take a carried export of a registered installation and read it in the background */
         post: operations["importEstateBundle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/estate/installations/{id}/schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start or stop recurring network collection from this installation */
+        post: operations["setEstateInstallationSchedule"];
         delete?: never;
         options?: never;
         head?: never;
@@ -17308,6 +17342,7 @@ export interface components {
             reading: boolean;
             relay_id?: string;
             rows_rejected?: number;
+            schedule_enabled?: boolean;
             source_id: string;
             trust_error?: string;
             trusts?: components["schemas"]["ADCSTrust"][];
@@ -17338,6 +17373,9 @@ export interface components {
             dns_name: string;
             name: string;
             source_id: string;
+        };
+        ADCSForestScheduleRequest: {
+            enabled: boolean;
         };
         ADCSForestTemplate: {
             certificates: number;
@@ -22298,6 +22336,7 @@ export interface components {
             reason: string;
         };
         CMDBSyncEnableRequest: {
+            /** @description An independent reviewer must approve this reason and the preview. A missing or blank reason returns HTTP 400. */
             reason?: string;
         };
         CMDBSyncField: {
@@ -27140,6 +27179,7 @@ export interface components {
             registered_at: string;
             /** Format: date-time */
             removed_at?: string;
+            schedule_enabled?: boolean;
             share_id: string;
             stale: boolean;
             url?: string;
@@ -27160,6 +27200,9 @@ export interface components {
             /** Format: password */
             token?: string;
             url?: string;
+        };
+        EstateInstallationScheduleRequest: {
+            enabled: boolean;
         };
         EstateItem: {
             algorithm?: string;
@@ -27264,7 +27307,7 @@ export interface components {
             removed: number;
             source: string;
             /** @enum {string} */
-            state: "queued" | "working" | "done" | "failed";
+            state: "queued" | "working" | "done" | "failed" | "held";
             to_record: number;
             unchanged: boolean;
         };
@@ -36693,6 +36736,8 @@ export interface components {
             code?: string;
             detail?: string;
             instance?: string;
+            /** @description The requester can review this pending certificate approval under single-operator mode. Approving it still requires explicit confirmation and a fresh permission check. */
+            may_approve_alone?: boolean;
             status?: number;
             title?: string;
             type?: string;
@@ -51195,6 +51240,53 @@ export interface operations {
             };
         };
     };
+    setADCSForestSchedule: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ADCSForestScheduleRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ADCSForest"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listADCSPrograms: {
         parameters: {
             query?: never;
@@ -64268,6 +64360,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EstateImport"];
+                };
+            };
+            /** @description client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    setEstateInstallationSchedule: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Caller-supplied idempotency key; replays return the original mutation result. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EstateInstallationScheduleRequest"];
+            };
+        };
+        responses: {
+            /** @description success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EstateInstallation"];
                 };
             };
             /** @description client error */

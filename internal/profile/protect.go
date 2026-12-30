@@ -166,12 +166,12 @@ func (v NameVerdict) RequiresApproval(chosen bool) bool {
 	return v.Rule != "" || chosen && !v.Waived
 }
 
-// Reason says in a sentence why a second person is needed, and nothing when the verdict has none.
+// Reason says in a sentence why approval is needed, and nothing when the verdict has none.
 func (v NameVerdict) Reason() string {
 	if v.Rule == "" {
 		return ""
 	}
-	return "The rule “" + v.Rule + "” covers " + v.Name + ", so it needs a second person whichever rule or way is chosen."
+	return "The rule “" + v.Rule + "” covers " + v.Name + ", so approval is required whichever rule or method is chosen."
 }
 
 // JudgeNames asks every rule that protects names about one request. rules are the active rules

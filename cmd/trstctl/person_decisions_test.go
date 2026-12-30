@@ -19,12 +19,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	embeddedpostgres "trstctl.com/trstctl/third_party/embedded-postgres"
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/eventstest"
 	"trstctl.com/trstctl/internal/license"
+	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/privacy"
 	"trstctl.com/trstctl/internal/server"
 	"trstctl.com/trstctl/internal/store"
@@ -82,6 +84,20 @@ func TestEveryColumnAndEventFieldHasAnErasureDecision(t *testing.T) {
 	if err := attachAll(ctx, &config.Config{}, nil, commercialLicense(t, license.TierProvider), deps); err != nil {
 		t.Fatal(err)
 	}
+	// An extension can name an existing column but register its type
+	// incorrectly. Execute the erasure queries on the installed schema too.
+	t.Run("registry SQL", func(t *testing.T) {
+		const tenantID = "4c2d2437-6001-4d37-8ee9-b543d2fcd597"
+		orch := orchestrator.NewOrchestrator(log, st, nil)
+		if err := orch.RegisterTenant(ctx, tenantID, "registry check", "registry-check"); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+			return st.CheckPrivacyPersonColumnsTx(ctx, tx, tenantID)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
 	t.Run("columns", func(t *testing.T) { checkColumnDecisions(t, st) })
 	t.Run("event fields", checkEventFieldDecisions)
 }

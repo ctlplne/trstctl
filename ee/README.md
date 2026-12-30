@@ -14,6 +14,20 @@ Boundary rules:
 
 Multi-tenancy, the event spine, the crypto boundary, audit/export rights, and the license verifier stay in core.
 
+## Certificate workflows in Free Core
+
+`cmd/trstctl/attach_families.go` attaches these packages in every build.
+Their migrations and event projections run in Core, including when replaying
+history from an older deployment. Retain the tenant and permission checks.
+Historical registrations and jobs alone cannot authorize recurring work.
+
+- `internal/estate` combines [signed CBOMs](../docs/features/several-installations.md)
+  from consenting installations. Network collection needs a schedule per site.
+- `internal/adcsforests` handles [migration across forests](../docs/features/adcs-forest-migration.md).
+  Each forest has its own read schedule. Move approvals are separate.
+- `internal/cmdbsync` handles [continuous ServiceNow CMDB reconciliation](../docs/features/servicenow-sync.md).
+  The worker checks independent approval for the current settings before it writes.
+
 ## What left this tree on 2026-09-20
 
 The patent-pending families and PQC ship in the core under the Business Source License 1.1
@@ -60,10 +74,6 @@ What a customer needs to see, approve and end its provider's access stays in `we
   OIDC, shared sessions, auth hooks, `api.WithSCIM`, tenant isolation and route
   admission remain core. Provider operator authentication remains a separate plane.
 
-- `ee/cmdbsync`: keeps ServiceNow's configuration database up to date after every
-  lifecycle change, attached under `FeatureCMDBSync` (`cmdb_sync`). The certificate export and the
-  scheduled reading of owners remain core.
-
 - `ee/clusterfuzz`: isolated test-only bridge packages that let the stock
   ClusterFuzzLite Go helper compile external-package Enterprise fuzz targets
   without weakening the AN-9 core-to-EE import fence.
@@ -91,13 +101,6 @@ What a customer needs to see, approve and end its provider's access stays in `we
 - `ee/appliancehsm`: renewal with keys made in the HSM of an F5 BIG-IP (`appliance_hsm`): the
   table of what F5 documents, the device work that a relay does, the record of each key and its
   removal. Core keeps the refusal to replace such a key with a software key.
-- `ee/adcsforests`: migration across several Active Directory forests (`adcs_forests`):
-  forests read by their relays, dependencies, approved waves over the free moves between
-  authorities, retirement criteria and signed evidence. Core keeps the routes, the relay's
-  read and the offline check.
-- `ee/estate`: one CBOM across several installations (`estate_cbom`): the register
-  of installations, sharing by consent, the consolidated picture and its signed
-  evidence. Core keeps the routes and their refusal, and verifies the evidence.
 - `ee/pamsearch`: search across session recordings (`pam_recording_search`). Core keeps the
   route, its refusal, and listing, opening, verifying, exporting and holding a recording.
 - `ee/pamcases`: the investigation of privileged access as a case (`pam_cases`). Core

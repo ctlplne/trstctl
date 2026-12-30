@@ -9,6 +9,9 @@ import { pageWords, searchPlaces } from "@/lib/searchWords";
 
 // What people type, and the place that answers it.
 const questions: Array<[string, string]> = [
+  ["consolidated cbom", "/estate"],
+  ["multi-forest", "/adcs-forests"],
+  ["cmdb reconciliation", "/cmdb-sync"],
   ["revoke", "/certificates?tab=crlct"],
   ["revocation", "/certificates?tab=crlct"],
   ["api token", "/admin/access"],

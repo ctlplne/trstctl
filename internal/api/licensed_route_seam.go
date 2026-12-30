@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"time"
 
@@ -78,6 +79,33 @@ func (a *API) SubjectRights(ctx context.Context, tenantID, subject string) (func
 		return nil, err
 	}
 	return found.can, nil
+}
+
+// RequireMutationBody prevents an empty JSON request from matching a
+// historical receipt recorded after its handler had consumed the body.
+// Check the actual stream, including chunked uploads. The normal recorder
+// still owns the size limit, binding, restoration and wiping of those bytes.
+func RequireMutationBody(r *http.Request) {
+	if r.Body == nil {
+		r.Body = http.NoBody
+	}
+	r.Body = &requiredMutationBody{ReadCloser: r.Body}
+}
+
+type requiredMutationBody struct {
+	io.ReadCloser
+	received bool
+}
+
+func (b *requiredMutationBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if n > 0 {
+		b.received = true
+	}
+	if !b.received && errors.Is(err, io.EOF) {
+		return 0, io.ErrUnexpectedEOF
+	}
+	return n, err
 }
 
 // MutateWithBodyLimit is Mutate for a licensed route that takes a larger file.

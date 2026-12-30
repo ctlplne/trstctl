@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"time"
 
-	"trstctl.com/trstctl/ee/estate"
 	"trstctl.com/trstctl/internal/crypto/jose"
+	"trstctl.com/trstctl/internal/estate"
 )
 
 // The documents that travel between a center and a site. A signed document's

@@ -131,12 +131,32 @@ func TestServedSingleOperatorApprovesOwnRequest(t *testing.T) {
 		t.Fatalf("governed transition after the single-operator approval: %d %s", st, body)
 	}
 
+	// Repeating the same pending request must show current standing,
+	// without deciding it or retaining an exception after membership changes.
+	checkHint := func(identityID, name string, soloAvailable bool) {
+		t.Helper()
+		st, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/identities/"+identityID+"/transitions", solo, "solo-issue-"+name,
+			map[string]any{"to": "issued", "reason": "single operator"})
+		var problem struct {
+			Detail  string `json:"detail"`
+			Request string `json:"approval_request_id"`
+			Alone   bool   `json:"may_approve_alone"`
+		}
+		if st != http.StatusForbidden || json.Unmarshal(body, &problem) != nil || problem.Request == "" || problem.Alone != soloAvailable ||
+			strings.Contains(problem.Detail, "--single-operator=true") != soloAvailable ||
+			soloAvailable && (strings.Contains(problem.Detail, "second person") || strings.Contains(problem.Detail, "Nobody else")) {
+			t.Errorf("waiting for approval, single operator=%v: %d %s", soloAvailable, st, body)
+		}
+	}
+
 	// A second operator ends the standing by existing.
-	_, secondRequest, secondDigest := governed("second")
+	secondID, secondRequest, secondDigest := governed("second")
+	checkHint(secondID, "second", true)
 	if st, body := secretsReqKey(t, h, http.MethodPut, "/api/v1/access/members/second-operator", solo, "solo-second",
 		map[string]any{"display_name": "second", "email": "second@solo.example.test", "roles": []string{"operator"}, "source": "manual"}); st != http.StatusOK {
 		t.Fatalf("add a second operator: %d %s", st, body)
 	}
+	checkHint(secondID, "second", false)
 	if st, body := approve(solo, "solo-second-approve", secondRequest, secondDigest, true); st != http.StatusForbidden || !strings.Contains(body, "single-operator approval is not available") {
 		t.Fatalf("single-operator approval with a second operator present: %d %s", st, body)
 	}

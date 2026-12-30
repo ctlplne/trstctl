@@ -130,7 +130,28 @@ func (r *relayCredentialResolver) resolveJobCredential(
 			return redeemedMaterial{}, err
 		}
 		return r.resolveSourceReferenceNames(ctx, tenantID, command.SourceID, command.CredentialRefs())
-	case "adcs.inventory", "adcs.inventory.enrollment_groups", "adcs.inventory.endpoint_probe", relay.KindADCSForestRead:
+	case relay.KindADCSForestRead:
+		// A source edit between the lease check and key lookup must not
+		// send the bind credential to the previous directory. Recheck
+		// here before opening it and again at the atomic handoff.
+		var intent relay.ADCSForestReadIntent
+		if json.Unmarshal(job.Payload, &intent) != nil || relay.ValidateADCSForestIntent(intent) != nil ||
+			intent.RequiredAgentID != job.RequiredAgentID || intent.SourceID == "" || r == nil || r.store == nil {
+			return redeemedMaterial{}, credref.ErrReadAuthorityRevoked
+		}
+		source, err := r.store.GetDiscoverySource(ctx, tenantID, intent.SourceID)
+		if store.IsNotFound(err) || err == nil && (source.Kind != "adcs" || !intent.MatchesSource(source.Config)) {
+			return redeemedMaterial{}, credref.ErrReadAuthorityRevoked
+		}
+		if err != nil {
+			return redeemedMaterial{}, err
+		}
+		refs := []string{intent.PasswordRef}
+		if intent.TLSCARef != "" && intent.TLSCARef != intent.PasswordRef {
+			refs = append(refs, intent.TLSCARef)
+		}
+		return r.resolveSourceReferenceNames(ctx, tenantID, intent.SourceID, refs)
+	case "adcs.inventory", "adcs.inventory.enrollment_groups", "adcs.inventory.endpoint_probe":
 		// F1: an AD CS inventory redeems a directory bind credential. Its
 		// payload is not a sealed connector deploy, so it resolves the
 		// secret:// references named in the job payload, under the source's

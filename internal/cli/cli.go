@@ -628,7 +628,7 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 	if status/100 != 2 {
 		_, _ = fmt.Fprintln(stderr, refusedLine(status, respBody))
 		if status == http.StatusForbidden && idemKey != "" && approvalIsWaiting(respBody) {
-			_, _ = fmt.Fprintf(stderr, "hint: a second person must approve this request. When they have, run the same command again.%s\n", sameKeyHint(memory, idemKey))
+			_, _ = fmt.Fprintf(stderr, "hint: approval is pending. After approval, run the same command again.%s\n", sameKeyHint(memory, idemKey))
 		}
 		if status == http.StatusForbidden && idemKey != "" && approvalEndedFor(respBody) {
 			_, _ = fmt.Fprintln(stderr, "hint: the request for this command ended. Run the command again to ask anew; it starts with a new Idempotency-Key.")
@@ -926,10 +926,13 @@ func buildRequest(cmd Command, args []string, stdin io.Reader) (path string, que
 	if cmd.Body == bodyEnabledFlag {
 		queryNames = append(append([]string(nil), cmd.Query...), "enabled", "reason")
 	}
+	if cmd.Body == bodyScheduleFlag {
+		queryNames = append(slices.Clone(cmd.Query), "enabled")
+	}
 	if cmd.Body == bodyUncertainRelease {
 		queryNames = append(append([]string(nil), cmd.Query...), "reason", "acknowledge", "approval_request_id")
 	}
-	if cmd.Body == bodyReasonFlag {
+	if cmd.Body == bodyReasonFlag || cmd.Body == bodyReasonOrFile {
 		queryNames = append(append([]string(nil), cmd.Query...), "reason")
 	}
 	if cmd.Body == bodyRoleAnswer {
@@ -947,7 +950,7 @@ func buildRequest(cmd Command, args []string, stdin io.Reader) (path string, que
 	if cmd.SingleOperator {
 		queryNames = append(append([]string(nil), queryNames...), "single_operator")
 	}
-	positionals, query, bodyFilePath, force, err := splitArgs(args, queryNames)
+	positionals, query, bodyFilePath, force, err := splitArgs(args, queryNames, cmd.Body)
 	if err != nil {
 		return "", nil, nil, false, err
 	}
@@ -1004,7 +1007,20 @@ func buildRequest(cmd Command, args []string, stdin io.Reader) (path string, que
 			return "", nil, nil, false, err
 		}
 	}
-	if cmd.Body == bodyReasonFlag {
+	if cmd.Body == bodyReasonOrFile && bodyFilePath != "" {
+		if query.Has("reason") {
+			return "", nil, nil, false, errors.New("supply the reason once, with --reason or -f")
+		}
+		body, err = readBody(bodyFilePath, stdin)
+		if err != nil {
+			return "", nil, nil, false, err
+		}
+		// Preserve the exact bytes of a request being repeated after approval.
+		var fields map[string]string
+		if err := json.Unmarshal(body, &fields); err != nil || len(fields) != 1 || strings.TrimSpace(fields["reason"]) == "" {
+			return "", nil, nil, false, errors.New(`supply a JSON object with a non-empty "reason" string`)
+		}
+	} else if cmd.Body == bodyReasonFlag || cmd.Body == bodyReasonOrFile {
 		reason := strings.TrimSpace(query.Get("reason"))
 		if reason == "" {
 			return "", nil, nil, false, fmt.Errorf("%s requires --reason: say why", strings.Join(cmd.Name, " "))
@@ -1020,9 +1036,10 @@ func buildRequest(cmd Command, args []string, stdin io.Reader) (path string, que
 			return "", nil, nil, false, err
 		}
 	}
-	if cmd.Body == bodyEnabledFlag {
-		enabled, err := strconv.ParseBool(strings.TrimSpace(query.Get("enabled")))
-		if err != nil {
+	if cmd.Body == bodyEnabledFlag || cmd.Body == bodyScheduleFlag {
+		raw := strings.TrimSpace(query.Get("enabled"))
+		enabled, err := strconv.ParseBool(raw)
+		if err != nil || (cmd.Body == bodyScheduleFlag && raw != "true" && raw != "false") {
 			return "", nil, nil, false, fmt.Errorf("%s requires --enabled=true or --enabled=false", strings.Join(cmd.Name, " "))
 		}
 		query.Del("enabled")
@@ -1218,7 +1235,7 @@ func validateExactApprovalBody(cmd Command, body []byte) error {
 
 // splitArgs separates positional arguments, recognized query flags, and the -f
 // body file from a command's arguments, in any order.
-func splitArgs(args, queryNames []string) (positionals []string, query url.Values, bodyFile string, force bool, err error) {
+func splitArgs(args, queryNames []string, mode bodyMode) (positionals []string, query url.Values, bodyFile string, force bool, err error) {
 	allowed := map[string]bool{}
 	for _, q := range queryNames {
 		allowed[q] = true
@@ -1227,14 +1244,22 @@ func splitArgs(args, queryNames []string) (positionals []string, query url.Value
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
-		case a == "-f" || a == "--file":
-			i++
-			if i >= len(args) {
-				return nil, nil, "", false, fmt.Errorf("-f requires a value")
+		case a == "-f" || a == "--file" || strings.HasPrefix(a, "-f="):
+			if mode == bodyScheduleFlag {
+				return nil, nil, "", false, errors.New("use --enabled=true or --enabled=false to set a schedule")
 			}
-			bodyFile = args[i]
-		case strings.HasPrefix(a, "-f="):
-			bodyFile = strings.TrimPrefix(a, "-f=")
+			file, inline := strings.CutPrefix(a, "-f=")
+			if !inline {
+				i++
+				if i >= len(args) {
+					return nil, nil, "", false, errors.New("-f requires a value")
+				}
+				file = args[i]
+			}
+			if mode == bodyReasonOrFile && (bodyFile != "" || strings.TrimSpace(file) == "") {
+				return nil, nil, "", false, errors.New("supply one reason with --reason or one request file")
+			}
+			bodyFile = file
 		case a == "--force":
 			force = true
 		case strings.HasPrefix(a, "--force="):
@@ -1254,6 +1279,9 @@ func splitArgs(args, queryNames []string) (positionals []string, query url.Value
 					return nil, nil, "", false, fmt.Errorf("flag --%s requires a value", name)
 				}
 				val = args[i]
+				if mode == bodyReasonOrFile && name == "reason" && strings.HasPrefix(val, "-") {
+					return nil, nil, "", false, errors.New("supply text after --reason or use --reason=text")
+				}
 			}
 			// Operator-facing flags may spell an existing API query with hyphens.
 			// Keep the wire key exact and still reject every undeclared query.
@@ -1266,6 +1294,9 @@ func splitArgs(args, queryNames []string) (positionals []string, query url.Value
 					return nil, nil, "", false, fmt.Errorf("--%s goes before the command: trstctl-cli --%s ... <command>", name, name)
 				}
 				return nil, nil, "", false, fmt.Errorf("unknown flag --%s", name)
+			}
+			if (mode == bodyScheduleFlag || mode == bodyReasonOrFile) && query.Has(canonicalName) {
+				return nil, nil, "", false, fmt.Errorf("supply --%s only once", name)
 			}
 			if canonicalName == "csr" && query.Has(canonicalName) {
 				return nil, nil, "", false, fmt.Errorf("--csr accepts exactly one public request")
@@ -1460,8 +1491,11 @@ func commandUsage(w io.Writer, cmd Command) {
 	if cmd.Body == bodyTransition {
 		_, _ = fmt.Fprint(w, " (--csr <public-request.pem|-> | -f <request.json|->)")
 	}
-	if cmd.Body == bodyEnabledFlag {
+	if cmd.Body == bodyEnabledFlag || cmd.Body == bodyScheduleFlag {
 		_, _ = fmt.Fprint(w, " --enabled=true|false")
+	}
+	if cmd.Body == bodyReasonOrFile {
+		_, _ = fmt.Fprint(w, " (--reason text | -f <request.json|->)")
 	}
 	if cmd.Body == bodyReasonFlag {
 		_, _ = fmt.Fprint(w, " --reason text")
@@ -1554,8 +1588,11 @@ func commandExample(cmd Command) string {
 	if cmd.Body == bodyCertificateFile {
 		parts = append(parts, "-f", "server.pem")
 	}
-	if cmd.Body == bodyEnabledFlag {
+	if cmd.Body == bodyEnabledFlag || cmd.Body == bodyScheduleFlag {
 		parts = append(parts, "--enabled=true")
+	}
+	if cmd.Body == bodyReasonOrFile {
+		parts = append(parts, "--reason", `"CHG0040012 - keep approved certificate fields current"`)
 	}
 	if cmd.Body == bodyReasonFlag {
 		parts = append(parts, "--reason", "\"the host is retired\"")

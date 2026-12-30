@@ -405,3 +405,32 @@ func TestTrustedKeysParsesLdflagsPayload(t *testing.T) {
 		t.Fatalf("rotation bake parsed wrong: %d keys", len(keys))
 	}
 }
+
+// A v3 license can still name what used to be an Enterprise feature.
+// These claims stay signed and verifiable but no longer grant a paid capability.
+func TestHistoricalCoreExtras(t *testing.T) {
+	priv, pub := testKeypair(t)
+	now := time.Now().UTC()
+	retired := []Feature{"estate_cbom", "adcs_forests", "cmdb_sync"}
+	for _, expires := range []time.Time{now.Add(time.Hour), now.Add(-time.Minute), now.Add(-GracePeriod - time.Hour)} {
+		c := testClaims(TierEnterprise, expires)
+		c.Features = retired
+		m := managerAt(t, c, priv, pub, now)
+		if len(m.claims.Features) != len(retired) || m.Tier() != TierEnterprise || m.Has(FeatureProviderPlane) {
+			t.Fatal("historical claims were lost or changed the tier")
+		}
+		if want := m.State() != StateReadOnly; (m.Mode(FeaturePAMCases) == ModeEnabled) != want {
+			t.Fatalf("case management in %v no longer follows its own entitlement", m.State())
+		}
+		for idx, name := range retired {
+			if m.claims.Features[idx] != name || m.Has(name) || m.Mode(name) != ModeOff || FeatureTier(name) != TierCommunity {
+				t.Errorf("%s is still treated as a commercial capability in %s", name, m.State())
+			}
+			for _, f := range m.Info().Features {
+				if f.Name == name {
+					t.Errorf("retired feature %s offered in edition table", name)
+				}
+			}
+		}
+	}
+}

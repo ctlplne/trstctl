@@ -2048,8 +2048,14 @@ enrolled network relay, and its schedule sets `execution: "relay"` and
 `allow_private_endpoint: false` in `itsm.servicenow.bindings[]` before
 configuring the tenant schedule through the Ownership console, API or CLI.
 That binding cannot authorize a control-plane ticket or response dispatch.
-The control plane never polls the CMDB directly. The legacy `env:` default
-above is for ticket dispatch and cannot activate CMDB reconciliation.
+For ownership reads, the relay polls the CMDB. The legacy `env:` default
+above is for ticket dispatch and cannot activate ownership reconciliation.
+
+[Continuous certificate reconciliation](features/servicenow-sync.md) is a
+separate Free Core workflow. Its control-plane worker uses a dedicated
+write credential and instance settings. For an old instance without
+independent approval, choose **Switch off** first. Preview the destination
+and fields, give a reason, obtain independent approval and enable writes.
 
 To resolve a ticket that trstctl opened, press **Close ticket** where the console shows it, or
 run `trstctl-cli itsm tickets close <id> -f close.json` with `{"reason":"..."}` (for ServiceNow,
@@ -6024,7 +6030,7 @@ trstctl ships as a single binary. [Install, renew and move a license](license-li
 says what to do, step by step.
 
 <!-- edition-ledger:begin enterprise-features -->
-Enterprise features are FIPS artifact posture, HA support, BYOK, governance, tenant SAML/LDAP/SCIM (Enterprise SSO), audit anchoring, retention and compliance packaging, search across session recordings, one CBOM across several installations, continuous ServiceNow configuration database sync, cases for privileged access, recurring access reviews, central policy for several installations, migration across several Active Directory forests and Keys in an appliance's HSM.
+Enterprise features are FIPS artifact posture, HA support, BYOK, governance, tenant SAML/LDAP/SCIM (Enterprise SSO), audit anchoring, retention and compliance packaging, search across session recordings, cases for privileged access, recurring access reviews, central policy for several installations and Keys in an appliance's HSM.
 <!-- edition-ledger:end enterprise-features -->
 
 Paid features unlock through an offline, no-phone-home license check: the

@@ -3083,6 +3083,9 @@
           "rows_rejected": {
             "type": "integer"
           },
+          "schedule_enabled": {
+            "type": "boolean"
+          },
           "source_id": {
             "type": "string"
           },
@@ -3212,6 +3215,17 @@
           "dns_name",
           "source_id",
           "ca_configs"
+        ],
+        "type": "object"
+      },
+      "ADCSForestScheduleRequest": {
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
         ],
         "type": "object"
       },
@@ -20552,6 +20566,7 @@
       "CMDBSyncEnableRequest": {
         "properties": {
           "reason": {
+            "description": "An independent reviewer must approve this reason and the preview. A missing or blank reason returns HTTP 400.",
             "type": "string"
           }
         },
@@ -37322,6 +37337,9 @@
             "format": "date-time",
             "type": "string"
           },
+          "schedule_enabled": {
+            "type": "boolean"
+          },
           "share_id": {
             "type": "string"
           },
@@ -37406,6 +37424,17 @@
           "business_unit",
           "card",
           "fingerprint"
+        ],
+        "type": "object"
+      },
+      "EstateInstallationScheduleRequest": {
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
         ],
         "type": "object"
       },
@@ -37781,7 +37810,8 @@
               "queued",
               "working",
               "done",
-              "failed"
+              "failed",
+              "held"
             ],
             "type": "string"
           },
@@ -71009,6 +71039,10 @@
           "instance": {
             "type": "string"
           },
+          "may_approve_alone": {
+            "description": "The requester can review this pending certificate approval under single-operator mode. Approving it still requires explicit confirmation and a fresh permission check.",
+            "type": "boolean"
+          },
           "status": {
             "type": "integer"
           },
@@ -102870,6 +102904,12 @@
           }
         ],
         "summary": "List the Active Directory forests: whether each is known now, or unknown since when",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "agents:read",
+            "when": "to include the relay ID"
+          }
+        ],
         "x-trstctl-permission": "discovery:read"
       },
       "post": {
@@ -102936,6 +102976,12 @@
           }
         ],
         "summary": "Add a forest from its AD CS discovery source and the authorities to read",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "agents:read",
+            "when": "to include the relay ID"
+          }
+        ],
         "x-trstctl-permission": "discovery:write"
       }
     },
@@ -103003,6 +103049,12 @@
           }
         ],
         "summary": "Stop reading a forest and forget what was read; the directory is not touched",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "agents:read",
+            "when": "to include the relay ID"
+          }
+        ],
         "x-trstctl-permission": "discovery:write"
       },
       "get": {
@@ -103059,6 +103111,12 @@
           }
         ],
         "summary": "One forest: authorities, templates, trusts and what was last read",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "agents:read",
+            "when": "to include the relay ID"
+          }
+        ],
         "x-trstctl-permission": "discovery:read"
       }
     },
@@ -103258,6 +103316,95 @@
           }
         ],
         "summary": "Ask the forest's relay to read its trusts and issued certificates now",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "agents:read",
+            "when": "to include the relay ID"
+          }
+        ],
+        "x-trstctl-permission": "discovery:write"
+      }
+    },
+    "/api/v1/adcs-forests/forests/{id}/schedule": {
+      "post": {
+        "operationId": "setADCSForestSchedule",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ADCSForestScheduleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ADCSForest"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Start or stop recurring reads through this forest's relay",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "agents:read",
+            "when": "to include the relay ID"
+          }
+        ],
         "x-trstctl-permission": "discovery:write"
       }
     },
@@ -103371,6 +103518,12 @@
           }
         ],
         "summary": "Create a migration program, or replace its plan of waves and groups",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:read",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "discovery:write"
       }
     },
@@ -103438,6 +103591,12 @@
           }
         ],
         "summary": "Remove a program; moves that were started stay and can be taken back on their own page",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:read",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "discovery:write"
       },
       "get": {
@@ -103494,6 +103653,12 @@
           }
         ],
         "summary": "One program: its waves, each group's approval, move and state",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:read",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "discovery:read"
       }
     },
@@ -103552,6 +103717,12 @@
           }
         ],
         "summary": "Get the signed evidence of a migration by forest, which verifies offline",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:read",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "audit:read",
         "x-trstctl-sensitive-response": true
       }
@@ -103630,6 +103801,16 @@
           }
         ],
         "summary": "Accept, with a reason, a certificate that will be left at the old authority",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:read",
+            "when": "always"
+          },
+          {
+            "permission": "certs:issue",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "approvals:review"
       }
     },
@@ -103706,6 +103887,12 @@
           }
         ],
         "summary": "Retry failed sites and carry approved ones on",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:read",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "certs:issue"
       }
     },
@@ -103792,6 +103979,16 @@
           }
         ],
         "summary": "Approve or refuse a group as its named approver",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:read",
+            "when": "always"
+          },
+          {
+            "permission": "certs:issue",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "approvals:review"
       }
     },
@@ -103878,6 +104075,12 @@
           }
         ],
         "summary": "Put the certificates of one group back",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:read",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "certs:issue"
       }
     },
@@ -103936,6 +104139,12 @@
           }
         ],
         "summary": "Say what each group of a migration would move, what cannot move and why, and what waits",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:read",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "discovery:read"
       }
     },
@@ -103994,6 +104203,12 @@
           }
         ],
         "summary": "Say for each old authority what still depends on it and what to do before it can be retired",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:read",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "discovery:read"
       },
       "post": {
@@ -104069,6 +104284,12 @@
           }
         ],
         "summary": "Record that an old authority meets every criterion and is retired",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:read",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "certs:issue"
       }
     },
@@ -104145,6 +104366,12 @@
           }
         ],
         "summary": "Start every approved group of a wave inside its time window; groups of an unknown forest do not start",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:read",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "certs:issue"
       }
     },
@@ -114560,7 +114787,7 @@
             "SessionCookie": []
           }
         ],
-        "summary": "Switch the writing on; a second person decides where the installation asks for two",
+        "summary": "Enable ServiceNow writes after an independent reviewer approves the preview",
         "x-trstctl-permission": "connectors:write"
       }
     },
@@ -114643,6 +114870,12 @@
           }
         ],
         "summary": "List the configuration items: written values, conflicts, doubles and refusals",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:read",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "connectors:read"
       }
     },
@@ -114729,6 +114962,12 @@
           }
         ],
         "summary": "Keep ServiceNow's value, overwrite it, or make a deleted record again",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:read",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "connectors:write"
       }
     },
@@ -114796,6 +115035,12 @@
           }
         ],
         "summary": "Read ServiceNow and say what the next run would write",
+        "x-trstctl-also-requires": [
+          {
+            "permission": "certs:read",
+            "when": "always"
+          }
+        ],
         "x-trstctl-permission": "connectors:write"
       }
     },
@@ -123418,6 +123663,83 @@
           }
         ],
         "summary": "Take a carried export of a registered installation and read it in the background",
+        "x-trstctl-permission": "estate:manage"
+      }
+    },
+    "/api/v1/estate/installations/{id}/schedule": {
+      "post": {
+        "operationId": "setEstateInstallationSchedule",
+        "parameters": [
+          {
+            "description": "Caller-supplied idempotency key; replays return the original mutation result.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EstateInstallationScheduleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstateInstallation"
+                }
+              }
+            },
+            "description": "success"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "client error"
+          },
+          "5XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "server error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SessionCookie": []
+          }
+        ],
+        "summary": "Start or stop recurring network collection from this installation",
         "x-trstctl-permission": "estate:manage"
       }
     },

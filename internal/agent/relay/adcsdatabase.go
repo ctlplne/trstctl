@@ -3,6 +3,7 @@
 package relay
 
 import (
+	"bufio"
 	"context"
 	"encoding/csv"
 	"encoding/json"
@@ -135,6 +136,10 @@ func ValidateADCSDatabaseReport(intent ADCSDatabaseIntent, r ADCSDatabaseReport)
 		return errors.New("relay: CA database report names a different CA than the queued read")
 	case s.Issued < 0 || s.Pending < 0 || s.Revoked < 0 || s.Denied < 0 || s.Failed < 0 || s.Unknown < 0 || s.Unparsed < 0 || r.RowsRejected < 0:
 		return errors.New("relay: CA database report has a negative count")
+	case s.Issued > maxCertutilRows || s.Pending > maxCertutilRows || s.Revoked > maxCertutilRows ||
+		s.Denied > maxCertutilRows || s.Failed > maxCertutilRows || s.Unknown > maxCertutilRows || r.RowsRejected > maxCertutilRows:
+		// Bound each addend first. Otherwise a corrupt report can wrap the sum back to zero.
+		return errors.New("relay: CA database report exceeds the row bound")
 	case s.Issued+s.Pending+s.Revoked+s.Denied+s.Failed+s.Unknown != s.Total:
 		return errors.New("relay: CA database dispositions do not add up to the total")
 	case s.Unparsed > s.Issued:
@@ -288,10 +293,52 @@ func readCertutilView(ctx context.Context, certutil, caConfig string) ([]map[str
 	ctx, cancel := context.WithTimeout(ctx, certutilTimeout)
 	defer cancel()
 	rows, err := readCertutilCSV(ctx, certutil, "-config", caConfig, "-view", "-out", certutilViewColumns, "csv")
-	if !errors.Is(err, errCertutilOutputBound) {
-		return rows, err
+	if errors.Is(err, errCertutilOutputBound) {
+		return readCertutilViewPaged(ctx, certutil, caConfig)
 	}
-	return readCertutilViewPaged(ctx, certutil, caConfig)
+	if err != nil {
+		return nil, err
+	}
+	if _, _, err := indexDatabaseRequests(rows); err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+// A missing ID is still one rejected row in the summary. A malformed ID
+// cannot be used as a range boundary, even if it starts with digits.
+func databaseRequestID(fields map[string]string) (int, error) {
+	raw := strings.TrimSpace(fields["RequestID"])
+	if raw == "" || raw == "EMPTY" {
+		return 0, nil
+	}
+	id, err := strconv.Atoi(raw)
+	if err != nil || id <= 0 {
+		return 0, errors.New("relay: certutil returned an invalid request ID")
+	}
+	return id, nil
+}
+
+// Each CA request has one identity. Counting the same ID twice can hide a
+// missing pending request, even when the total row count looks right.
+func indexDatabaseRequests(rows []map[string]string) (map[int]bool, []map[string]string, error) {
+	ids := make(map[int]bool, len(rows))
+	var missing []map[string]string
+	for _, fields := range rows {
+		id, err := databaseRequestID(fields)
+		if err != nil {
+			return nil, nil, err
+		}
+		if id == 0 {
+			missing = append(missing, fields)
+			continue
+		}
+		if ids[id] {
+			return nil, nil, errors.New("relay: certutil repeated a request ID")
+		}
+		ids[id] = true
+	}
+	return ids, missing, nil
 }
 
 // readCertutilViewPaged lists the database's request ids (a small read: one
@@ -304,18 +351,18 @@ func readCertutilViewPaged(ctx context.Context, certutil, caConfig string) ([]ma
 	if err != nil {
 		return nil, err
 	}
-	var rows []map[string]string
-	ids := make([]int, 0, len(idRows))
-	seen := map[int]bool{}
-	for _, r := range idRows {
-		id := adcsdb.RequestIDOf(r)
-		switch {
-		case id <= 0:
-			rows = append(rows, r)
-		case !seen[id]:
-			seen[id] = true
-			ids = append(ids, id)
-		}
+	if len(idRows) == 0 {
+		// The full view just exceeded its byte bound. An empty selection
+		// cannot establish that all its requests were accounted for.
+		return nil, errors.New("relay: certutil returned no IDs for an oversized view")
+	}
+	expected, rows, err := indexDatabaseRequests(idRows)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]int, 0, len(expected))
+	for id := range expected {
+		ids = append(ids, id)
 	}
 	sort.Ints(ids)
 	var readRange func(ids []int, lo int) error
@@ -335,6 +382,21 @@ func readCertutilViewPaged(ctx context.Context, certutil, caConfig string) ([]ma
 		}
 		if err != nil {
 			return err
+		}
+		// The order of the second query is immaterial. The set in this
+		// range must be exactly the one we selected before splitting.
+		if len(page) != len(ids) {
+			return errors.New("relay: the request set changed during the database read")
+		}
+		for _, fields := range page {
+			id, err := databaseRequestID(fields)
+			if err != nil {
+				return err
+			}
+			if id <= lo || id > hi || !expected[id] {
+				return errors.New("relay: certutil returned a missing, repeated or unexpected request ID")
+			}
+			delete(expected, id)
 		}
 		rows = append(rows, page...)
 		if len(rows) > maxCertutilRows {
@@ -378,7 +440,14 @@ func readCertutilCSV(ctx context.Context, certutil string, args ...string) ([]ma
 		return nil, err
 	}
 	counted := &countingReader{r: io.LimitReader(stdout, certutilOutputBound+1)}
-	rows, parseErr := parseCertutilCSV(counted)
+	var columns string
+	for i := 1; i < len(args); i++ {
+		if args[i-1] == "-out" {
+			columns = args[i]
+			break
+		}
+	}
+	rows, parseErr := parseCertutilCSV(counted, columns)
 	if counted.n > certutilOutputBound {
 		// Whatever the parser made of the cut output, the read is over the
 		// bound (A162-L1 pages it).
@@ -409,16 +478,42 @@ func (c *countingReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func parseCertutilCSV(r io.Reader) ([]map[string]string, error) {
-	reader := csv.NewReader(r)
-	reader.FieldsPerRecord = -1
-	reader.LazyQuotes = true
+// A recognition failure must not look like an empty CA. Check the ID and
+// disposition columns each view requested, even for a header without data.
+// Revocation readback requests no ID and ID-only pages have no disposition.
+func parseCertutilCSV(r io.Reader, columns string) ([]map[string]string, error) {
+	// A byte order mark precedes the first quote, outside the CSV record.
+	input := bufio.NewReader(r)
+	if prefix, err := input.Peek(3); err == nil && string(prefix) == "\xef\xbb\xbf" {
+		_, _ = input.Discard(3)
+	}
+	// Require balanced quotes and the header's field count on every record.
+	reader := csv.NewReader(input)
 	header, err := reader.Read()
 	if err != nil {
 		return nil, errors.New("relay: certutil printed no CSV header")
 	}
-	for i := range header {
-		header[i] = strings.TrimSpace(strings.TrimPrefix(header[i], string(rune(0xFEFF))))
+	seen := make(map[string]bool, len(header))
+	for i, v := range header {
+		name := strings.TrimSpace(v)
+		switch name {
+		case "Request ID", "RequestId", "Issued Request ID":
+			name = "RequestID"
+		case "Disposition", "Request Disposition":
+			name = "Request.Disposition"
+		case "Serial Number":
+			name = "SerialNumber"
+		}
+		if name == "" || seen[name] {
+			return nil, errors.New("relay: certutil returned an empty or duplicate column")
+		}
+		seen[name] = true
+		header[i] = name
+	}
+	for _, name := range strings.Split(columns, ",") {
+		if (name == "RequestID" || name == "Request.Disposition") && !seen[name] {
+			return nil, errors.New("relay: certutil omitted a required column")
+		}
 	}
 	var rows []map[string]string
 	for {
@@ -434,9 +529,7 @@ func parseCertutilCSV(r io.Reader) ([]map[string]string, error) {
 		}
 		fields := make(map[string]string, len(header))
 		for i, value := range record {
-			if i < len(header) {
-				fields[header[i]] = value
-			}
+			fields[header[i]] = value
 		}
 		rows = append(rows, fields)
 	}

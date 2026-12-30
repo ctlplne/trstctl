@@ -51,9 +51,23 @@ type UpgradePlan struct {
 	InvalidIndexes []string
 	// LockHeld reports that another run holds the migration lock now.
 	LockHeld bool
+	// ScheduleProtocolApplied records the application-level rollback
+	// boundary even after every migration has been applied.
+	ScheduleProtocolApplied bool
 	// ReadModelThrough is the last record of the event log that the read model
 	// holds completely, or 0 for a database without a read model.
 	ReadModelThrough uint64
+}
+
+// ChangesScheduleProtocol identifies the first opt-in worker policies.
+// These migrations preserve data, but a worker predating this protocol
+// can repeat external calls, even after a successful database restore.
+func (m UpgradeMigration) ChangesScheduleProtocol() bool {
+	switch m.Version {
+	case 945004, 950004, 955004:
+		return true
+	}
+	return false
 }
 
 // PendingNames lists the plan's pending migrations by file name, in order.
@@ -217,6 +231,9 @@ func (s *Store) migrationPosition(ctx context.Context) (UpgradePlan, error) {
 				return out, err
 			}
 			applied[version] = checksum
+			if (UpgradeMigration{Version: version}).ChangesScheduleProtocol() {
+				out.ScheduleProtocolApplied = true
+			}
 			if version < extensionMigrationBand && version > out.SchemaVersion {
 				out.SchemaVersion = version
 			}

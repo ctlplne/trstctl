@@ -561,6 +561,12 @@ export const discoveryStatus: Record<string, StatusDescriptor> = {
 };
 
 export const deliveryStatus: Record<string, StatusDescriptor> = {
+  closed: {
+    get label() {
+      return translateNow("notifications.siteClosedBadge");
+    },
+    tone: "neutral",
+  },
   verify_failed: failedCheck,
   evidence_unavailable: {
     get label() {

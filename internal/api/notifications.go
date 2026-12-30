@@ -1286,6 +1286,9 @@ func (a *API) requeueNotification(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
+		if target.SiteClosed && target.DeliveredAt == nil {
+			return 0, nil, errStatus(http.StatusConflict, store.ErrNotificationSiteClosed.Error())
+		}
 		if target.Destination == notify.DestinationApproval {
 			link, parseErr := notify.ParseApprovalLink(tenantID, target.IdempotencyKey, target.Payload)
 			if parseErr != nil {
@@ -1896,7 +1899,8 @@ func toNotificationResponse(row store.NotificationOutboxRecord) notificationResp
 	}
 	// A notice that has no channel to go to has not failed: the dispatcher looks
 	// at it again and finds nothing to send it with. Say that, and do not count
-	// those looks as attempts.
+	// those looks as attempts. After closure keep the queue state until the
+	// worker cancels the warning, but no longer ask for a channel.
 	waiting := row.Status == "pending" && row.LastError == "notification_receiver_not_configured"
 	attempts := row.Attempts
 	if waiting {
@@ -1930,7 +1934,7 @@ func toNotificationResponse(row store.NotificationOutboxRecord) notificationResp
 		EscalationRecipients:   append([]notify.AlertRecipient(nil), alert.EscalationRecipients...),
 		Status:                 row.Status,
 		Attempts:               attempts,
-		WaitingForChannel:      waiting,
+		WaitingForChannel:      waiting && !row.SiteClosed,
 		LastError:              row.LastError,
 		FailureChannel:         row.FailureChannel,
 		FailureTarget:          row.FailureTarget,

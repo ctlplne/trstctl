@@ -105,6 +105,11 @@ func (s *Store) SingleOperatorStandingTx(ctx context.Context, tx pgx.Tx, tenantI
 // those who may write there, so a person who is not a member does not end the
 // standing of the one who is.
 func (s *Store) RequestSingleOperatorStandingTx(ctx context.Context, tx pgx.Tx, subject string, r OperationApprovalRequest) (bool, error) {
+	// A reviewer leaving after a request was opened must never let the
+	// requester authorize continuous exports to ServiceNow alone.
+	if r.ResourceKind == "cmdb_sync_instance" && r.Action == "enable" {
+		return false, nil
+	}
 	kind := authz.ApprovalKindOf(r.ResourceKind, r.Action)
 	name, secret := approvalresource.SecretName(r.ResourceKind, r.ResourceID, r.EvidenceRefs)
 	parts := strings.SplitN(name, "/", 3)

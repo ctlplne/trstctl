@@ -46,9 +46,11 @@ func cmdbSyncSchemas() map[string]*Schema {
 			"certificate_id": str(), "name": str(), "action": choice("create", "update", "unchanged", "conflict", "duplicate", "missing", "cannot_write"),
 			"sys_id": str(), "changes": words(), "note": str(),
 		}, "certificate_id", "name", "action"),
-		"CMDBSyncPreview":       object(map[string]*Schema{"instance_id": str(), "total": num(), "records": list("CMDBSyncPreviewRecord")}, "instance_id", "total", "records"),
-		"CMDBSyncEnableRequest": object(map[string]*Schema{"reason": str()}),
-		"CMDBSyncStopped":       object(map[string]*Schema{"instance": ref("CMDBSyncInstance"), "stays": str()}, "instance", "stays"),
+		"CMDBSyncPreview": object(map[string]*Schema{"instance_id": str(), "total": num(), "records": list("CMDBSyncPreviewRecord")}, "instance_id", "total", "records"),
+		"CMDBSyncEnableRequest": object(map[string]*Schema{
+			"reason": {Type: "string", Description: "An independent reviewer must approve this reason and the preview. A missing or blank reason returns HTTP 400."},
+		}),
+		"CMDBSyncStopped": object(map[string]*Schema{"instance": ref("CMDBSyncInstance"), "stays": str()}, "instance", "stays"),
 		"CMDBSyncConflict": object(map[string]*Schema{
 			"field": str(), "ours": str(), "theirs": str(), "seen_at": stamp(),
 		}, "field", "ours", "theirs", "seen_at"),

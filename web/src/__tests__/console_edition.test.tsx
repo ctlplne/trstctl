@@ -4,11 +4,14 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { AppRoutes } from "@/App";
 import { withPaidNavigation } from "@/edition/navigation";
-import { navSpaces } from "@/lib/navigation";
+import { RbacProvider } from "@/components/rbac";
+import { AppQueryProvider } from "@/lib/query";
+import * as transport from "@/lib/apiTransport";
+import { appRoutePaths, consoleRoutePaths, navSpaces, permissionAnyForPath } from "@/lib/navigation";
 import { consoleEdition, coreSourceRoot, seamEntry, tsconfigFile } from "../../edition.mjs";
 import { findPaidContent, paidSentences } from "../../scripts/check-core-console.mjs";
 
@@ -98,5 +101,62 @@ describe("the console without the paid screens", () => {
     expect(() => withPaidNavigation(navSpaces, [{ space: space.id, group: group.labelKey, item: { ...item, under: "/gone", featureIds: [] } }])).toThrow(
       /no row \/gone/,
     );
+  });
+});
+
+const coreWorkflows = [
+  ["/estate", "Several installations", "estate:read", "/api/v1/estate/picture"],
+  ["/adcs-forests", "Forest migration", "discovery:read", "/api/v1/adcs-forests/forests"],
+  ["/cmdb-sync", "ServiceNow sync", "connectors:read", "/api/v1/cmdb-sync/instances"],
+] as const;
+
+function openWorkflow(address: string, permissions: string[]) {
+  render(
+    <MemoryRouter initialEntries={[address]}>
+      <AppQueryProvider>
+        <RbacProvider permissions={permissions}>
+          <AppRoutes />
+        </RbacProvider>
+      </AppQueryProvider>
+    </MemoryRouter>,
+  );
+}
+
+describe("Core workflows with no paid screens or license", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it.each(coreWorkflows)("opens %s once and asks the server only for the reader’s data", async (address, heading, permission, endpoint) => {
+    expect(appRoutePaths).toContain(address);
+    expect(consoleRoutePaths.filter((path) => path === address)).toHaveLength(1);
+    const entries = navSpaces.flatMap((space) => space.groups.flatMap((group) => group.items)).filter((item) => item.to === address);
+    expect(entries).toHaveLength(1);
+    const parent = address === "/adcs-forests" ? "/migration" : address === "/cmdb-sync" ? "/connectors" : undefined;
+    expect(entries[0].under).toBe(parent);
+    expect(permissionAnyForPath(address)).toEqual([permission]);
+    const read = vi.spyOn(transport, "req").mockResolvedValue({
+      items: [],
+      total: { items: 0, certificates: 0, keys: 0, at_risk: 0, quantum_vulnerable: 0, unknown_algorithm: 0, conflicts: 0 },
+      groups: [],
+      not_covered: [],
+    });
+    const write = vi.spyOn(transport, "mutate").mockRejectedValue(new Error("Unexpected change"));
+    openWorkflow(address, [permission]);
+    expect(await screen.findByRole("heading", { name: heading, level: 1 })).toBeVisible();
+    await waitFor(() => expect(read.mock.calls.some(([path]) => path.startsWith(endpoint))).toBe(true));
+    expect(read.mock.calls.every(([path]) => path.startsWith("/api/v1" + address + "/"))).toBe(true);
+    expect(write).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Enterprise license/i)).toBeNull();
+  });
+
+  it.each(coreWorkflows)("refuses a direct visit to %s without its read permission", async (address, heading, permission) => {
+    const read = vi.spyOn(transport, "req").mockResolvedValue({ items: [] });
+    openWorkflow(address, []);
+    expect(await screen.findByText("Permission denied")).toBeVisible();
+    expect(screen.getByRole("heading", { name: heading, level: 1 })).toBeVisible();
+    expect(screen.getByRole("alert")).toHaveTextContent(permission);
+    expect(read).not.toHaveBeenCalled();
   });
 });

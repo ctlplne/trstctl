@@ -12,7 +12,6 @@ export type PaidMessageKey = keyof typeof import("@paid-console").paidMessageSou
 export type MessageValues = Record<string, number | string>;
 
 export const messages = {
-  // Menu labels of paid pages: the menu renders before the paid sentences load.
   "rehearsalCopy.text": {
     defaultMessage:
       "This is a rehearsal copy. It shows the data of a backup. It sends nothing and refuses changes. Pages that would ask an outside system say that they cannot.",
@@ -29484,10 +29483,761 @@ export const messages = {
   },
   "nav.item.accessCases": { defaultMessage: "Access cases", description: "Menu entry of the paid page for cases of privileged access." },
   "nav.item.applianceHsmKeys": { defaultMessage: "BIG-IP HSM keys", description: "Menu entry of the paid page that lists keys made in BIG-IP HSMs." },
-  "nav.item.adcsForests": { defaultMessage: "Forest migration", description: "Menu entry of the paid page that migrates several Active Directory forests." },
-  "nav.item.cmdbSync": { defaultMessage: "ServiceNow sync", description: "Menu entry of the paid page that keeps ServiceNow records right." },
+  "adcsForests.needsCertRead": {
+    defaultMessage:
+      "You can see program summaries. Ask for certs:read to view certificates, open or change programs, preview moves, review retirement or download evidence.",
+    description: "Explain why the forest program list is limited to summaries.",
+  },
+  "adcsForests.needsDiscoveryWrite": {
+    defaultMessage: "Adding or removing a program requires discovery:write.",
+    description: "Show the permission for changing forest program membership.",
+  },
+  "adcsForests.needsIssuerRead": {
+    defaultMessage: "Choosing a new issuer for a program requires issuers:read.",
+    description: "Show the permission for selecting a migration issuer.",
+  },
+  "adcsForests.needsIssue": {
+    defaultMessage: "Starting a wave, continuing or rolling back moves, deciding a group, accepting exceptions and retiring an authority require certs:issue.",
+    description: "Explain which migration actions require issue permission.",
+  },
+  "adcsForests.needsAudit": {
+    defaultMessage: "Saving signed evidence requires audit:read.",
+    description: "Show the permission for exporting signed migration evidence.",
+  },
+  "adcsForests.namedApprover": {
+    defaultMessage: "Only {who} can approve or refuse this group and accept its exceptions.",
+    description: "Name the assigned migration group approver.",
+  },
+  "adcsForests.startSchedule": { defaultMessage: "Start scheduled reads for {name}", description: "Start recurring reads on the chosen forest." },
+  "adcsForests.stopSchedule": { defaultMessage: "Stop scheduled reads for {name}", description: "Stop recurring reads on the chosen forest." },
+  "adcsForests.scheduled": { defaultMessage: "Scheduled reads are on. The relay reads this forest every six hours.", description: "Forest schedule status." },
+  "estateCbom.startSchedule": { defaultMessage: "Start scheduled collection for {name}", description: "Start collecting from one network installation." },
+  "estateCbom.stopSchedule": { defaultMessage: "Stop scheduled collection for {name}", description: "Stop collecting from one network installation." },
+  "estateCbom.scheduled": { defaultMessage: "Scheduled network collection is on.", description: "Network collection status." },
+  "estateCbom.held": {
+    defaultMessage: "This earlier import is on hold. Submit the signed file again to import it.",
+    description: "An earlier file cannot resume without a new submission.",
+  },
+  "adcsForests.reviewSource": {
+    defaultMessage: "Scheduled reads are paused. Check discovery source {source} and relay {relay} before resuming. Earlier results may be out of date.",
+    description: "The forest needs an operator to verify its source before any scheduled read.",
+  },
+  "adcsForests.unassignedRelay": { defaultMessage: "not specified", description: "A forest has no named relay." },
+  "adcsForests.resume": {
+    defaultMessage: "“Read {name} now” runs once. Starting scheduled reads also lets the relay read the forest every six hours until you stop the schedule.",
+    description: "Distinguish an immediate read from an automatic schedule.",
+  },
+  "estateCbom.needsReview": { defaultMessage: "Review required", description: "An installation awaiting authorization to resume collection." },
+  "estateCbom.reviewCollection": {
+    defaultMessage:
+      "Scheduled collection is paused. Check the address {url} and verify which data agreement {agreement} allows this installation to share. Earlier data may be out of date.",
+    description: "The existing address and agreement identify the source and scope to review.",
+  },
+  "estateCbom.missingAddress": { defaultMessage: "unavailable", description: "A collection address was not returned." },
+  "estateCbom.missingAgreement": { defaultMessage: "unavailable", description: "A collection agreement ID was not returned." },
+  "estateCbom.resumeCollection": {
+    defaultMessage: "“Collect now” runs once. Start scheduled collection only after checking the address and the agreement.",
+    description: "Explain when to start a recurring collection.",
+  },
+  "cmdbSync.review": {
+    defaultMessage:
+      "Review this instance and preview the records before switching on writes. A second person must approve the change. Writes continue across license and edition changes until switched off.",
+    description: "ServiceNow write approval is required on every installation.",
+  },
+  "cmdbSync.awaiting": {
+    defaultMessage: "Writes are still off. Check the approval request and reload the instance before trying again.",
+    description: "An enable request has not produced an enabled instance.",
+  },
+  "adcsForests.accept": {
+    defaultMessage: "Leave it",
+    description: "Forest migration page.",
+  },
+  "adcsForests.accepted": {
+    defaultMessage: "Left behind by {who}: {reason}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.accounts": {
+    defaultMessage: "Accounts that enrolled: {list}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.add": {
+    defaultMessage: "Add a forest",
+    description: "Forest migration page.",
+  },
+  "adcsForests.addButton": {
+    defaultMessage: "Add forest",
+    description: "Forest migration page.",
+  },
+  "adcsForests.addGroup": {
+    defaultMessage: "Add another group",
+    description: "Forest migration page.",
+  },
+  "adcsForests.added": {
+    defaultMessage: "{name} is added. Its relay reads it within a minute.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.applications": {
+    defaultMessage: "Applications: {list}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.approve": {
+    defaultMessage: "Approve {group}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.approved": {
+    defaultMessage: "Approved.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.approver": {
+    defaultMessage: "Who approves this group (their sign-in name)",
+    description: "Forest migration page.",
+  },
+  "adcsForests.authorities": {
+    defaultMessage: "Authorities: {list}.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.authority": {
+    defaultMessage: "Authority",
+    description: "Forest migration page.",
+  },
+  "adcsForests.caConfigs": {
+    defaultMessage: "Authorities, one per line, as HOST\\CA-Name",
+    description: "Forest migration page.",
+  },
+  "adcsForests.canStart": {
+    defaultMessage: "Can start.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.cannotMove": {
+    defaultMessage: "Cannot be moved from here:",
+    description: "Forest migration page.",
+  },
+  "adcsForests.cannotStart": {
+    defaultMessage: "Does not start: {why}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.certificates": {
+    defaultMessage: "Certificates of {name}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.certificatesOf": {
+    defaultMessage: "Certificates of {name}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.chooseAuthority": {
+    defaultMessage: "Choose an authority",
+    description: "Forest migration page.",
+  },
+  "adcsForests.chooseForest": {
+    defaultMessage: "Choose a forest",
+    description: "Forest migration page.",
+  },
+  "adcsForests.chooseIssuer": {
+    defaultMessage: "Choose an issuer",
+    description: "Forest migration page.",
+  },
+  "adcsForests.chooseSource": {
+    defaultMessage: "Choose a source",
+    description: "Forest migration page.",
+  },
+  "adcsForests.confirmRemove": {
+    defaultMessage: "Confirm: remove {name}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.connector": {
+    defaultMessage: "Service on hosts that only a scan found",
+    description: "Forest migration page.",
+  },
+  "adcsForests.connectorNone": {
+    defaultMessage: "None: move managed destinations only",
+    description: "Forest migration page.",
+  },
+  "adcsForests.continue": {
+    defaultMessage: "Continue {group}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.count": {
+    defaultMessage: "{count} certificates not expired.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.countUnknown": {
+    defaultMessage: "How many certificates it has is not known yet.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.dependencies": {
+    defaultMessage: "What depends on {name}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.description": {
+    defaultMessage:
+      "Move the certificates of several Active Directory forests to the issuers you choose, forest by forest. trstctl never changes a directory or a trust.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.dnsName": {
+    defaultMessage: "DNS name of the forest",
+    description: "Forest migration page.",
+  },
+  "adcsForests.enrolledBy": {
+    defaultMessage: "Enrolled by",
+    description: "Forest migration page.",
+  },
+  "adcsForests.evidence": {
+    defaultMessage: "Save signed evidence",
+    description: "Forest migration page.",
+  },
+  "adcsForests.evidenceSaved": {
+    defaultMessage: "The evidence file is saved.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.expires": {
+    defaultMessage: "Expires",
+    description: "Forest migration page.",
+  },
+  "adcsForests.failed": {
+    defaultMessage: "This could not be done",
+    description: "Forest migration page.",
+  },
+  "adcsForests.forest": {
+    defaultMessage: "Forest",
+    description: "Forest migration page.",
+  },
+  "adcsForests.forestName": {
+    defaultMessage: "Name",
+    description: "Forest migration page.",
+  },
+  "adcsForests.forests": {
+    defaultMessage: "Forests",
+    description: "Forest migration page.",
+  },
+  "adcsForests.from": {
+    defaultMessage: "The window opens",
+    description: "Forest migration page.",
+  },
+  "adcsForests.group": {
+    defaultMessage: "Group {number}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.groupLine": {
+    defaultMessage: "{forest}, {ca}. Approver: {approver}.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.held": {
+    defaultMessage: "{count} more sites go with the next start, because one move takes 100.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.hosts": {
+    defaultMessage: "Installed at: {list}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.ifEnded": {
+    defaultMessage: "If {ca} ended today",
+    description: "Forest migration page.",
+  },
+  "adcsForests.installed": {
+    defaultMessage: "Installed at",
+    description: "Forest migration page.",
+  },
+  "adcsForests.issuedSince": {
+    defaultMessage: "{count} certificates were issued after this authority was retired.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.issuer": {
+    defaultMessage: "New issuer",
+    description: "Forest migration page.",
+  },
+  "adcsForests.known": {
+    defaultMessage: "Known, as read {time}.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.lastRead": {
+    defaultMessage: "What is shown was read {time}.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.leaveHead": {
+    defaultMessage: "Leave behind",
+    description: "Forest migration page.",
+  },
+  "adcsForests.leaveReason": {
+    defaultMessage: "Why {name} stays at the old authority",
+    description: "Forest migration page.",
+  },
+  "adcsForests.leftAt": {
+    defaultMessage: "Certificates not moved from {ca}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.loading": {
+    defaultMessage: "Loading",
+    description: "Forest migration page.",
+  },
+  "adcsForests.madeBy": {
+    defaultMessage: "Planned by {who}.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.met": {
+    defaultMessage: "Met.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.more": {
+    defaultMessage: "Show more",
+    description: "Forest migration page.",
+  },
+  "adcsForests.moved": {
+    defaultMessage: "Sites of its moves:",
+    description: "Forest migration page.",
+  },
+  "adcsForests.name": {
+    defaultMessage: "Name",
+    description: "Forest migration page.",
+  },
+  "adcsForests.never": {
+    defaultMessage: "never",
+    description: "Forest migration page.",
+  },
+  "adcsForests.newProgram": {
+    defaultMessage: "Plan a migration",
+    description: "Forest migration page.",
+  },
+  "adcsForests.noCertificates": {
+    defaultMessage: "No certificates. A forest that has not been read shows none here; see its state above.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.noForests": {
+    defaultMessage: "No forest is added yet. Save an AD CS discovery source for each forest, then add the forest below.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.noPrograms": {
+    defaultMessage: "No migration is planned yet.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.noTrusts": {
+    defaultMessage: "No trust was read.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.notMet": {
+    defaultMessage: "Not met.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.notObserved": {
+    defaultMessage: "not observed by discovery",
+    description: "Forest migration page.",
+  },
+  "adcsForests.notStarted": {
+    defaultMessage: "{group} did not start: {why}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.open": {
+    defaultMessage: "Open {name}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.preview": {
+    defaultMessage: "Preview",
+    description: "Forest migration page.",
+  },
+  "adcsForests.programName": {
+    defaultMessage: "Name of the migration",
+    description: "Forest migration page.",
+  },
+  "adcsForests.programs": {
+    defaultMessage: "Migrations",
+    description: "Forest migration page.",
+  },
+  "adcsForests.readAsked": {
+    defaultMessage: "The read is queued. Reload to see the result.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.readNow": {
+    defaultMessage: "Read {name} now",
+    description: "Forest migration page.",
+  },
+  "adcsForests.reading": {
+    defaultMessage: "A read is running.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.reason": {
+    defaultMessage: "Reason for {group}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.refuse": {
+    defaultMessage: "Refuse {group}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.refused": {
+    defaultMessage: "Refused.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.reload": {
+    defaultMessage: "Reload",
+    description: "Forest migration page.",
+  },
+  "adcsForests.remove": {
+    defaultMessage: "Remove {name}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.retire": {
+    defaultMessage: "Retire {ca}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.retiredAt": {
+    defaultMessage: "Retired {time} by {who}.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.retirement": {
+    defaultMessage: "Retiring the old authorities",
+    description: "Forest migration page.",
+  },
+  "adcsForests.rollback": {
+    defaultMessage: "Take back {group}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.save": {
+    defaultMessage: "Save plan",
+    description: "Forest migration page.",
+  },
+  "adcsForests.saved": {
+    defaultMessage: "{name} is saved. Each approver now approves their group.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.site": {
+    defaultMessage: "{name} at {place}: {state}.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.source": {
+    defaultMessage: "AD CS discovery source of this forest",
+    description: "Forest migration page.",
+  },
+  "adcsForests.startWave": {
+    defaultMessage: "Start wave {wave}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.started": {
+    defaultMessage: "{group} started for {sites} sites.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.state.approved": {
+    defaultMessage: "Approved.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.state.moved": {
+    defaultMessage: "Moved.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.state.moving": {
+    defaultMessage: "Moving.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.state.needs_attention": {
+    defaultMessage: "Needs attention.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.state.nothing_to_move": {
+    defaultMessage: "Nothing to move.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.state.refused": {
+    defaultMessage: "Refused.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.state.rolling_back": {
+    defaultMessage: "Being taken back.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.state.rolled_back": {
+    defaultMessage: "Taken back.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.state.waiting_approval": {
+    defaultMessage: "Waiting for approval.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.template": {
+    defaultMessage: "Template {name}: {count} certificates. May enroll: {who}.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.templateHead": {
+    defaultMessage: "Template",
+    description: "Forest migration page.",
+  },
+  "adcsForests.toMove": {
+    defaultMessage: "To move:",
+    description: "Forest migration page.",
+  },
+  "adcsForests.trusts": {
+    defaultMessage: "Trusts: {list}.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.trustsFailed": {
+    defaultMessage: "The trusts could not be read: {reason}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.unknown": {
+    defaultMessage: "Unknown since {time}.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.unplaced": {
+    defaultMessage: "no known site",
+    description: "Forest migration page.",
+  },
+  "adcsForests.unplacedCount": {
+    defaultMessage: "{count} certificates of this authority were found at no site. Scan the hosts of this forest.",
+    description: "Forest migration page.",
+  },
+  "adcsForests.until": {
+    defaultMessage: "The window closes",
+    description: "Forest migration page.",
+  },
+  "adcsForests.wave": {
+    defaultMessage: "Wave {wave}: from {from} until {until}",
+    description: "Forest migration page.",
+  },
+  "adcsForests.waveNumber": {
+    defaultMessage: "Wave",
+    description: "Forest migration page.",
+  },
+  "adcsForests.willMove": {
+    defaultMessage: "will move",
+    description: "Forest migration page.",
+  },
+  "cmdbSync.description": {
+    defaultMessage:
+      "Keep ServiceNow certificate records in sync after renewal, revocation, retirement and rollback. Check which fields trstctl manages and decide how to handle conflicting edits.",
+    description: "One ServiceNow record page.",
+  },
+  "cmdbSync.loading": { defaultMessage: "Loading", description: "One ServiceNow record page." },
+  "cmdbSync.failed": { defaultMessage: "This could not be done", description: "One ServiceNow record page." },
+  "cmdbSync.none": { defaultMessage: "No ServiceNow instance is configured yet. Add one below.", description: "One ServiceNow record page." },
+  "cmdbSync.reload": { defaultMessage: "Reload", description: "One ServiceNow record page." },
+  "cmdbSync.never": { defaultMessage: "never", description: "One ServiceNow record page." },
+  "cmdbSync.where": { defaultMessage: "{url}, table {table}, user {user}", description: "One ServiceNow record page." },
+  "cmdbSync.state.draft": { defaultMessage: "Not switched on", description: "One ServiceNow record page." },
+  "cmdbSync.state.enabled": { defaultMessage: "On", description: "One ServiceNow record page." },
+  "cmdbSync.state.off": { defaultMessage: "Off", description: "One ServiceNow record page." },
+  "cmdbSync.counts": {
+    defaultMessage: "{waiting} waiting to be written. {synced} up to date, {conflict} in conflict, {duplicate} doubled, {failed} refused, {missing} gone.",
+    description: "One ServiceNow record page.",
+  },
+  "cmdbSync.last": { defaultMessage: "Last write: {success}. Last check for edits: {checked}.", description: "One ServiceNow record page." },
+  "cmdbSync.paused": { defaultMessage: "Waiting until {until}.", description: "One ServiceNow record page." },
+  "cmdbSync.sync": { defaultMessage: "Try again and check now", description: "One ServiceNow record page." },
+  "cmdbSync.syncAsked": { defaultMessage: "trstctl tries again in a few seconds. Reload to see the result.", description: "One ServiceNow record page." },
+  "cmdbSync.disable": { defaultMessage: "Switch off", description: "One ServiceNow record page." },
+  "cmdbSync.preview": { defaultMessage: "Preview", description: "One ServiceNow record page." },
+  "cmdbSync.remove": { defaultMessage: "Remove", description: "One ServiceNow record page." },
+  "cmdbSync.confirmRemove": { defaultMessage: "Confirm: forget {name}", description: "One ServiceNow record page." },
+  "cmdbSync.records": { defaultMessage: "Records", description: "One ServiceNow record page." },
+  "cmdbSync.previewTotal": {
+    defaultMessage: "The next run writes or checks {total} records. {shown} are shown. Nothing has been written.",
+    description: "One ServiceNow record page.",
+  },
+  "cmdbSync.action.create": { defaultMessage: "Create", description: "One ServiceNow record page." },
+  "cmdbSync.action.update": { defaultMessage: "Update", description: "One ServiceNow record page." },
+  "cmdbSync.action.unchanged": { defaultMessage: "Already right", description: "One ServiceNow record page." },
+  "cmdbSync.action.conflict": { defaultMessage: "Conflict", description: "One ServiceNow record page." },
+  "cmdbSync.action.duplicate": { defaultMessage: "Doubled", description: "One ServiceNow record page." },
+  "cmdbSync.action.missing": { defaultMessage: "Gone", description: "One ServiceNow record page." },
+  "cmdbSync.action.cannot_write": { defaultMessage: "Cannot write", description: "One ServiceNow record page." },
+  "cmdbSync.reason": { defaultMessage: "Why you switch this on", description: "One ServiceNow record page." },
+  "cmdbSync.enable": { defaultMessage: "Switch on", description: "One ServiceNow record page." },
+  "cmdbSync.enabled": { defaultMessage: "Switched on. Check the records to see which changes reached ServiceNow.", description: "One ServiceNow record page." },
+  "cmdbSync.newCredential": { defaultMessage: "New password for {name}", description: "One ServiceNow record page." },
+  "cmdbSync.saveCredential": { defaultMessage: "Save password", description: "One ServiceNow record page." },
+  "cmdbSync.credentialSaved": { defaultMessage: "Password saved.", description: "One ServiceNow record page." },
+  "cmdbSync.show": { defaultMessage: "Show", description: "One ServiceNow record page." },
+  "cmdbSync.status.all": { defaultMessage: "All", description: "One ServiceNow record page." },
+  "cmdbSync.status.synced": { defaultMessage: "Up to date", description: "One ServiceNow record page." },
+  "cmdbSync.status.conflict": { defaultMessage: "Conflict", description: "One ServiceNow record page." },
+  "cmdbSync.status.duplicate": { defaultMessage: "Doubled", description: "One ServiceNow record page." },
+  "cmdbSync.status.failed": { defaultMessage: "Refused", description: "One ServiceNow record page." },
+  "cmdbSync.status.missing": { defaultMessage: "Gone", description: "One ServiceNow record page." },
+  "cmdbSync.noRecords": { defaultMessage: "No records.", description: "One ServiceNow record page." },
+  "cmdbSync.recordsOf": { defaultMessage: "Records of {name}", description: "One ServiceNow record page." },
+  "cmdbSync.certificate": { defaultMessage: "Certificate", description: "One ServiceNow record page." },
+  "cmdbSync.record": { defaultMessage: "ServiceNow record", description: "One ServiceNow record page." },
+  "cmdbSync.statusHead": { defaultMessage: "State", description: "One ServiceNow record page." },
+  "cmdbSync.what": { defaultMessage: "What it needs", description: "One ServiceNow record page." },
+  "cmdbSync.more": { defaultMessage: "Show more", description: "One ServiceNow record page." },
+  "cmdbSync.why": { defaultMessage: "Why ({name})", description: "One ServiceNow record page." },
+  "cmdbSync.conflict": { defaultMessage: '{field}: ServiceNow now says "{theirs}". trstctl has "{ours}".', description: "One ServiceNow record page." },
+  "cmdbSync.keep": { defaultMessage: "Keep ServiceNow's {field}", description: "One ServiceNow record page." },
+  "cmdbSync.overwrite": { defaultMessage: "Write trstctl's {field}", description: "One ServiceNow record page." },
+  "cmdbSync.recreate": { defaultMessage: "Make the record again", description: "One ServiceNow record page." },
+  "cmdbSync.kept": { defaultMessage: "Left to ServiceNow: {fields}", description: "One ServiceNow record page." },
+  "cmdbSync.add": { defaultMessage: "Add a ServiceNow instance", description: "One ServiceNow record page." },
+  "cmdbSync.name": { defaultMessage: "Name", description: "One ServiceNow record page." },
+  "cmdbSync.address": { defaultMessage: "Instance address", description: "One ServiceNow record page." },
+  "cmdbSync.user": { defaultMessage: "Integration user", description: "One ServiceNow record page." },
+  "cmdbSync.password": { defaultMessage: "Password of the integration user", description: "One ServiceNow record page." },
+  "cmdbSync.source": { defaultMessage: "Discovery source registered for trstctl", description: "One ServiceNow record page." },
+  "cmdbSync.mode": { defaultMessage: "On renewal", description: "One ServiceNow record page." },
+  "cmdbSync.mode.update": { defaultMessage: "Update the same record", description: "One ServiceNow record page." },
+  "cmdbSync.mode.link": { defaultMessage: "Make a new record and retire the old one", description: "One ServiceNow record page." },
+  "cmdbSync.suffixes": { defaultMessage: "Only certificates for names ending in (optional)", description: "One ServiceNow record page." },
+  "cmdbSync.custom": { defaultMessage: "Columns that are yours and are never written (optional)", description: "One ServiceNow record page." },
+  "cmdbSync.networks": { defaultMessage: "Private networks of the instance, as CIDR (optional)", description: "One ServiceNow record page." },
+  "cmdbSync.authority": { defaultMessage: "Certificate authority of the instance, PEM (optional)", description: "One ServiceNow record page." },
+  "cmdbSync.more.settings": {
+    defaultMessage: "Other settings, such as another table, the Table API or a relationship type, are set with the command line.",
+    description: "One ServiceNow record page.",
+  },
+  "cmdbSync.addDo": { defaultMessage: "Add", description: "One ServiceNow record page." },
+  "cmdbSync.added": {
+    defaultMessage: "{name} is added. Preview its records, then request approval to switch on writes.",
+    description: "One ServiceNow record page.",
+  },
+  "estateCbom.inventoryPlace": { defaultMessage: "certificate inventory", description: "One picture of several installations." },
+  "estateCbom.fingerprint": { defaultMessage: "Key fingerprint", description: "One picture of several installations." },
+  "estateCbom.compareCard": {
+    defaultMessage: "Compare this fingerprint with the center by phone or another way than the one that carries the card.",
+    description: "One picture of several installations.",
+  },
+  "estateCbom.checkCard": { defaultMessage: "Check the card", description: "One picture of several installations." },
+  "estateCbom.cardFingerprint": {
+    defaultMessage:
+      "The card's key fingerprint is {fingerprint}. It names the center {center}. Ask the administrator of that installation to read theirs to you, by phone or another way than the one that brought the card.",
+    description: "One picture of several installations.",
+  },
+  "estateCbom.cardEarlier": {
+    defaultMessage: "{name} was registered for the same agreement or key with the fingerprint {fingerprint}.",
+    description: "One picture of several installations.",
+  },
+  "estateCbom.confirmFingerprint": { defaultMessage: "I compared the fingerprint and it is the same", description: "One picture of several installations." },
+  "estateCbom.restoreNote": {
+    defaultMessage:
+      "The access keys for collection are kept in this installation's database, not in its history. A full backup brings them back. After a restore from the history alone, register those installations again. A file that was still being read is sent again.",
+    description: "One picture of several installations.",
+  },
+  "estateCbom.reading": { defaultMessage: "Reading the export: {entries} entries so far.", description: "One picture of several installations." },
+  "estateCbom.recording": { defaultMessage: "Recording the export: {recorded} of {total} changes.", description: "One picture of several installations." },
+  "estateCbom.waiting": { defaultMessage: "The export is waiting to be read.", description: "One picture of several installations." },
+  "estateCbom.readDone": {
+    defaultMessage: "Last export: {added} new, {changed} changed, {removed} gone.",
+    description: "One picture of several installations.",
+  },
+  "estateCbom.readFailed": { defaultMessage: "The last export was refused: {why}", description: "One picture of several installations." },
+  "estateCbom.sent": { defaultMessage: "The export arrived. It is read in the background.", description: "One picture of several installations." },
+  "estateCbom.fetched": {
+    defaultMessage: "Fetches: {count}. Last: {when} by {reader}, {entries} entries.",
+    description: "One picture of several installations.",
+  },
+  "estateCbom.neverFetched": { defaultMessage: "Nothing was fetched yet.", description: "One picture of several installations." },
+  "estateCbom.confirm": { defaultMessage: "Confirm this agreement", description: "One picture of several installations." },
+  "estateCbom.keyChanged": {
+    defaultMessage: "The signing key changed. The card carried {before}; it is now {after}.",
+    description: "One picture of several installations.",
+  },
+  "estateCbom.description": {
+    defaultMessage: "One picture of the certificates, keys and algorithms of installations that agreed to share them. Each installation keeps its own data.",
+    description: "One picture of several installations.",
+  },
+  "estateCbom.tabs": { defaultMessage: "Parts of this page", description: "One picture of several installations." },
+  "estateCbom.tab.picture": { defaultMessage: "Picture", description: "One picture of several installations." },
+  "estateCbom.tab.installations": { defaultMessage: "Installations", description: "One picture of several installations." },
+  "estateCbom.tab.conflicts": { defaultMessage: "Disagreements", description: "One picture of several installations." },
+  "estateCbom.tab.share": { defaultMessage: "Share this installation", description: "One picture of several installations." },
+  "estateCbom.reload": { defaultMessage: "Reload disagreements", description: "Retry a failed read of the consolidated inventory." },
+  "estateCbom.loading": { defaultMessage: "Loading", description: "One picture of several installations." },
+  "estateCbom.failed": { defaultMessage: "This could not be done", description: "One picture of several installations." },
+  "estateCbom.view": { defaultMessage: "Group by", description: "One picture of several installations." },
+  "estateCbom.view.algorithm": { defaultMessage: "Algorithm", description: "One picture of several installations." },
+  "estateCbom.view.issuer": { defaultMessage: "Issuer", description: "One picture of several installations." },
+  "estateCbom.view.owner": { defaultMessage: "Owner", description: "One picture of several installations." },
+  "estateCbom.view.application": { defaultMessage: "Application", description: "One picture of several installations." },
+  "estateCbom.view.business_unit": { defaultMessage: "Business unit", description: "One picture of several installations." },
+  "estateCbom.view.readiness": { defaultMessage: "Migration readiness", description: "One picture of several installations." },
+  "estateCbom.riskOnly": { defaultMessage: "Only what is at risk", description: "One picture of several installations." },
+  "estateCbom.total": {
+    defaultMessage:
+      "{items} entries: {certificates} certificates and {keys} keys. {risk} at risk, {quantum} exposed to a quantum computer, {unknown} with an unknown algorithm, {conflicts} open disagreements.",
+    description: "One picture of several installations.",
+  },
+  "estateCbom.group": { defaultMessage: "Group", description: "One picture of several installations." },
+  "estateCbom.entries": { defaultMessage: "Entries", description: "One picture of several installations." },
+  "estateCbom.atRisk": { defaultMessage: "At risk", description: "One picture of several installations." },
+  "estateCbom.quantum": { defaultMessage: "Quantum exposed", description: "One picture of several installations." },
+  "estateCbom.groups": { defaultMessage: "Counts by group", description: "One picture of several installations." },
+  "estateCbom.notCovered": { defaultMessage: "What this does not cover", description: "One picture of several installations." },
+  "estateCbom.first": { defaultMessage: "What must move first", description: "One picture of several installations." },
+  "estateCbom.disagrees": { defaultMessage: "Disagreement about {what}", description: "One picture of several installations." },
+  "estateCbom.more": { defaultMessage: "Show more", description: "One picture of several installations." },
+  "estateCbom.saveTable": { defaultMessage: "Save the table", description: "One picture of several installations." },
+  "estateCbom.saveEvidence": { defaultMessage: "Save signed evidence", description: "One picture of several installations." },
+  "estateCbom.lastData": { defaultMessage: "Data from", description: "One picture of several installations." },
+  "estateCbom.never": { defaultMessage: "No data yet", description: "One picture of several installations." },
+  "estateCbom.current": { defaultMessage: "Current", description: "One picture of several installations." },
+  "estateCbom.stale": { defaultMessage: "Out of date", description: "One picture of several installations." },
+  "estateCbom.collect": { defaultMessage: "Collect now", description: "One picture of several installations." },
+  "estateCbom.import": { defaultMessage: "Import export file", description: "One picture of several installations." },
+  "estateCbom.importFor": { defaultMessage: "Export file of {name}", description: "One picture of several installations." },
+  "estateCbom.collectAsked": { defaultMessage: "Collection is queued. Reload in a moment.", description: "One picture of several installations." },
+  "estateCbom.remove": { defaultMessage: "Remove", description: "One picture of several installations." },
+  "estateCbom.confirmRemove": { defaultMessage: "Remove {name} and its data", description: "One picture of several installations." },
+  "estateCbom.none": {
+    defaultMessage: "No installation is registered. Register one with the card that it shows when it agrees to share.",
+    description: "One picture of several installations.",
+  },
+  "estateCbom.register": { defaultMessage: "Register an installation", description: "One picture of several installations." },
+  "estateCbom.registerName": { defaultMessage: "Name", description: "One picture of several installations." },
+  "estateCbom.registerUnit": { defaultMessage: "Business unit", description: "One picture of several installations." },
+  "estateCbom.registerCard": { defaultMessage: "Card of the installation", description: "One picture of several installations." },
+  "estateCbom.registerAddress": { defaultMessage: "Address (leave empty to carry files)", description: "One picture of several installations." },
+  "estateCbom.registerKey": { defaultMessage: "Access key for this center", description: "One picture of several installations." },
+  "estateCbom.registerNetworks": { defaultMessage: "Private networks to reach, separated by spaces", description: "One picture of several installations." },
+  "estateCbom.registerAuthority": {
+    defaultMessage: "Certificate authority of its address (PEM, if it is your own)",
+    description: "One picture of several installations.",
+  },
+  "estateCbom.registerDo": { defaultMessage: "Register", description: "One picture of several installations." },
+  "estateCbom.badCard": { defaultMessage: "The card is not complete. Copy all of it.", description: "One picture of several installations." },
+  "estateCbom.noConflicts": { defaultMessage: "Installations do not disagree on anything you can see.", description: "One picture of several installations." },
+  "estateCbom.open": { defaultMessage: "Open", description: "One picture of several installations." },
+  "estateCbom.decided": { defaultMessage: "Decided: {value}, by {by}. {reason}", description: "One picture of several installations." },
+  "estateCbom.choose": { defaultMessage: "Value that holds", description: "One picture of several installations." },
+  "estateCbom.reason": { defaultMessage: "Why", description: "One picture of several installations." },
+  "estateCbom.decide": { defaultMessage: "Decide", description: "One picture of several installations." },
+  "estateCbom.shareHelp": {
+    defaultMessage:
+      "Choose what a center may receive from this installation, until when, and the name of the access key that fetches it. You can end this at any moment.",
+    description: "One picture of several installations.",
+  },
+  "estateCbom.center": { defaultMessage: "Center", description: "One picture of several installations." },
+  "estateCbom.reader": { defaultMessage: "Name of the access key", description: "One picture of several installations." },
+  "estateCbom.until": { defaultMessage: "Until", description: "One picture of several installations." },
+  "estateCbom.data": { defaultMessage: "What goes out", description: "One picture of several installations." },
+  "estateCbom.data.inventory": {
+    defaultMessage: "Algorithms, protocols and where they were seen (always)",
+    description: "One picture of several installations.",
+  },
+  "estateCbom.data.certificates": { defaultMessage: "Certificates", description: "One picture of several installations." },
+  "estateCbom.data.host_keys": { defaultMessage: "Keys in keystores and files", description: "One picture of several installations." },
+  "estateCbom.data.software": { defaultMessage: "Libraries and observed handshakes", description: "One picture of several installations." },
+  "estateCbom.data.owners": { defaultMessage: "Owners and applications", description: "One picture of several installations." },
+  "estateCbom.data.locations": { defaultMessage: "Addresses and file paths", description: "One picture of several installations." },
+  "estateCbom.allow": { defaultMessage: "Allow", description: "One picture of several installations." },
+  "estateCbom.active": { defaultMessage: "Active", description: "One picture of several installations." },
+  "estateCbom.ended": { defaultMessage: "Ended", description: "One picture of several installations." },
+  "estateCbom.cardLabel": { defaultMessage: "Card to give to the center", description: "One picture of several installations." },
+  "estateCbom.end": { defaultMessage: "End now", description: "One picture of several installations." },
+  "estateCbom.saveExport": { defaultMessage: "Save export file", description: "One picture of several installations." },
+  "estateCbom.noShares": { defaultMessage: "This installation shares nothing.", description: "One picture of several installations." },
+  "access.page.readRequired": {
+    defaultMessage: "Ask your tenant administrator for the {permission} permission to view this page.",
+    description: "What to ask for when a direct link leads to a page the current role cannot read.",
+  },
+  "search.words.estate": {
+    defaultMessage: "consolidated CBOM, cryptographic bill of materials, several installations, offline import, shared inventory",
+    description: "Everyday words that find the consolidated inventory.",
+  },
+  "search.words.adcsForests": {
+    defaultMessage: "multi-forest, Active Directory Certificate Services, AD CS migration, forest migration, migration waves",
+    description: "Everyday words that find forest migration.",
+  },
+  "search.words.cmdbSync": {
+    defaultMessage: "ServiceNow, CMDB reconciliation, configuration items, sync certificate records",
+    description: "Everyday words that find continuous ServiceNow reconciliation.",
+  },
+  "nav.item.adcsForests": { defaultMessage: "Forest migration", description: "Menu and page title for migration across Active Directory forests." },
+  "nav.item.cmdbSync": { defaultMessage: "ServiceNow sync", description: "Menu and page title for ServiceNow reconciliation." },
   "nav.item.centralPolicy": { defaultMessage: "Central policy", description: "Menu entry of the paid page that brings rules to several installations." },
-  "nav.item.estate": { defaultMessage: "Several installations", description: "Menu entry of the paid page for several installations." },
+  "nav.item.estate": { defaultMessage: "Several installations", description: "Menu and page title for the consolidated inventory." },
   "nav.item.operations": {
     defaultMessage: "Jobs and queues",
     description: "Primary navigation item.",

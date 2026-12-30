@@ -40,7 +40,7 @@ type PlaceUndecidedError struct {
 }
 
 func (e *PlaceUndecidedError) Error() string {
-	return fmt.Sprintf("this sends the next certificate of %s to another place. %s Nothing was changed. Save the new settings of the destination %s on the Connectors page or with 'trstctl-cli connector target update', or set up a new certificate for the other place: both ask the second person",
+	return fmt.Sprintf("this sends the next certificate of %s to another place. %s Nothing was changed. Save the new settings of the destination %s on the Connectors page or with 'trstctl-cli connector target update', or set up a new certificate for the other place: both require approval",
 		e.Site.Identity.Name, e.Site.Why, e.Destination)
 }
 
@@ -83,7 +83,7 @@ func (o *Orchestrator) ProtectedSites(ctx context.Context, tenantID, by string, 
 		switch {
 		case why != "":
 		case own.RequiresApproval:
-			why = "Its rule “" + own.ProfileName + "” needs a second person for each certificate."
+			why = "Its rule “" + own.ProfileName + "” requires approval for each certificate."
 		default:
 			why = "Here a second person decides about every certificate."
 		}

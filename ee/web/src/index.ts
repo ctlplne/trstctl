@@ -20,16 +20,10 @@ export const paidConsole: PaidConsole = {
         })),
     },
     {
-      path: "/adcs-forests",
-      plane: "shell",
-      load: () => import("./pages/AdcsForests").then((page) => ({ default: page.AdcsForests })),
-    },
-    {
       path: "/appliance-hsm-keys",
       plane: "shell",
       load: () => import("./pages/ApplianceHsmKeys").then((page) => ({ default: page.ApplianceHsmKeys })),
     },
-    { path: "/cmdb-sync", plane: "shell", load: () => import("./pages/CmdbSync").then((page) => ({ default: page.CmdbSync })) },
     { path: "/admin/privileged-access/cases", plane: "shell", load: () => import("./pages/Cases").then((page) => ({ default: page.Cases })) },
     {
       path: "/access/campaigns",
@@ -37,21 +31,8 @@ export const paidConsole: PaidConsole = {
       load: () => import("./pages/AccessCampaigns").then((page) => ({ default: page.AccessCampaigns })),
     },
     { path: "/central-policy", plane: "shell", load: () => import("./pages/PolicyFleet").then((page) => ({ default: page.PolicyFleet })) },
-    { path: "/estate", plane: "shell", load: () => import("./pages/Estate").then((page) => ({ default: page.Estate })) },
   ],
   navigation: [
-    {
-      space: "platform",
-      group: "nav.group.detectRespond",
-      item: {
-        to: "/adcs-forests",
-        under: "/migration",
-        labelKey: "nav.item.adcsForests",
-        icon: "certificate",
-        mode: "real",
-        featureIds: ["F6"],
-      },
-    },
     {
       space: "platform",
       group: "nav.group.infrastructure",
@@ -63,11 +44,6 @@ export const paidConsole: PaidConsole = {
         mode: "real",
         featureIds: ["F7"],
       },
-    },
-    {
-      space: "platform",
-      group: "nav.group.infrastructure",
-      item: { to: "/cmdb-sync", under: "/connectors", labelKey: "nav.item.cmdbSync", icon: "connector", mode: "real", featureIds: ["F29"] },
     },
     {
       space: "platform",
@@ -90,11 +66,6 @@ export const paidConsole: PaidConsole = {
       space: "platform",
       group: "nav.group.governAdminister",
       item: { to: "/central-policy", under: "/policy", labelKey: "nav.item.centralPolicy", icon: "policy", mode: "real", featureIds: ["F29"] },
-    },
-    {
-      space: "platform",
-      group: "nav.group.detectRespond",
-      item: { to: "/estate", labelKey: "nav.item.estate", icon: "graph", mode: "real", featureIds: ["F52"] },
     },
   ],
   panels: {
