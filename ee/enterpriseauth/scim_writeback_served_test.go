@@ -86,7 +86,8 @@ func (d *scimDirectoryDouble) handle(w http.ResponseWriter, r *http.Request) {
 		for _, op := range patch.Operations {
 			_, flag := op.Value.(bool)
 			_, list := op.Value.([]any)
-			if op.Op != "replace" || !(op.Path == "active" && flag || op.Path == "roles" && list) {
+			validValue := op.Path == "active" && flag || op.Path == "roles" && list
+			if op.Op != "replace" || !validValue {
 				http.Error(w, "unsupported operation", http.StatusBadRequest)
 				return
 			}
