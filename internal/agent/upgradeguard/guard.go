@@ -136,6 +136,12 @@ func (g *Guard) resume(ctx context.Context, j *journal) error {
 	case phasePreparing, phaseInstalling:
 		return g.install(ctx, j)
 	case phaseWatching:
+		// A package may have replaced the watched build while the guard
+		// was down. Settle that order before restarting the replacement.
+		// Waiting for the old version's heartbeats would block the inbox.
+		if g.replaced(j) {
+			return g.stepAside(ctx, j)
+		}
 		j.Starts++
 		if j.Starts >= maxStarts {
 			return g.rollBack(ctx, j, "the machine or the guard restarted repeatedly before the new build was healthy")

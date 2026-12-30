@@ -543,10 +543,30 @@ func TestAnOldJournalLeavesALaterInstallationAlone(t *testing.T) {
 	m.stage("v1.1.0", "mute")
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_ = m.guard().Run(ctx) // left watching
+	if err := m.guard().Run(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("interrupt the first watch: %v", err)
+	}
 	m.stop()
 	m.install("v1.2.0 good") // a fresh package
 	m.stage("v1.3.0", "good")
-	m.run(m.patientGuard())
+	g := m.patientGuard()
+	var started []string
+	g.Restart = func(ctx context.Context) error {
+		version := m.read(m.binary)[0]
+		started = append(started, version)
+		// The package cannot send heartbeats for v1.1.0. Close that watch
+		// before starting it, even when the watch window is long.
+		if version == "v1.2.0" {
+			r, ok := m.layout.LatestResult()
+			if !ok || r.Status != ResultSuperseded || r.Version != "v1.1.0" {
+				t.Fatalf("restarted the new package under the old watch: %+v", r)
+			}
+		}
+		return m.restart(ctx)
+	}
+	m.run(g)
 	m.expect("v1.3.0", ResultUpgraded)
+	if got := strings.Join(started, " "); got != "v1.2.0 v1.3.0" {
+		t.Fatalf("started %q, want the replacement once and then the waiting upgrade", got)
+	}
 }
