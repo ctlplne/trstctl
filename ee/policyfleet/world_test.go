@@ -204,7 +204,7 @@ func (w *world) join(name string, network bool, kinds ...string) *installation {
 	t.Helper()
 	ctx := t.Context()
 	site := w.newInstallation(name, false)
-	share, err := site.est.Allow(ctx, site.tenant, uuid.NewString(), estate.ShareRequest{Center: "hq", Reader: "hq", ExpiresAt: w.clock.AddDate(1, 0, 0)}, func(string) bool { return true })
+	share, err := site.est.Allow(ctx, site.tenant, uuid.NewString(), estate.ShareRequest{Center: "hq", Reader: "hq", ExpiresAt: w.clock.AddDate(1, 0, 0)}, func(authz.Permission) bool { return true })
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -9,6 +9,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -182,6 +184,13 @@ func (s *Service) client(i Installation) (*http.Client, error) {
 		}
 		options.AllowPrivateCIDRs = prefixes
 	}
+	u, err := url.Parse(i.URL)
+	if err != nil || u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(i.URL, "#") || u.Hostname() == "" || u.Scheme != "https" {
+		return nil, refuse("Use an HTTPS address with a host. Remove any username, password, query or fragment.")
+	}
+	if netsec.ValidatePublicHTTPSURLWithOptions(i.URL, options) != nil || (len(i.Egress) == 0 && netsec.IsLoopbackHost(strings.TrimSuffix(u.Hostname(), "."))) {
+		return nil, refuse("The center cannot use this address. Choose a reachable HTTPS host. For a private network, specify an approved range in private_egress_cidrs.")
+	}
 	transport := netsec.SafeTransportWithOptions(options)
 	if i.CAPEM != "" {
 		trusted, err := mtls.HTTPTransportForServerName([]byte(i.CAPEM), "")
@@ -233,6 +242,9 @@ func (s *Service) fetch(ctx context.Context, tenantID string, i Installation) (B
 	request.Header.Set("Authorization", "Bearer "+string(token))
 	// #nosec G704 -- the address was registered by an administrator of the estate and the client holds it to the outbound guard and to one origin.
 	response, err := client.Do(request)
+	if errors.Is(err, netsec.ErrSSRFBlocked) {
+		return none, refuse("The outbound network policy blocked this address. Check the installation name, its resolved addresses and the approved private_egress_cidrs.")
+	}
 	if err != nil {
 		return none, refuse("The installation did not answer. Check that it is running and that this center can reach its address.")
 	}

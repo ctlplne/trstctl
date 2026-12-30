@@ -24,7 +24,6 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/jose"
 	"trstctl.com/trstctl/internal/events"
-	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/tenantseal"
 )
@@ -180,6 +179,23 @@ func partRights(part string) []authz.Permission {
 	return []authz.Permission{authz.DiscoveryRead}
 }
 
+// Check the current caller only. Standing deliberately does not disclose
+// another person's grants to a reader of the agreements.
+func requireShareRights(data []string, holds func(authz.Permission) bool) error {
+	var missing []string
+	for _, part := range data {
+		for _, perm := range partRights(part) {
+			if !holds(perm) && !slices.Contains(missing, string(perm)) {
+				missing = append(missing, string(perm))
+			}
+		}
+	}
+	if len(missing) > 0 {
+		return refuseAs(http.StatusForbidden, "To share this inventory, your account also needs %s. Ask an administrator on this installation for access or have someone with those permissions review the agreement.", strings.Join(missing, ", "))
+	}
+	return nil
+}
+
 // Standing marks an agreement whose person no longer holds what it needs.
 func (s *Service) Standing(ctx context.Context, sh *Share, rights Rights) error {
 	if !sh.Active {
@@ -203,7 +219,7 @@ func (s *Service) Standing(ctx context.Context, sh *Share, rights Rights) error 
 
 // Confirm puts an agreement on the person who confirms it, who must hold what it
 // needs.
-func (s *Service) Confirm(ctx context.Context, tenantID, id string, holds func(part string) bool) (Share, error) {
+func (s *Service) Confirm(ctx context.Context, tenantID, id string, holds func(authz.Permission) bool) (Share, error) {
 	sh, err := s.share(ctx, tenantID, id)
 	if err != nil {
 		return sh, err
@@ -211,10 +227,8 @@ func (s *Service) Confirm(ctx context.Context, tenantID, id string, holds func(p
 	if !sh.Active {
 		return sh, refuse("This agreement has ended. Make a new one.")
 	}
-	for _, part := range sh.Data {
-		if !holds(part) {
-			return sh, refuseAs(http.StatusForbidden, "Your own role does not let you read %s, so you cannot confirm sharing it. End the agreement, or ask somebody who can.", part)
-		}
+	if err := requireShareRights(sh.Data, holds); err != nil {
+		return sh, err
 	}
 	if err := s.record(ctx, tenantID, EventShareConfirmed, ShareConfirmed{ShareID: id}); err != nil {
 		return sh, err
@@ -245,7 +259,7 @@ type ShareRequest struct {
 
 // Allow records an agreement. holds says whether the person who agrees may read a
 // part themselves: nobody shares what they cannot see.
-func (s *Service) Allow(ctx context.Context, tenantID, id string, req ShareRequest, holds func(part string) bool) (Share, error) {
+func (s *Service) Allow(ctx context.Context, tenantID, id string, req ShareRequest, holds func(authz.Permission) bool) (Share, error) {
 	if s.Signer == nil {
 		return Share{}, refuse("This installation has no signing key for exports. Start it with its signer and try again.")
 	}
@@ -265,10 +279,8 @@ func (s *Service) Allow(ctx context.Context, tenantID, id string, req ShareReque
 	if slices.Contains(data, DataOwners) && !slices.Contains(data, DataCertificates) {
 		return Share{}, refuse("Owners are recorded on certificates. Share certificates too, or leave owners out.")
 	}
-	for _, part := range data {
-		if !holds(part) {
-			return Share{}, refuse("Your own role does not let you read %s, so you cannot share it.", part)
-		}
+	if err := requireShareRights(data, holds); err != nil {
+		return Share{}, err
 	}
 	if !req.ExpiresAt.After(s.now()) || req.ExpiresAt.After(s.now().AddDate(5, 0, 0)) {
 		return Share{}, refuse("Set the end of the agreement in the future, at most five years ahead.")
@@ -396,17 +408,13 @@ func (s *Service) Register(ctx context.Context, tenantID, id string, req Registe
 		if event.IntervalMinutes < 5 || event.IntervalMinutes > 7*24*60 {
 			return none, refuse("Collect every 5 minutes to 7 days.")
 		}
-		// Never this machine: the operator's ceiling excludes loopback for every tenant.
-		if !strings.HasPrefix(req.URL, "https://") {
-			return none, refuse("Use an https address.")
-		}
 		if len(req.Egress) > 0 && !mayEgress {
-			return none, refuse("Reaching a private address needs the permission egress:private. Ask an administrator who has it.")
+			return none, refuseAs(http.StatusForbidden, "Reaching a private address needs the permission egress:private. Ask an administrator who has it.")
 		}
-		if len(req.Egress) > 0 {
-			if _, err := netsec.PrivateEgressWithinCeiling(req.Egress, s.Ceiling); err != nil {
-				return none, refuse("The private network is outside what the operator of this installation allows: %v.", err)
-			}
+		// Construct the same guarded client as the collector, without dialing or
+		// resolving the host. Refuse unusable settings before sealing any token.
+		if _, err := s.client(Installation{URL: req.URL, Egress: req.Egress, CAPEM: req.CAPEM}); err != nil {
+			return none, err
 		}
 		if len(req.Token) == 0 {
 			return none, refuse("Give the access key that the installation made for this center.")

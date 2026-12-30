@@ -265,3 +265,61 @@ func TestEstateSchedulingRequiresExplicitConsent(t *testing.T) {
 	scheduleOK(t, s.Collect(ctx, center, id))
 	check(false, 5)
 }
+
+func TestEstateRejectsUnusableAddressesBeforeStoringCredentials(t *testing.T) {
+	w := newWorld(t)
+	s, ctx := w.center, t.Context()
+	orch := orchestrator.NewOrchestrator(s.Log, s.Store, nil)
+	scheduleOK(t, orch.RegisterTenant(ctx, center, "Center", "register-center"))
+	key, err := kek.LoadOrCreate(filepath.Join(t.TempDir(), "deployment.kek"))
+	scheduleOK(t, err)
+	t.Cleanup(key.Destroy)
+	wrappers, err := tenantseal.NewLocalWrapperRegistry(nil)
+	scheduleOK(t, err)
+	s.Crypto, err = tenantseal.NewAccess(s.Store, key, wrappers)
+	scheduleOK(t, err)
+	s.Ceiling = []string{"10.12.0.0/16"}
+	m := w.join("site", "east", everyPart)
+	_, err = s.Remove(ctx, center, m.id)
+	scheduleOK(t, err)
+	for _, tc := range []struct{ name, addr, grant string }{
+		{"loopback", "https://127.0.0.1:8443", ""},
+		{"ipv6", "https://[::1]:8443", ""},
+		{"localhost", "https://localhost.:8443", ""},
+		{"private", "https://10.12.0.4", ""},
+		{"other_network", "https://10.12.0.4", "10.12.1.0/24"},
+		{"user_info", "https://private-value@site.example.test", ""},
+		{"query", "https://site.example.test?access=private-value", ""},
+		{"fragment", "https://site.example.test#private-value", ""},
+		{"no_host", "https:///path", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := RegisterRequest{Name: tc.name, BusinessUnit: "east", Card: *m.share.Card, Fingerprint: m.share.Card.Fingerprint, URL: tc.addr, Token: bearer("test-credential")}
+			defer secret.Wipe(req.Token)
+			if tc.grant != "" {
+				req.Egress = []string{tc.grant}
+			}
+			id := uuid.NewString()
+			_, err := s.Register(ctx, center, id, req, true)
+			if err == nil || strings.Contains(err.Error(), "private-value") || !strings.Contains(err.Error(), "address") {
+				t.Errorf("expected an actionable address refusal without echoing sensitive values")
+			}
+			var stored bool
+			scheduleOK(t, s.Store.WithTenant(ctx, center, func(tx pgx.Tx) error {
+				return tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM estate_credentials WHERE tenant_id = $1 AND installation_id = $2)", center, id).Scan(&stored)
+			}))
+			if stored {
+				t.Error("stored a credential for a refused destination")
+			}
+		})
+	}
+	entries, err := (Register{s.Store}).Installations(ctx, center)
+	scheduleOK(t, err)
+	if len(entries) != 0 {
+		t.Fatal("a rejected registration left an installation")
+	}
+	req := RegisterRequest{Name: "site", BusinessUnit: "east", Card: *m.share.Card, Fingerprint: m.share.Card.Fingerprint, URL: "https://10.12.0.4:8443/prefix", Egress: []string{"10.12.0.4/32"}, Token: bearer("test-credential")}
+	defer secret.Wipe(req.Token)
+	_, err = s.Register(ctx, center, uuid.NewString(), req, true)
+	scheduleOK(t, err)
+}

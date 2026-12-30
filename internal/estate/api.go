@@ -114,14 +114,7 @@ func (s *Service) ServeEstate(a *api.API, op string, w http.ResponseWriter, r *h
 	rights := func(ctx context.Context, subject string) (func(authz.Permission) bool, error) {
 		return a.SubjectRights(ctx, tenantID, subject)
 	}
-	holds := func(part string) bool {
-		for _, perm := range partRights(part) {
-			if !a.Permits(r, tenantID, perm) {
-				return false
-			}
-		}
-		return true
-	}
+	holds := func(perm authz.Permission) bool { return a.Permits(r, tenantID, perm) }
 	query := r.URL.Query()
 	switch op {
 	case "listEstateShares":

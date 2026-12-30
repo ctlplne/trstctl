@@ -4888,7 +4888,7 @@ not this file.
 | `internal/dynsecret/tailscale.go:203` | the endpoint is operator configuration, sent through the SSRF-guarded client (CWE-918) |
 | `internal/dynsecret/vcenter_sso.go:229` | the operator's configured appliance through the pinned, egress-guarded client (CWE-918) |
 | `internal/dynsecret/vcenter_sso.go:246` | same configured appliance (CWE-918) |
-| `internal/estate/collect.go:234` | the address was registered by an administrator of the estate and the client holds it to the outbound guard and to one origin. |
+| `internal/estate/collect.go:243` | the address was registered by an administrator of the estate and the client holds it to the outbound guard and to one origin. |
 | `internal/itsm/itsm.go:222` | the operator's or tenant's configured ticket system, through the egress-guarded client (CWE-918) |
 | `internal/netconfine/netconfine_linux_test.go:62` | the probe dials the test's own listeners to show which the confinement lets through |
 | `internal/netconfine/netconfine_linux_test.go:75` | the test names its own socket path in the environment (CWE-918) |

@@ -80,7 +80,7 @@ func (w *world) join(name, unit string, parts []string) *member {
 	m := &member{tenant: uuid.NewString(), key: key}
 	m.service = &Service{Store: w.center.Store, Log: w.center.Log, Signer: key, Now: w.center.Now}
 	m.share, err = m.service.Allow(ctx, m.tenant, uuid.NewString(), ShareRequest{Center: "hq", Reader: "hq", Data: parts,
-		ExpiresAt: w.clock.AddDate(1, 0, 0)}, func(string) bool { return true })
+		ExpiresAt: w.clock.AddDate(1, 0, 0)}, func(authz.Permission) bool { return true })
 	if err != nil {
 		t.Fatal(err)
 	}

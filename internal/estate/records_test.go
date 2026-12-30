@@ -49,11 +49,11 @@ func TestEstateRecordsFetchesAndTheStandingOfTheAgreement(t *testing.T) {
 	if err := m.service.Standing(ctx, &sh, m.rights); err != nil || !sh.NeedsConfirmation {
 		t.Fatalf("standing = %+v %v", sh, err)
 	}
-	if _, err := m.service.Confirm(ctx, m.tenant, m.share.ID, func(string) bool { return false }); err == nil {
-		t.Fatal("confirmed by somebody without the rights")
+	if _, err := m.service.Confirm(ctx, m.tenant, m.share.ID, func(p authz.Permission) bool { return p != authz.CertsRead }); err == nil || !strings.Contains(err.Error(), "certs:read") {
+		t.Fatalf("expected missing certificate permission on confirmation, got %v", err)
 	}
 	m.lost = ""
-	if _, err := m.service.Confirm(ctx, m.tenant, m.share.ID, func(string) bool { return true }); err != nil {
+	if _, err := m.service.Confirm(ctx, m.tenant, m.share.ID, func(authz.Permission) bool { return true }); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := m.fetch(ctx); err != nil {

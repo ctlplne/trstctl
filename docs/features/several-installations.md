@@ -36,6 +36,13 @@ packages belong to `software`, fingerprints of certificates to `certificates`, a
 files, hosts and agents to `locations`. You can share only what
 your own role lets you read.
 
+The person creating or confirming a share needs `estate:manage`, `risk:read`
+and `discovery:read` on the source even for the basic inventory. Sharing
+certificates also needs `certs:read`. Sharing owners requires both
+`certs:read` and `owners:read`. Keep these rights on the person who
+reviews the agreement. The key the center uses to fetch an export needs
+only `estate:export`.
+
 ```sh
 trstctl-cli estate shares create -f - <<'JSON'
 {"center": "hq", "reader": "estate-hq", "expires_at": "2028-01-01T00:00:00Z",
@@ -87,7 +94,11 @@ trstctl-cli estate installations register -f germany.json
 
 `private_egress_cidrs` is needed when the address is a private one. It needs the permission
 `egress:private`, and it must lie inside the networks that the operator of the center allows for
-tenants. The center keeps the access key encrypted and never shows it again.
+tenants. Use the source installation's reachable HTTPS address. A loopback
+address such as `127.0.0.1` points back at the center. Omit credentials,
+query parameters and fragments from the address. Registration checks the
+settings without making a connection. At collection time the center checks
+the resolved address against the network policy again. The center keeps the access key encrypted and never shows it again.
 
 ### 3. Choose when to collect over the network
 

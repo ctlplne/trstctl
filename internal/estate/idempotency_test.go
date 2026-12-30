@@ -153,3 +153,54 @@ func (legacyViewer) ServeEstate(a *api.API, _ string, w http.ResponseWriter, r *
 		return http.StatusOK, ViewerGrant{Subject: "legacy-receipt"}, nil
 	})
 }
+
+// Exercise the same route as a site operator with a scoped access key.
+// Reading inventory requires two permissions even if the operator chooses no optional parts.
+func TestEstateShareReadPermissions(t *testing.T) {
+	w := newWorld(t)
+	s, ctx := w.center, t.Context()
+	orch := orchestrator.NewOrchestrator(s.Log, s.Store, nil)
+	scheduleOK(t, orch.RegisterTenant(ctx, center, "Center", "register-center"))
+	var grants []authz.Permission
+	handler := api.New(s.Store, orchestrator.NewIdempotency(s.Store), orch, api.WithEstate(s),
+		api.WithPrincipalResolver(func(*http.Request) (authz.Principal, error) {
+			return authz.Principal{TenantID: center, Subject: "operator", Grants: []authz.Grant{{
+				Role: authz.Role{Name: "custom", Permissions: grants}, Scope: authz.Scope{TenantID: center},
+			}}}, nil
+		}))
+	post := func(key string, parts []string, missing ...authz.Permission) {
+		t.Helper()
+		raw, err := json.Marshal(ShareRequest{Center: "hq", Reader: "reader", Data: parts, ExpiresAt: w.clock.Add(time.Hour)})
+		scheduleOK(t, err)
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/estate/shares", bytes.NewReader(raw))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Idempotency-Key", key)
+		out := httptest.NewRecorder()
+		handler.ServeHTTP(out, r)
+		if out.Code != http.StatusForbidden {
+			t.Errorf("%s got %d, want forbidden", key, out.Code)
+		}
+		for _, perm := range missing {
+			if bytes.Count(out.Body.Bytes(), []byte(perm)) != 1 {
+				t.Errorf("%s should identify %s once in %s", key, perm, out.Body)
+			}
+		}
+		for _, perm := range grants {
+			if bytes.Contains(out.Body.Bytes(), []byte(perm)) {
+				t.Errorf("%s reports a granted permission %s", key, perm)
+			}
+		}
+	}
+	grants = []authz.Permission{authz.EstateManage}
+	post("missing-inventory", nil, authz.RiskRead, authz.DiscoveryRead)
+	post("missing-all", everyPart, authz.RiskRead, authz.DiscoveryRead, authz.CertsRead, authz.OwnersRead)
+	grants = append(grants, authz.RiskRead)
+	post("missing-discovery", nil, authz.DiscoveryRead)
+	grants = append(grants, authz.DiscoveryRead, authz.CertsRead)
+	post("missing-owners", everyPart, authz.OwnersRead)
+	shares, err := s.Shares(ctx, center)
+	scheduleOK(t, err)
+	if len(shares) > 0 {
+		t.Fatal("a denied request recorded an agreement")
+	}
+}
