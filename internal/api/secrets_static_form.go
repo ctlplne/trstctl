@@ -29,8 +29,11 @@ const (
 )
 
 var (
-	valueFormURLPattern     = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.\-]*://`)
-	valueFormMySQLPattern   = regexp.MustCompile(`^[^\s:@/]+:[^@\s]*@[a-z]+\(`)
+	valueFormURLPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.\-]*://`)
+	// As in dbdsn.parseMySQL, only the last @ before the final slash
+	// separates the password from the network. Match the whole suffix so
+	// an @tcp( fragment inside a bare secret cannot imply a DSN.
+	valueFormMySQLPattern   = regexp.MustCompile(`(?s)^[^\s:@/]+:.*@[a-z]+[46]?\([^@()\x00\r\n]*\)/[^/\x00]*$`)
 	valueFormKeywordPattern = regexp.MustCompile(`(^|\s)(host|hostaddr|dbname|user|password)=`)
 )
 

@@ -16,7 +16,17 @@ import (
 
 func TestClassifyStaticValueForm(t *testing.T) {
 	cases := map[string]string{
-		"s3cret-passw0rd": valueFormBare,
+		"s3cret-passw0rd":                                   valueFormBare,
+		"user:left@right@tcp(db:3306)/app":                  valueFormMySQL,
+		"user:p@tcp()/app":                                  valueFormMySQL,
+		"user:p@tcp6([::1]:3306)/app":                       valueFormMySQL,
+		"user:p@unix(/tmp/mysql@local.sock)/app":            valueFormBare,
+		"user:left@right@unix(/tmp/mysql.sock)/app":         valueFormMySQL,
+		"user:a@tcp(x)/b?@! :%/#\tπ\n@@tcp([::1]:3306)/app": valueFormMySQL,
+		"plain@value:with/slash":                            valueFormBare,
+		"user:fragment@tcp(db:3306)":                        valueFormBare,
+		"user:fragment@tcp(not closed/app":                  valueFormBare,
+
 		"postgres://u:p@db:5432/app?sslmode=require": valueFormURL,
 		"user:pass@tcp(db:3306)/app":                 valueFormMySQL,
 		"host=db user=u password=p dbname=app":       valueFormKeywords,
