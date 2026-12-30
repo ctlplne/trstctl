@@ -1,1 +1,0 @@
-import{L as r}from"./transport-DrvsxU0N.js";var t=r();function e({children:r}){return(0,t.jsx)("p",{role:"note",className:"text-sm text-muted-foreground",children:r})}export{e as t};

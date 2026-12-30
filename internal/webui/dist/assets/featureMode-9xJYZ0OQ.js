@@ -1,0 +1,1 @@
+import{t as e}from"./api-nuYmiTyy.js";import{a as t}from"./query-OBPSxKfu.js";function r(r){const a=t(["deployment-edition"],()=>e.editions(),{retry:!1});return a.data?a.data.features?.find(e=>e.name===r)?.mode??"enabled":a.error?"enabled":null}export{r as t};

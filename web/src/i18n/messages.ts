@@ -29738,7 +29738,7 @@ export const messages = {
     description: "Forest migration page.",
   },
   "adcsForests.issuedSince": {
-    defaultMessage: "{count} certificates were issued after this authority was retired.",
+    defaultMessage: "Check when the CA issued the certificates first seen since retirement ({count}).",
     description: "Forest migration page.",
   },
   "adcsForests.issuer": {

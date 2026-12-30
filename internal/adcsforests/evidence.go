@@ -89,14 +89,15 @@ func (s *Service) Evidence(ctx context.Context, moves Moves, tenantID, programID
 	if err != nil {
 		return Evidence{}, err
 	}
-	retirement, _, err := s.retirement(ctx, moves, tenantID, p)
+	retirement, _, err := s.retirementForStates(ctx, moves, tenantID, p, states)
 	if err != nil {
 		return Evidence{}, err
 	}
 	m := evidenceManifest{Format: evidenceFormat, MadeAt: s.now().Format(time.RFC3339), MadeBy: madeBy, Program: p.Name,
 		Forests: []evidenceForest{}, NotCovered: []string{
 			"trstctl did not change any Active Directory object or trust.",
-			"Certificates that expired or were revoked before the last read are not listed."}}
+			"Certificates that expired or were revoked before the last read are not listed.",
+			"The post-retirement count compares unexpired certificates in the latest complete read with the retirement inventory. Check the CA database for actual issuance times."}}
 	var rows bytes.Buffer
 	w := csv.NewWriter(&rows)
 	if err := w.Write([]string{"forest", "authority", "request_id", "serial", "template", "enrolled_by", "common_name", "not_after", "places", "accepted_reason"}); err != nil {
@@ -119,6 +120,9 @@ func (s *Service) Evidence(ctx context.Context, moves Moves, tenantID, programID
 			if !a.Reach.Known {
 				m.NotCovered = append(m.NotCovered, "The forest "+forest.Name+" is unknown: "+a.Reach.Why+" What is listed for it was read before.")
 			}
+		}
+		if a.maximumOnly {
+			m.NotCovered = append(m.NotCovered, a.Forest+" / "+a.Authority+" has only the maximum request ID from retirement. The count can miss earlier pending requests that later completed.")
 		}
 		accepted := 0
 		for _, r := range a.Remaining {

@@ -102,7 +102,7 @@ const program: ADCSProgram = {
   ],
 };
 
-function migration() {
+function migration(newlySeen = 0) {
   api.forests.mockResolvedValue({ items: [unknown] });
   api.programs.mockResolvedValue({ items: [{ id: "p1", name: "Acquisition", created_by: "operator", created_at: program.created_at, groups: 1 }] });
   api.program.mockResolvedValue(program);
@@ -124,9 +124,10 @@ function migration() {
         forest_id: "f1",
         forest: "beta",
         reach: { known: true },
-        issued_since_retirement: 0,
+        issued_since_retirement: newlySeen,
         criteria: [],
-        ready: true,
+        ready: newlySeen === 0,
+        ...(newlySeen ? { retired_at: "2026-11-18T10:00:00Z", retired_by: "operator" } : {}),
         remaining: [],
       },
     ],
@@ -248,6 +249,15 @@ describe("the forest migration page", () => {
     expect(api.decide).not.toHaveBeenCalled();
     expect(api.retire).not.toHaveBeenCalled();
     expect(api.evidence).not.toHaveBeenCalled();
+  });
+
+  it("asks the reader to check issuance times when a certificate first appears after retirement", async () => {
+    migration(2);
+    page(["discovery:read", "certs:read"]);
+    await userEvent.click(await screen.findByRole("button", { name: "Open Acquisition" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Retiring the old authorities" }));
+    expect(await screen.findByText("Check when the CA issued the certificates first seen since retirement (2).")).toBeVisible();
+    expect(screen.queryByText(/were issued after this authority was retired/i)).toBeNull();
   });
 
   it("discards the old preview and skips its follow-up request if read access is removed", async () => {

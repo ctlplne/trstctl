@@ -1,0 +1,1 @@
+import{r}from"./rolldown-runtime-BlsbPO0-.js";import{Z as t}from"./transport-BFBi2sEX.js";var e=r(t(),1);function n(r){const t=(0,e.useRef)(null),n=(0,e.useRef)(r);return(0,e.useEffect)(()=>{Object.is(n.current,r)||(n.current=r,null!=r&&!1!==r&&""!==r&&t.current?.focus())},[r]),t}export{n as t};

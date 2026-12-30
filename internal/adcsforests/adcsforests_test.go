@@ -446,7 +446,7 @@ func TestProgramAcrossTwoForests(t *testing.T) {
 	w.read(a.ID, later)
 	retirement, err = w.s.Retirement(w.ctx, w.moves, w.tenant, pid)
 	if err != nil || retirement.Authorities[0].RetiredAt == nil || retirement.Authorities[0].IssuedSince != 1 {
-		t.Fatalf("a certificate issued after retirement is counted: %+v %v", retirement, err)
+		t.Fatalf("a certificate first observed after retirement is counted: %+v %v", retirement, err)
 	}
 
 	// Evidence verifies with the public key alone, and not after a change.

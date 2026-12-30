@@ -111,6 +111,7 @@ adcs_request_decisions.disposition
 adcs_request_decisions.issuer_id
 adcs_request_decisions.relay_agent_id
 adcs_request_decisions.serial
+adcs_retirements.baseline_request_ids
 adcs_retirements.ca_config
 adcs_template_posture.domain
 adcs_template_posture.findings

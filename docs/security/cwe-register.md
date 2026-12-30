@@ -1345,7 +1345,7 @@ not this file.
 | `ee/policyfleet/worker.go:55` | a log position is far below MaxInt64. |
 | `ee/silo/lanedrill_test.go:140` | bounds-checked to [1, MaxUint16] above (CWE-190) |
 | `internal/accessrules/risk.go:885` | v is at most unicode.MaxRune, checked on the line above (CWE-190) |
-| `internal/adcsforests/events.go:289` | bounded by MaxInt64 above. |
+| `internal/adcsforests/events.go:290` | bounded by MaxInt64 above. |
 | `internal/agent/accessgateway/cr004_pg_encoding_test.go:84` | fixed test packet is well below the PostgreSQL wire length limit |
 | `internal/agent/accessgateway/kubernetes.go:254` | bounded by len(p) (CWE-190) |
 | `internal/agent/accessgateway/kubernetes.go:262` | take is non-negative (CWE-190) |

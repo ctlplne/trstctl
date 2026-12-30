@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -448,9 +449,24 @@ func (p *Projection) ApplyTx(ctx context.Context, tx pgx.Tx, ev eventspec.Event)
 		if err != nil {
 			return err
 		}
-		return exec(`INSERT INTO adcs_retirements (tenant_id, program_id, forest_id, ca_config, retired_by, retired_at, last_request_id, criteria)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING`,
-			r.ProgramID, r.ForestID, r.CAConfig, by, at, r.LastRequestID, criteria)
+		// The existing v1 event carries the decision's criteria. Only a
+		// decision that explicitly checked the inventory can save a baseline.
+		// An old event must remain limited even on a full replay. The forest
+		// lock held by Retire keeps the published read fixed during capture.
+		capture := slices.ContainsFunc(r.Criteria, func(c Criterion) bool {
+			return c.Name == inventoryBaseline && c.Met
+		})
+		return exec(`INSERT INTO adcs_retirements
+			(tenant_id,program_id,forest_id,ca_config,retired_by,retired_at,last_request_id,criteria,baseline_request_ids)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,CASE WHEN $9 AND EXISTS (
+				SELECT 1 FROM adcs_forests WHERE tenant_id=$1 AND forest_id=$3 AND $4=ANY(ca_configs)
+				  AND event_sequence<$10 AND removed_at IS NULL AND ok_at IS NOT NULL
+				  AND read_id IS NULL AND read_page=0 AND rows_rejected=0 AND last_error=''
+			) THEN ARRAY(
+				SELECT request_id FROM adcs_forest_certs
+				WHERE tenant_id=$1 AND forest_id=$3 AND ca_config=$4 ORDER BY request_id
+			) END) ON CONFLICT DO NOTHING`,
+			r.ProgramID, r.ForestID, r.CAConfig, by, at, r.LastRequestID, criteria, capture, seq)
 	}
 }
 

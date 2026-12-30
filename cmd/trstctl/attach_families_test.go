@@ -132,6 +132,7 @@ func TestCoreOperationalServices(t *testing.T) {
 	for _, name := range []string{
 		"945001_estate.sql", "945002_estate_records.sql", "945003_estate_schedule.sql", "945004_estate_worker_protocol.sql",
 		"950001_adcs_forests.sql", "950002_adcs_forest_schedule.sql", "950003_adcs_forest_snapshots.sql", "950004_adcsforests_worker_protocol.sql",
+		"950005_adcs_retirement_baseline.sql",
 		"955001_cmdb_sync.sql", "955002_cmdb_preview.sql", "955003_cmdb_pending_creates.sql", "955004_cmdbsync_worker_protocol.sql",
 	} {
 		if count[name] != 1 {

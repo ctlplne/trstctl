@@ -243,8 +243,29 @@ trstctl-cli adcs-forests programs retire PROGRAM_ID -f retire.json --force
 ```
 
 Retirement in trstctl records a decision. It leaves the Windows CA,
-directory and publication points unchanged. If trstctl detects issuance
-after that decision, the page flags it.
+directory and publication points unchanged. Stop further issuance and
+settle pending requests with the CA administrator. Run another complete
+forest read before retirement and repeat it afterward. A CA can finish
+processing a pending request after the relay has already read its page.
+
+For new retirement decisions, trstctl saves the request IDs from the
+complete read for that forest and CA. The page and signed evidence count
+unexpired certificates now present in the latest complete read whose IDs
+were absent from that list. If request 9 was already visible and request 7
+appears later, the count includes 7. A repeated read does not add another
+copy. A certificate that expires or disappears from the latest complete
+read leaves the count.
+
+The API field `issued_since_retirement` retains its original name. It
+reports a change in observed certificates. Ask the CA administrator to
+confirm issuance and its timing from the CA logs. Where available, check
+the request disposition alongside the optional
+[request completion time](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-csra/5678af03-6e8f-404c-9196-b03be7bf6ef5).
+That time can also describe a failed request.
+
+Older decisions saved only the largest request ID. Their counts can flag
+higher IDs but can miss an earlier pending request. The signed evidence lists that limitation under
+`not_covered`. A zero count alone cannot establish that issuance stopped.
 
 Before decommissioning Windows Certificate Services, ask the PKI
 administrator to review every remaining dependency, including accepted

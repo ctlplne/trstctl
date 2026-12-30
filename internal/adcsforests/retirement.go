@@ -39,8 +39,11 @@ type AuthorityRetirement struct {
 	Remaining []Remaining `json:"remaining"`
 	RetiredAt *time.Time  `json:"retired_at,omitempty"`
 	RetiredBy string      `json:"retired_by,omitempty"`
-	// IssuedSince counts certificates the authority issued after it was retired.
+	// The wire name predates snapshot comparison. This counts unexpired
+	// certificates absent at retirement and present in the latest complete
+	// read. The CA's processing time is not available in this inventory.
 	IssuedSince int `json:"issued_since_retirement"`
+	maximumOnly bool
 }
 
 // Retirement is every old authority of a program.
@@ -50,10 +53,13 @@ type Retirement struct {
 
 type exception struct{ reason, by string }
 
+const inventoryBaseline = "inventory_baseline"
+
 type retired struct {
 	at            time.Time
 	by            string
 	lastRequestID int
+	baseline      []int64
 	criteria      []Criterion
 }
 
@@ -77,7 +83,7 @@ func (s *Service) decisions(ctx context.Context, tenantID, programID string) (ma
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		done, err := tx.Query(ctx, `SELECT forest_id::text, ca_config, retired_at, retired_by, last_request_id, criteria FROM adcs_retirements
+		done, err := tx.Query(ctx, `SELECT forest_id::text, ca_config, retired_at, retired_by, last_request_id, baseline_request_ids, criteria FROM adcs_retirements
 			WHERE tenant_id = $1 AND program_id = $2`, tenantID, programID)
 		if err != nil {
 			return err
@@ -87,7 +93,7 @@ func (s *Service) decisions(ctx context.Context, tenantID, programID string) (ma
 			var forest, config string
 			var r retired
 			var criteria []byte
-			if err := done.Scan(&forest, &config, &r.at, &r.by, &r.lastRequestID, &criteria); err != nil {
+			if err := done.Scan(&forest, &config, &r.at, &r.by, &r.lastRequestID, &r.baseline, &criteria); err != nil {
 				return err
 			}
 			if err := json.Unmarshal(criteria, &r.criteria); err != nil {
@@ -251,6 +257,11 @@ func (s *Service) retirement(ctx context.Context, moves Moves, tenantID string, 
 	if err != nil {
 		return Retirement{}, nil, err
 	}
+	return s.retirementForStates(ctx, moves, tenantID, p, states)
+}
+
+// Use the same read for the signed certificate table and its counts.
+func (s *Service) retirementForStates(ctx context.Context, moves Moves, tenantID string, p Program, states []groupState) (Retirement, []int, error) {
 	exceptions, retirements, err := s.decisions(ctx, tenantID, p.ID)
 	if err != nil {
 		return Retirement{}, nil, err
@@ -264,8 +275,16 @@ func (s *Service) retirement(ctx context.Context, moves Moves, tenantID string, 
 		if r, ok := retirements[a.ForestID+"\x00"+a.Authority]; ok {
 			at := r.at
 			a.RetiredAt, a.RetiredBy, a.Criteria, a.Ready = &at, r.by, r.criteria, false
+			a.maximumOnly = r.baseline == nil
 			for _, c := range state.certificates {
-				if c.RequestID > r.lastRequestID {
+				// Request IDs identify requests within one CA, not their
+				// completion order. A pending request can finish below the
+				// maximum. Preserve the old lower bound for legacy records.
+				seen := c.RequestID <= r.lastRequestID
+				if !a.maximumOnly {
+					_, seen = slices.BinarySearch(r.baseline, int64(c.RequestID))
+				}
+				if !seen {
 					a.IssuedSince++
 				}
 			}
@@ -344,8 +363,8 @@ type RetireRequest struct {
 	Authority string `json:"ca_config"`
 }
 
-// Retire records that an authority met every criterion. It changes nothing in
-// the directory: the last criterion text says what the administrator removes.
+// Retire records the decision and the read that supports future comparisons.
+// It changes nothing in the directory.
 func (s *Service) Retire(ctx context.Context, moves Moves, tenantID, programID string, req RetireRequest) error {
 	p, err := s.program(ctx, tenantID, programID)
 	if err != nil {
@@ -371,6 +390,10 @@ func (s *Service) Retire(ctx context.Context, moves Moves, tenantID, programID s
 			}
 			return refuse(caName(a.Authority) + " cannot be retired yet. " + strings.Join(unmet, " "))
 		}
+		// checkRetirement verifies the complete read is unchanged before
+		// the event and its projection can record this criterion.
+		a.Criteria = append(a.Criteria, Criterion{Name: inventoryBaseline, Met: true,
+			Detail: "The complete forest read supplies the request IDs for comparison with later reads. Check issuance times at the CA."})
 		check := s.checkRetirement(ctx, tenantID, a)
 		return recordChecked(ctx, s.Store, s.Log, tenantID, programID+":"+a.ForestID+":"+a.Authority, EventAuthorityRetired,
 			AuthorityRetired{ProgramID: programID, ForestID: a.ForestID, CAConfig: a.Authority, LastRequestID: last[i], Criteria: a.Criteria}, check, nil)
