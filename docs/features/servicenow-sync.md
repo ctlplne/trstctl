@@ -178,6 +178,27 @@ new conflict.
 Nothing is lost while it waits. When the instance is back, trstctl writes what changed, oldest
 first. `cmdb-sync sync <id>` ends the pause at once.
 
+## Recover after a restore
+
+Keep the full encrypted backup and the original deployment keys separately.
+The event history contains the instance settings. The PostgreSQL backup carries
+the sealed write credential. An enabled instance can resume queued work after
+recovery. Keep a rehearsal copy isolated from ServiceNow.
+
+Backups made by v0.7.8 omitted this credential. If the preview says the
+credential is missing or cannot be opened, check the deployment keys first.
+Disable the instance before replacing the credential so it cannot resume writes
+during review. Confirm the instance address and user, then run these commands.
+
+```sh
+trstctl-cli cmdb-sync disable <id>
+trstctl-cli cmdb-sync credential <id> -f credential.json
+trstctl-cli cmdb-sync preview <id>
+```
+
+Protect the credential file and delete it after use. Review the preview and get
+approval before enabling writes again. Check the result in ServiceNow.
+
 ## Switch off and leave
 
 ```sh

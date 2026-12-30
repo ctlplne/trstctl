@@ -20,11 +20,14 @@ import (
 	"io/fs"
 	"net/http"
 
+	"trstctl.com/trstctl/internal/backup"
 	"trstctl.com/trstctl/internal/store"
 )
 
-// The columns that name a person or can carry one, so that erasing one reaches them.
 func init() {
+	// Replay restores the settings. Only the backup carries the sealed write credentials.
+	backup.RegisterStateTables("cmdb_sync_credentials")
+	// Register the columns that erasing a person must reach.
 	store.RegisterPersonColumns(
 		[]string{"cmdb_sync_instances.enabled_by"},
 		[]string{"cmdb_sync_items.record"})
