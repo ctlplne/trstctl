@@ -24,19 +24,27 @@ func TestCMDBTableVisibility(t *testing.T) {
 		ok                      bool
 	}{
 		{"accessible", row, "1", `</table?sysparm_offset=0>;rel="first", </table?sysparm_offset=0>;rel="last"`, true},
+		{"verified empty", "", "0", "", true},
+		{"no count on empty result", "", "", "", false},
+		{"no count on visible result", row, "", "", false},
 		{"hidden row", "", "1", "", false},
 		{"hidden second row", row, "2", "", false},
 		{"contradictory count", row, "0", "", false},
 		{"invalid count", "", "many", "", false},
 		{"next page", row, "", `</table?sysparm_offset=3>;rel="next"`, false},
+		{"next page despite count", row, "1", `</table?sysparm_offset=3>;rel="next"`, false},
 		{"other origin", "", "0", `<https://other.example.test/page>; REL = next`, false},
 		{"multiple links", row, "1", `</table>;rel="first", </page>;rel="alternate next"`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
 			c := scriptedClient(nil)
-			c.http.Transport = cmdbTransport(func(*http.Request) (*http.Response, error) {
+			c.http.Transport = cmdbTransport(func(req *http.Request) (*http.Response, error) {
 				calls++
+				q := req.URL.Query()
+				if q.Get("sysparm_no_count") != "false" || q.Get("sysparm_suppress_pagination_header") != "false" {
+					t.Errorf("lookup must request both count and page links: %s", req.URL.RawQuery)
+				}
 				h := make(http.Header)
 				if tc.total != "" {
 					h.Set("X-Total-Count", tc.total)
@@ -65,7 +73,7 @@ func TestCMDBTableVisibility(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw := strings.Replace(row, tc.from, tc.to, 1)
-			c := scriptedClient(func(req *http.Request) string {
+			c := scriptedWithTableCount("1", func(req *http.Request) string {
 				if strings.HasSuffix(req.URL.Path, id) {
 					return fmt.Sprintf(`{"result":%s}`, raw)
 				}
@@ -235,5 +243,70 @@ func TestCMDBBindingChecksReplacementTarget(t *testing.T) {
 	w.run()
 	if len(sn.relations) != 1 || sn.relations[0].to != id {
 		t.Fatalf("after restoring ownership: %+v", sn.relations)
+	}
+}
+
+// Losing the Table list count can make a hidden record look absent. Both
+// write APIs search via Table first. Exercise preview and approved, scheduled
+// delivery through the outbox, including recovery on the original record.
+func TestCMDBMissingSearchCount(t *testing.T) {
+	for _, api := range []string{APITable, APIInstance} {
+		t.Run(api, func(t *testing.T) {
+			w := newWorld(t)
+			sn := startStandIn(t, "127.0.0.1:0")
+			settings := w.settings(sn, "visibility")
+			settings.API = api
+			// The customer manages fingerprints. Only the correlation key
+			// ties a certificate to its record in this supported mapping.
+			settings.Fields = []Field{{Column: "state", Value: "state", Ownership: OwnerTrstctl}}
+			i := w.configure(sn, settings)
+			cert := w.certificate("visibility.example.test", nil)
+			key := correlation(w.tenant, cert.ID)
+			id := sn.seed(map[string]string{correlationField: key, "fingerprint": cert.Fingerprint})
+			sn.set(func(s *standIn) {
+				s.hiddenRows = map[string]bool{id: true}
+				s.stripTableCount = true
+			})
+			checkBlocked := func() {
+				t.Helper()
+				p, err := w.s.Preview(w.ctx, w.tenant, i.ID)
+				if err == nil || !strings.Contains(err.Error(), "X-Total-Count") || len(p.Records) != 0 {
+					t.Errorf("unverified preview: records=%d err=%v", len(p.Records), err)
+				}
+				w.run()
+				state := w.instance(i.ID)
+				if sn.written() != 0 || len(sn.all()) != 1 || len(state.pendingCreates) != 0 {
+					t.Fatalf("unverified lookup allowed a change: writes=%d rows=%d reservations=%d", sn.written(), len(sn.all()), len(state.pendingCreates))
+				}
+				if state.PausedUntil == nil || !strings.Contains(state.LastError, "X-Total-Count") {
+					t.Fatalf("missing count did not pause delivery: %s", state.LastError)
+				}
+			}
+			checkBlocked()
+			// A single visible row without a count cannot establish uniqueness.
+			w.restart()
+			sn.set(func(s *standIn) { s.hiddenRows = nil })
+			w.ahead += time.Minute
+			checkBlocked()
+			sn.set(func(s *standIn) { s.stripTableCount = false })
+			preview, err := w.s.Preview(w.ctx, w.tenant, i.ID)
+			w.must(err)
+			if len(preview.Records) != 1 || preview.Records[0].Action != "update" || preview.Records[0].SysID != id {
+				t.Fatalf("expected an update to the original record: %+v", preview)
+			}
+			_, err = w.s.SyncNow(w.ctx, w.tenant, i.ID)
+			w.must(err)
+			w.run()
+			row := only(t, sn)
+			if row["sys_id"] != id || row[correlationField] != key || row["state"] != "issued" || sn.written() != 1 {
+				t.Fatalf("recovery changed the wrong record: %v", row)
+			}
+			// A genuine zero allows exactly one new create.
+			w.certificate("other.example.test", nil)
+			w.run()
+			if len(sn.all()) != 2 || sn.written() != 2 || w.instance(i.ID).LastError != "" {
+				t.Fatalf("verified empty search failed: writes=%d rows=%d", sn.written(), len(sn.all()))
+			}
+		})
 	}
 }

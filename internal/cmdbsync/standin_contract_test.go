@@ -3,16 +3,20 @@
 package cmdbsync
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // These controls call the fixture without the connector. Compare the Table
 // GET, POST, PUT and PATCH sections and the CMDB Instance API GET and PUT.
-// https://www.servicenow.com/docs/r/australia/api-reference/rest-apis/c_TableAPI.html
-// https://www.servicenow.com/docs/r/zurich/api-reference/rest-apis/cmdb-instance-api.html
+// ServiceNow Brazil, updated 2026-09-10.
+// https://www.servicenow.com/docs/r/api-reference/rest-apis/c_TableAPI.html
+// https://www.servicenow.com/docs/r/api-reference/rest-apis/cmdb-instance-api.html
 const (
 	tableRoute    = "/api/now/table/cmdb_ci_certificate"
 	instanceRoute = "/api/now/cmdb/instance/cmdb_ci_certificate"
@@ -49,6 +53,24 @@ func TestStandInTablePagination(t *testing.T) {
 	last := get("sysparm_limit=2&sysparm_offset=2")
 	if !strings.Contains(last.Header().Get("Link"), `rel="prev"`) || strings.Contains(last.Header().Get("Link"), `rel="next"`) || strings.TrimSpace(last.Body.String()) != `{"result":[{"name":"third"}]}` {
 		t.Errorf("last page: %v %s", last.Header(), last.Body)
+	}
+	// Follow the advertised offset and field selection through the fixture.
+	// Merely setting rel="next" could hide a loop back to the first page.
+	var next string
+	for _, link := range strings.Split(page.Header().Get("Link"), ",") {
+		if raw, ok := strings.CutSuffix(strings.TrimSpace(link), `>;rel="next"`); ok {
+			next = strings.TrimPrefix(raw, "<")
+		}
+	}
+	if !strings.HasPrefix(next, tableRoute+"?") {
+		t.Fatalf("unexpected Table continuation %q", next)
+	}
+	if got := fixtureCall(t, s, "GET", next, "", 200); got.Body.String() != last.Body.String() {
+		t.Errorf("next link did not preserve the selected fields and offset: %s", got.Body)
+	}
+	countOnly := get("sysparm_limit=1&sysparm_suppress_pagination_header=true")
+	if countOnly.Header().Get("Link") != "" || countOnly.Header().Get("X-Total-Count") != "3" {
+		t.Errorf("suppressing links changed the total count: %v", countOnly.Header())
 	}
 	quiet := get("sysparm_limit=1&sysparm_suppress_pagination_header=true&sysparm_no_count=true")
 	if quiet.Header().Get("Link") != "" || quiet.Header().Get("X-Total-Count") != "" {
@@ -117,6 +139,7 @@ func TestStandInPolicyAndDictionary(t *testing.T) {
 	fixtureCall(t, s, "GET", tableRoute, "", 401)
 	r := httptest.NewRequest("GET", tableRoute, nil)
 	r.Header.Set("Authorization", "Bearer "+s.password)
+	r.Header.Set("Accept", "application/json")
 	w := httptest.NewRecorder()
 	s.ServeHTTP(w, r)
 	if w.Code != 200 {
@@ -164,6 +187,15 @@ func TestStandInRelationReferences(t *testing.T) {
 	to := s.seed(map[string]string{"name": "before"})
 	kind := s.relationTypes[0]
 	body := `{"source":"trstctl","outbound_relations":[{"target":"` + to + `","type":"` + kind + `"}]}`
+	for _, invalid := range []string{
+		strings.Replace(body, `"source":"trstctl",`, "", 1),
+		strings.Replace(body, "trstctl", "unregistered", 1),
+	} {
+		fixtureCall(t, s, "POST", instanceRoute+"/"+from+"/relation", invalid, 400)
+	}
+	if s.written() != 0 || len(s.relations) != 0 {
+		t.Fatal("a missing or unregistered source created a relationship")
+	}
 	fixtureCall(t, s, "POST", instanceRoute+"/"+from+"/relation", body, 200)
 	get := func() string { return fixtureCall(t, s, "GET", instanceRoute+"/"+from, "", 200).Body.String() }
 	got := get()
@@ -172,8 +204,179 @@ func TestStandInRelationReferences(t *testing.T) {
 			t.Errorf("relation detail omits %s", part)
 		}
 	}
+	// Follow both references directly, independent of the connector. The CI
+	// link targets the base class, and the type lives in a metadata table.
+	target := s.URL + "/api/now/cmdb/instance/cmdb_ci/" + to
+	relType := s.URL + "/api/now/table/cmdb_rel_type/" + kind
+	for uri, want := range map[string]string{target: to, relType: kind} {
+		read := fixtureCall(t, s, "GET", uri, "", 200)
+		if !strings.Contains(read.Body.String(), `"sys_id":"`+want+`"`) {
+			t.Errorf("unresolved reference %s: %s", uri, read.Body)
+		}
+	}
+	s.hiddenRows = map[string]bool{kind: true}
+	fixtureCall(t, s, "GET", relType, "", 404)
+	if got := get(); strings.Contains(got, kind) || !strings.Contains(got, `"type":{}`) {
+		t.Errorf("unreadable type leaked through the edge: %s", got)
+	}
 	s.hiddenRows = map[string]bool{to: true}
+	fixtureCall(t, s, "GET", target, "", 404)
 	if got := get(); strings.Contains(got, to) || strings.Contains(got, "before") || !strings.Contains(got, `"target":{}`) {
 		t.Errorf("unreadable target should leave an incomplete edge: %s", got)
+	}
+}
+
+// ServiceNow Brazil, REST APIs, Data format headers, and REST API HTTP response codes.
+// https://www.servicenow.com/docs/r/api-reference/rest-api-explorer/c_RESTAPI.html
+// https://www.servicenow.com/docs/r/api-reference/rest-api-explorer/r_RESTAPIHTTPResponseCodes.html
+func TestStandInFormatHeaders(t *testing.T) {
+	s := startStandIn(t, "127.0.0.1:0")
+	id := s.seed(map[string]string{"name": "kept"})
+	const format = "application/json"
+	for _, tc := range []struct {
+		method, path, accept, content, body string
+		status                              int
+	}{
+		{"GET", tableRoute, "", "", "", 400},
+		{"GET", instanceRoute + "/" + id, "image/png", "", "", 406},
+		{"GET", tableRoute, "application/json;q=0", "", "", 406},
+		{"GET", tableRoute, "image/png, application/json;q=0.8", "", "", 200},
+		{"GET", tableRoute, "*/*", "", "", 200},
+		{"POST", tableRoute, "", format, `{"name":"invalid"}`, 400},
+		{"POST", instanceRoute, format, "", `{"source":"trstctl","attributes":{"name":"invalid"}}`, 400},
+		{"PATCH", tableRoute + "/" + id, format, "image/png", `{"name":"invalid"}`, 415},
+		{"PUT", instanceRoute + "/" + id, format, "", `{"source":"trstctl","attributes":{"name":"invalid"}}`, 400},
+	} {
+		r := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		r.SetBasicAuth(s.username, s.password)
+		if tc.accept != "" {
+			r.Header.Set("Accept", tc.accept)
+		}
+		if tc.content != "" {
+			r.Header.Set("Content-Type", tc.content)
+		}
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		if w.Code != tc.status {
+			t.Errorf("%s %s: got %d, want %d", tc.method, tc.path, w.Code, tc.status)
+		}
+	}
+	if len(s.all()) != 1 || s.all()[0]["name"] != "kept" || s.written() != 0 {
+		t.Fatal("invalid format headers changed records")
+	}
+}
+
+// Table API POST documents 201, Location and optional X-no-response-body.
+// PATCH likewise supports body suppression. Fetch the actual resource each time.
+func TestStandInTableCreatedResource(t *testing.T) {
+	s := startStandIn(t, "127.0.0.1:0")
+	const path = "/api/now/v2/table/cmdb_ci_certificate"
+	added := fixtureCall(t, s, "POST", path, `{"name":"first"}`, 201)
+	var reply struct{ Result map[string]string }
+	if err := json.Unmarshal(added.Body.Bytes(), &reply); err != nil || reply.Result["sys_id"] == "" {
+		t.Fatalf("created record: %v %s", err, added.Body)
+	}
+	location := added.Header().Get("Location")
+	if location != s.URL+path+"/"+reply.Result["sys_id"] {
+		t.Fatalf("unexpected resource location %q", location)
+	}
+	if got := fixtureCall(t, s, "GET", location, "", 200); !strings.Contains(got.Body.String(), `"name":"first"`) {
+		t.Fatalf("location did not resolve to the new record: %s", got.Body)
+	}
+	for _, tc := range []struct {
+		method, url, name string
+		status            int
+	}{
+		{"PATCH", location, "updated", 200},
+		{"POST", path, "second", 201},
+	} {
+		r := httptest.NewRequest(tc.method, tc.url, strings.NewReader(`{"name":"`+tc.name+`"}`))
+		r.SetBasicAuth(s.username, s.password)
+		r.Header.Set("Accept", "application/json")
+		r.Header.Set("Content-Type", "application/json; charset=utf-8")
+		r.Header.Set("X-no-response-body", "true")
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		if w.Code != tc.status || w.Body.Len() != 0 {
+			t.Errorf("%s with body suppression returned %d %s", tc.method, w.Code, w.Body)
+		}
+		if tc.method == "POST" {
+			location = w.Header().Get("Location")
+			if !strings.HasPrefix(location, s.URL+path+"/") {
+				t.Fatalf("suppressed response lost location: %q", location)
+			}
+		}
+		got := fixtureCall(t, s, "GET", location+"?sysparm_fields=name", "", 200)
+		if strings.TrimSpace(got.Body.String()) != `{"result":{"name":"`+tc.name+`"}}` {
+			t.Fatalf("%s readback: %s", tc.method, got.Body)
+		}
+	}
+}
+
+// https://www.servicenow.com/docs/r/api-reference/rest-api-explorer/inbound-REST-API-rate-limiting.html
+func TestStandInRateLimitHeaders(t *testing.T) {
+	s := startStandIn(t, "127.0.0.1:0")
+	s.limited, s.retryAfter = 1, 90
+	start := time.Now().Unix()
+	refused := fixtureCall(t, s, "POST", tableRoute, `{"name":"once"}`, 429)
+	end := time.Now().Unix()
+	h := refused.Header()
+	reset, err := strconv.ParseInt(h.Get("X-RateLimit-Reset"), 10, 64)
+	if err != nil || reset < start+90 || reset > end+90 || h.Get("Retry-After") != "90" ||
+		h.Get("X-RateLimit-Limit") != "100" || len(h.Get("X-RateLimit-Rule")) != 32 {
+		t.Errorf("rate limit rule, delay or reset is missing: %v", h)
+	}
+	var reply struct {
+		Status string
+		Error  struct{ Message, Detail string }
+	}
+	if err := json.Unmarshal(refused.Body.Bytes(), &reply); err != nil || reply.Status != "failure" ||
+		reply.Error.Message == "" || reply.Error.Detail == "" || s.written() != 0 || len(s.all()) != 0 {
+		t.Fatalf("rate-limited write: %v %s", err, refused.Body)
+	}
+	// The fixture injects one refusal. It does not make tests sleep through a window.
+	retry := fixtureCall(t, s, "POST", tableRoute, `{"name":"once"}`, 201)
+	if retry.Header().Get("Retry-After") != "" || retry.Header().Get("X-RateLimit-Rule") != h.Get("X-RateLimit-Rule") ||
+		len(s.all()) != 1 || s.written() != 1 {
+		t.Errorf("successful retry headers: %v, writes=%d", retry.Header(), s.written())
+	}
+}
+
+// ServiceNow Brazil, CMDB Instance API, POST a CI with a dependent identification rule.
+// https://www.servicenow.com/docs/r/api-reference/rest-apis/cmdb-instance-api.html
+func TestStandInDependentCI(t *testing.T) {
+	s := startStandIn(t, "127.0.0.1:0")
+	s.dependentClass = "cmdb_ci_db_mssql_instance"
+	s.dictionary = map[string][]string{s.dependentClass: {"instance_name"}}
+	route := "/api/now/cmdb/instance/" + s.dependentClass
+	target := s.seed(map[string]string{"name": "existing", "sys_class_name": "cmdb_ci_server"})
+	kind := s.relationTypes[0]
+	const start = `{"source":"trstctl","attributes":{"instance_name":"db"}`
+	const dep = `,"depends_on":{"outbound_relations":{"target":"`
+	// A missing dependency, metadata in place of a CI, or a missing type
+	// must leave both the CI inventory and the relationship list unchanged.
+	for _, body := range []string{
+		start + "}",
+		start + dep + kind + `","type":"` + kind + `"}}}`,
+		start + dep + target + `"}}}`,
+	} {
+		refused := fixtureCall(t, s, "POST", route, body, 400)
+		if !strings.Contains(refused.Body.String(), `"status":"failure"`) {
+			t.Errorf("missing failure envelope: %s", refused.Body)
+		}
+	}
+	if s.written() != 0 || len(s.all()) != 1 || len(s.relations) != 0 {
+		t.Fatal("invalid dependency left a partial create")
+	}
+	fixtureCall(t, s, "POST", route, start+dep+target+`","type":"`+kind+`"}}}`, 200)
+	rows := s.all()
+	if len(rows) != 2 || rows[1]["instance_name"] != "db" || len(s.relations) != 1 ||
+		s.relations[0] != (relation{kind: kind, from: rows[1]["sys_id"], to: target}) {
+		t.Fatalf("dependent CI was not linked to its target: %v %v", rows, s.relations)
+	}
+	// PATCH changes attributes only. It must not replace the link.
+	fixtureCall(t, s, "PATCH", route+"/"+rows[1]["sys_id"], `{"source":"trstctl","attributes":{"instance_name":"renamed"},"outbound_relations":[]}`, 200)
+	if s.all()[1]["instance_name"] != "renamed" || len(s.relations) != 1 || s.relations[0].to != target {
+		t.Fatal("updating the CI failed or removed its dependency")
 	}
 }

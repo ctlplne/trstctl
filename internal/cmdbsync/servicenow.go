@@ -119,27 +119,35 @@ func (c *client) call(ctx context.Context, method, path string, query url.Values
 	if len(envelope.Result) == 0 || bytes.Equal(envelope.Result, []byte("null")) || json.Unmarshal(envelope.Result, out) != nil {
 		return &callError{status: response.StatusCode, words: "ServiceNow returned no usable result. Check the API and integration user's access.", instance: true}
 	}
-	if rows, ok := out.(*[]map[string]any); ok {
-		return completePage(response.Header, len(*rows))
+	if rows, ok := out.(*tableSearchResults); ok {
+		return completeTablePage(response.Header, len(*rows))
 	}
 	return nil
 }
+
+// Only Table list lookups request X-Total-Count. Record reads, writes and
+// CMDB Instance relationship details have different response contracts.
+// ServiceNow Brazil, Table API GET, tables 8 and 11.
+// https://www.servicenow.com/docs/r/api-reference/rest-apis/c_TableAPI.html
+type tableSearchResults []map[string]any
 
 // A Table API limit applies before access checks. Even an empty page can
 // hide a matching CI. Never follow a Link with the integration credential.
 var nextPage = regexp.MustCompile(`(?i);\s*rel\s*=\s*(?:"(?:[^"]*\s)?next(?:\s[^"]*)?"|next\s*(?:[,;]|$))`)
 
-func completePage(header http.Header, visible int) error {
-	for _, raw := range header.Values("X-Total-Count") {
-		count, err := strconv.Atoi(strings.TrimSpace(raw))
-		if err != nil || count != visible {
-			return &callError{words: "The ServiceNow result count does not match the visible records. Check the integration user's access to all matching records."}
-		}
-	}
+func completeTablePage(header http.Header, visible int) error {
 	for _, link := range header.Values("Link") {
 		if nextPage.MatchString(link) {
 			return &callError{words: "ServiceNow reports another page of matches. Check for duplicate records and verify the integration user's read access."}
 		}
+	}
+	counts := header.Values("X-Total-Count")
+	if len(counts) != 1 || strings.TrimSpace(counts[0]) == "" {
+		return &callError{instance: true, words: "ServiceNow Table API searches need one X-Total-Count header. Check that the instance and any proxy return the count."}
+	}
+	count, err := strconv.Atoi(strings.TrimSpace(counts[0]))
+	if err != nil || count != visible {
+		return &callError{words: "The ServiceNow result count does not match the visible records. Check the integration user's access to all matching records."}
 	}
 	return nil
 }
@@ -290,7 +298,9 @@ func (c *client) find(ctx context.Context, query string, fields []string, limit 
 	q := recordQuery(fields)
 	q.Set("sysparm_query", query)
 	q.Set("sysparm_limit", strconv.Itoa(limit))
-	var result []map[string]any
+	q.Set("sysparm_no_count", "false")
+	q.Set("sysparm_suppress_pagination_header", "false")
+	var result tableSearchResults
 	if err := c.call(ctx, http.MethodGet, "/api/now/table/"+c.settings.Class, q, nil, &result); err != nil {
 		return nil, err
 	}

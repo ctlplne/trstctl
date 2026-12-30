@@ -34,6 +34,9 @@ administrator before enabling writes.
   `correlation_id` and each column trstctl manages. For CMDB tables grant read
   access to `sys_class_name` too. A search on a base class may return records
   of a different class. Check that your mapping targets the exact class.
+- A Table API that returns the search count, including zero when nothing
+  matches. Keep `X-Total-Count` and any `Link` headers intact at the proxy.
+  Both `table` and `cmdb_instance` use the Table API to find existing records.
 - A registered `discovery_source` choice matching the source you configure,
   such as `trstctl`.
 
@@ -188,10 +191,25 @@ puts an old value back.
 
 ## When a record needs you
 
+A hidden record can look like a new certificate. For list searches, trstctl
+requests the total and any page links with `sysparm_no_count=false` and
+`sysparm_suppress_pagination_header=false`. It requires one `X-Total-Count`
+equal to the number of records it can read and refuses a result with a next
+page. Without a count the search cannot authorize a write. If trstctl
+reports a missing `X-Total-Count`, preview fails and the worker pauses that
+instance. Single-record reads, writes and CMDB relationship details do not
+need this header.
+
+If the count is missing, compare the same search directly on the test
+instance and through the connection trstctl uses. Check a known match and
+a search with no matches. Compare the visible records with an administrator's
+results too. A count calculated after access checks could still hide a row.
+Restore access to all matching records and the response headers, preview again, then use
+`trstctl-cli cmdb-sync sync INSTANCE_ID` to retry an enabled instance.
+
 If ServiceNow reports another page of matches, a count that disagrees with
 the visible records, a missing field or an unexpected class, check the access
-rules, dictionary and duplicates before retrying. An empty result alone cannot
-tell you whether the account can see all matching records. If a known record
+rules, dictionary and duplicates before retrying. If a known record
 now has a different `correlation_id`, verify who owns it before changing
 anything. A saved `sys_id` alone does not authorize an update.
 

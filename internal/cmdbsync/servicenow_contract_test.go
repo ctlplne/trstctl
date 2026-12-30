@@ -17,26 +17,39 @@ type cmdbTransport func(*http.Request) (*http.Response, error)
 func (f cmdbTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func scriptedClient(answer func(*http.Request) string) *client {
+	return scriptedWithTableCount("", answer)
+}
+
+// Give list responses a separately specified total. Single-record reads,
+// CMDB relation details and writes must work without that header.
+func scriptedWithTableCount(total string, answer func(*http.Request) string) *client {
 	return &client{settings: Settings{URL: "https://instance.example.test", Class: "cmdb_ci_certificate", API: APIInstance, Source: "trstctl", RelationType: strings.Repeat("d", 32)},
 		http: &http.Client{Transport: cmdbTransport(func(req *http.Request) (*http.Response, error) {
-			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(answer(req)))}, nil
+			h := make(http.Header)
+			if total != "" && req.Method == "GET" && req.URL.Path == "/api/now/table/cmdb_ci_certificate" {
+				h.Set("X-Total-Count", total)
+			}
+			return &http.Response{StatusCode: 200, Header: h, Body: io.NopCloser(strings.NewReader(answer(req)))}, nil
 		})}}
 }
 
 func TestCMDBLookupRequiresAnExactResult(t *testing.T) {
 	id := strings.Repeat("a", 32)
 	tests := []struct {
-		body  string
-		count int
+		body, total string
+		count       int
 	}{
-		{`{"result":[]}`, 0},
-		{`{"result":[{"sys_id":"` + id + `","name":"wanted"}]}`, 1},
-		{`{}`, -1}, {`{"result":null}`, -1}, {`{"status":"failure","result":[]}`, -1}, {`{"error":{"message":"denied"},"result":[]}`, -1},
-		{`{"result":[{"name":"wanted"}]}`, -1},
-		{`{"result":[{"sys_id":"` + id + `","name":"unrelated"}]}`, -1},
+		{`{"result":[]}`, "0", 0},
+		{`{"result":[{"sys_id":"` + id + `","name":"wanted"}]}`, "1", 1},
+		{`{}`, "0", -1},
+		{`{"result":null}`, "0", -1},
+		{`{"status":"failure","result":[]}`, "0", -1},
+		{`{"error":{"message":"denied"},"result":[]}`, "0", -1},
+		{`{"result":[{"name":"wanted"}]}`, "1", -1},
+		{`{"result":[{"sys_id":"` + id + `","name":"unrelated"}]}`, "1", -1},
 	}
 	for _, test := range tests {
-		c := scriptedClient(func(*http.Request) string { return test.body })
+		c := scriptedWithTableCount(test.total, func(*http.Request) string { return test.body })
 		rows, err := c.find(t.Context(), "name=wanted", []string{"sys_id", "name"}, 3)
 		if (err != nil) != (test.count < 0) || (err == nil && len(rows) != test.count) {
 			t.Errorf("search %s returned %d rows, error %v", test.body, len(rows), err)

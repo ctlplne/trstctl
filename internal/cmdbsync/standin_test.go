@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"mime"
 	"net"
 	"net/http"
 	"slices"
@@ -33,6 +34,7 @@ type standIn struct {
 	username, password        string
 	relationTypes             []string
 	invalidQueryReturnsNoRows bool
+	stripTableCount           bool                         // fault injection for a proxy dropping the list count
 	records                   map[string]map[string]string // by sys_id
 	order                     []string
 	next                      int
@@ -45,6 +47,7 @@ type standIn struct {
 	hiddenRows, hiddenFields map[string]bool
 	maxLength                map[string]int
 	denyInstance             bool
+	dependentClass           string // optional fixture identification rule for CI creates
 	// What an administrator of the instance can set.
 	mayWrite, down bool
 	readOnly       map[string]bool
@@ -63,6 +66,10 @@ func startStandIn(t testing.TB, address string) *standIn {
 	t.Helper()
 	s := &standIn{username: "trstctl.sync", relationTypes: []string{strings.Repeat("d", 32)}, password: "stand-in-pass", records: map[string]map[string]string{}, mayWrite: true,
 		readOnly: map[string]bool{}, sources: []string{"trstctl"}}
+	// A type is a readable metadata record, independent of any CI or link.
+	kind := s.relationTypes[0]
+	s.records[kind] = map[string]string{"sys_id": kind, "sys_class_name": "cmdb_rel_type", "name": "Replaces::Replaced by", "sys_mod_count": "0"}
+	s.order = append(s.order, kind)
 	ln, err := net.Listen("tcp", address)
 	if err != nil {
 		t.Fatal(err)
@@ -98,6 +105,48 @@ func answer(w http.ResponseWriter, status int, result any) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"result": result})
 }
 
+// ServiceNow Brazil, REST APIs, Data format headers and HTTP response codes.
+// This fixture exercises the connector's JSON path. ServiceNow also supports
+// XML, which has no parser or serializer here.
+// https://www.servicenow.com/docs/r/api-reference/rest-api-explorer/c_RESTAPI.html
+// https://www.servicenow.com/docs/r/api-reference/rest-api-explorer/r_RESTAPIHTTPResponseCodes.html
+func fixtureJSON(w http.ResponseWriter, r *http.Request) bool {
+	accept := strings.TrimSpace(r.Header.Get("Accept"))
+	content := strings.TrimSpace(r.Header.Get("Content-Type"))
+	write := r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch
+	if accept == "" || write && content == "" {
+		fail(w, http.StatusBadRequest, "Missing format header", "Supply Accept, and Content-Type for writes")
+		return false
+	}
+	jsonOK := false
+	for _, entry := range strings.Split(accept, ",") {
+		kind, params, err := mime.ParseMediaType(entry)
+		if err != nil {
+			continue
+		}
+		if weight, supplied := params["q"]; supplied {
+			if q, err := strconv.ParseFloat(weight, 64); err != nil || q <= 0 {
+				continue
+			}
+		}
+		if kind == "application/json" || kind == "application/*" || kind == "*/*" {
+			jsonOK = true
+			break
+		}
+	}
+	if !jsonOK {
+		fail(w, http.StatusNotAcceptable, "Not acceptable", "This fixture only serves JSON")
+		return false
+	}
+	if write {
+		if kind, _, err := mime.ParseMediaType(content); err != nil || kind != "application/json" {
+			fail(w, http.StatusUnsupportedMediaType, "Unsupported media type", "This fixture only reads JSON")
+			return false
+		}
+	}
+	return true
+}
+
 func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -105,6 +154,14 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if s.down {
 		drop(w)
 		return
+	}
+	// A configured rate rule advertises its limit, ID and next reset on
+	// allowed requests too. The injected denial lasts a fixed request count.
+	// https://www.servicenow.com/docs/r/api-reference/rest-api-explorer/inbound-REST-API-rate-limiting.html
+	if s.retryAfter > 0 || s.limited > 0 {
+		w.Header().Set("X-RateLimit-Limit", "100")
+		w.Header().Set("X-RateLimit-Rule", strings.Repeat("e", 32))
+		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Unix()+int64(s.retryAfter), 10))
 	}
 	if s.limited > 0 {
 		s.limited--
@@ -120,6 +177,9 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		allowed("bearer") && token && bearer == s.password || allowed("api_key") && key != "" && key == s.password
 	if s.password == "" || !authenticated {
 		fail(w, http.StatusUnauthorized, "User Not Authenticated", "Required to provide Auth information")
+		return
+	}
+	if !fixtureJSON(w, r) {
 		return
 	}
 	path, ok := strings.CutPrefix(r.URL.Path, "/api/now/")
@@ -172,8 +232,15 @@ func fixtureCI(class string) bool {
 	return class == "cmdb_ci" || strings.HasPrefix(class, "cmdb_ci_")
 }
 
+// The base CI endpoint can retrieve a member of a derived class. Its
+// sys_class_name still identifies the concrete class.
+func fixtureMember(row map[string]string, class string) bool {
+	actual := row["sys_class_name"]
+	return actual == class || class == "cmdb_ci" && fixtureCI(actual)
+}
+
 func (s *standIn) hasTable(class string) bool {
-	if _, ok := s.dictionary[class]; ok || class == "cmdb_ci_certificate" {
+	if _, ok := s.dictionary[class]; ok || class == "cmdb_ci_certificate" || class == "cmdb_ci" {
 		return true
 	}
 	for _, row := range s.records {
@@ -261,7 +328,7 @@ func (s *standIn) view(record map[string]string, fields string) map[string]strin
 
 // Table GET applies its limit before row ACLs. This profile advertises the
 // raw match count. An empty or short page can still have a next link.
-// https://www.servicenow.com/docs/r/australia/api-reference/rest-apis/c_TableAPI.html
+// https://www.servicenow.com/docs/r/api-reference/rest-apis/c_TableAPI.html
 func (s *standIn) list(w http.ResponseWriter, r *http.Request, class, fields, version string, table bool) {
 	q := r.URL.Query()
 	limit, offset := 10000, 0
@@ -292,7 +359,7 @@ func (s *standIn) list(w http.ResponseWriter, r *http.Request, class, fields, ve
 	out := []map[string]string{}
 	for _, id := range s.order {
 		record := s.records[id]
-		if record == nil || record["sys_class_name"] != class || !s.matches(record, q.Get("sysparm_query")) {
+		if !fixtureMember(record, class) || !s.matches(record, q.Get("sysparm_query")) {
 			continue
 		}
 		keep := true
@@ -313,7 +380,7 @@ func (s *standIn) list(w http.ResponseWriter, r *http.Request, class, fields, ve
 		out = append(out, s.view(record, fields))
 	}
 	if table {
-		if q.Get("sysparm_no_count") != "true" {
+		if !s.stripTableCount && q.Get("sysparm_no_count") != "true" {
 			w.Header().Set("X-Total-Count", strconv.Itoa(matched))
 		}
 		if matched > limit && q.Get("sysparm_suppress_pagination_header") != "true" {
@@ -358,7 +425,7 @@ func (s *standIn) table(w http.ResponseWriter, r *http.Request, class string, re
 		s.list(w, r, class, fields, version, true)
 	case r.Method == http.MethodGet && len(rest) == 1:
 		record := s.records[rest[0]]
-		if record == nil || record["sys_class_name"] != class || s.hiddenRows[rest[0]] {
+		if !fixtureMember(record, class) || s.hiddenRows[rest[0]] {
 			fail(w, http.StatusNotFound, "No Record found", "Record doesn't exist or ACL restricts the record retrieval")
 			return
 		}
@@ -383,6 +450,13 @@ func (s *standIn) table(w http.ResponseWriter, r *http.Request, class string, re
 		}
 		record, status := s.apply(w, r, class, id, values)
 		if record != nil && !s.lostReply(w) {
+			if status == http.StatusCreated {
+				w.Header().Set("Location", s.URL+r.URL.EscapedPath()+"/"+record["sys_id"])
+			}
+			if strings.EqualFold(r.Header.Get("X-no-response-body"), "true") {
+				w.WriteHeader(status)
+				return
+			}
 			answer(w, status, s.view(record, fields))
 		}
 	default:
@@ -462,24 +536,28 @@ func (s *standIn) lostReply(w http.ResponseWriter) bool {
 	return true
 }
 
+// This site's policy retains a relation when one of its references is
+// unreadable. Omitting the edge could hide duplicates.
+func (s *standIn) reference(id, path string) map[string]string {
+	row := s.records[id]
+	if row == nil || s.hiddenRows[id] {
+		return map[string]string{}
+	}
+	ref := map[string]string{"value": id, "link": s.URL + path + id}
+	if !s.hiddenFields["name"] {
+		ref["display_value"] = row["name"]
+	}
+	return ref
+}
+
 func (s *standIn) detail(id string) map[string]any {
 	in, out := []map[string]any{}, []map[string]any{}
 	for i, rel := range s.relations {
 		entry := func(target string) map[string]any {
-			// Site policy retains the edge when its destination is no
-			// longer readable. Omitting the edge could hide duplicates.
-			ref := map[string]string{}
-			if row := s.records[target]; row != nil && !s.hiddenRows[target] {
-				ref["value"] = target
-				ref["link"] = s.URL + "/api/now/cmdb/instance/cmdb_ci/" + target
-				if !s.hiddenFields["name"] {
-					ref["display_value"] = row["name"]
-				}
-			}
 			return map[string]any{
 				"sys_id": fmt.Sprintf("%032x", i+1),
-				"type":   map[string]string{"value": rel.kind, "display_value": "Replaces::Replaced by", "link": s.URL + "/api/now/table/cmdb_rel_type/" + rel.kind},
-				"target": ref,
+				"type":   s.reference(rel.kind, "/api/now/table/cmdb_rel_type/"),
+				"target": s.reference(target, "/api/now/cmdb/instance/cmdb_ci/"),
 			}
 		}
 		if rel.from == id {
@@ -496,7 +574,7 @@ func (s *standIn) instanceAPI(w http.ResponseWriter, r *http.Request, class stri
 	id := ""
 	if len(rest) > 0 {
 		id = rest[0]
-		if s.records[id] == nil || s.records[id]["sys_class_name"] != class || s.hiddenRows[id] {
+		if !fixtureMember(s.records[id], class) || s.hiddenRows[id] {
 			fail(w, http.StatusNotFound, "No Record found", "Record doesn't exist or ACL restricts the record retrieval")
 			return
 		}
@@ -528,6 +606,10 @@ func (s *standIn) instanceAPI(w http.ResponseWriter, r *http.Request, class stri
 		Source     string              `json:"source"`
 		Outbound   []map[string]string `json:"outbound_relations"`
 		Inbound    []map[string]string `json:"inbound_relations"`
+		DependsOn  struct {
+			Outbound map[string]string `json:"outbound_relations"`
+			Inbound  map[string]string `json:"inbound_relations"`
+		} `json:"depends_on"`
 	}
 	if !readFixtureBody(w, r, &body) {
 		return
@@ -536,11 +618,28 @@ func (s *standIn) instanceAPI(w http.ResponseWriter, r *http.Request, class stri
 		fail(w, http.StatusBadRequest, "Invalid source", "source must be a discovery_source choice of cmdb_ci: "+body.Source)
 		return
 	}
+	// The dependent identification example sends a single target object per
+	// direction, unlike the ordinary arrays. Only a configured class needs
+	// this. The example documents a failure envelope, so 400 is fixture policy.
+	// https://www.servicenow.com/docs/r/api-reference/rest-apis/cmdb-instance-api.html
+	if create && class == s.dependentClass {
+		dep := body.DependsOn
+		if dep.Outbound == nil && dep.Inbound == nil {
+			fail(w, http.StatusBadRequest, "Missing dependency", "This class requires an existing CI in depends_on")
+			return
+		}
+		if dep.Outbound != nil {
+			body.Outbound = append(body.Outbound, dep.Outbound)
+		}
+		if dep.Inbound != nil {
+			body.Inbound = append(body.Inbound, dep.Inbound)
+		}
+	}
 	// Validate the entire list before changing a CI. PATCH and PUT leave links alone.
 	if create || addRelation {
 		for _, links := range [][]map[string]string{body.Outbound, body.Inbound} {
 			for _, link := range links {
-				if !fixtureCI(s.records[link["target"]]["sys_class_name"]) || !slices.Contains(s.relationTypes, link["type"]) {
+				if !fixtureCI(s.records[link["target"]]["sys_class_name"]) || !fixtureMember(s.records[link["type"]], "cmdb_rel_type") {
 					fail(w, http.StatusBadRequest, "Invalid relationship", "Expected the IDs of an existing target and type")
 					return
 				}
@@ -577,13 +676,13 @@ func (s *standIn) set(change func(*standIn)) {
 	change(s)
 }
 
-// all returns the records of a class in the order they were made.
+// all returns the fixture's application records, excluding relation metadata.
 func (s *standIn) all() []map[string]string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []map[string]string
 	for _, id := range s.order {
-		if record := s.records[id]; record != nil {
+		if record := s.records[id]; record != nil && record["sys_class_name"] != "cmdb_rel_type" {
 			out = append(out, maps.Clone(record))
 		}
 	}
