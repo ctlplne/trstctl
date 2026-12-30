@@ -12,6 +12,7 @@ package envoy
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -108,12 +109,12 @@ func (c *Connector) Preview(ctx context.Context, sb connector.Sandbox, _ string)
 	if !found {
 		return connector.Preview{}, errors.New("envoy: the configured SDS resource was not found")
 	}
-	return connector.Preview{Endpoint: c.secretURL(), Detail: "The relay read the configured SDS resource. Write permission is unverified.", WouldMutate: []string{"update the SDS resource " + c.secretName + " if its certificate differs"}}, nil
+	return connector.Preview{Endpoint: c.secretURL(), Detail: "Read the named certificate from the management service. Write permission and listener activation are unverified.", WouldMutate: []string{"update the SDS resource " + c.secretName + " if its certificate differs"}}, nil
 }
 
-// Deploy pushes dep as an Envoy SDS Secret. A matching current secret is a no-op;
-// if the endpoint applies an update and then reports failure, the previous SDS
-// secret is pushed back.
+// Deploy sends the desired certificate and key to the management service.
+// GET never retrieves the prior key. After a lost reply a retry reads the
+// certificate again and skips the PUT if the service already applied it.
 func (c *Connector) Deploy(ctx context.Context, sb connector.Sandbox, dep connector.Deployment) error {
 	if err := c.validate(); err != nil {
 		c.observe(dep.Target, "invalid_config")
@@ -264,6 +265,22 @@ func (c *Connector) current(ctx context.Context, sb connector.Sandbox) (sdsVerif
 	if err := json.Unmarshal(data, &res); err != nil {
 		return sdsVerifyResource{}, false, fmt.Errorf("decode SDS secret failed (details redacted)")
 	}
+	// A reachable health handler or a different resource does not establish
+	// read access to this destination. Only a 404 represents a missing Secret.
+	if len(res.Resources) != 1 {
+		return sdsVerifyResource{}, false, fmt.Errorf("expected one SDS resource")
+	}
+	current := &res.Resources[0]
+	if current.Type != secretType || current.Name != c.secretName {
+		return sdsVerifyResource{}, false, fmt.Errorf("SDS resource type or name differs from the target")
+	}
+	if len(current.Fingerprint) != 64 {
+		return sdsVerifyResource{}, false, fmt.Errorf("expected a SHA-256 certificate fingerprint")
+	}
+	if _, err := hex.DecodeString(current.Fingerprint); err != nil {
+		return sdsVerifyResource{}, false, fmt.Errorf("expected a hexadecimal certificate fingerprint")
+	}
+	current.Fingerprint = strings.ToLower(current.Fingerprint)
 	return res, true, nil
 }
 

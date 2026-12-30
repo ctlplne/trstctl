@@ -838,7 +838,8 @@ never live in the API process. What you can do end to end against the running bi
   write the server's own TLS files and run a local reload, which is not relay
   work by nature, and Envoy is host work by default; an Envoy target that
   declares `vantage: network` is driven by a relay instead (A61) without that
-  making the family migrated, since SDS cannot express a re-bind or readback.
+  making the family migrated. Its certificate GET cannot recover an earlier
+  private key or confirm what a listener serves.
   Their rows name those facts instead of disappearing from the denominator. The executor census remains a separate fail-closed list: publishing
   an E1 row does not let an agent claim work it cannot construct.
   Device-generated CSRs are a custody choice, not a migration gate. An F5 BIG-IP
@@ -1270,7 +1271,7 @@ never live in the API process. What you can do end to end against the running bi
   instead is the API or local execution contract each connector speaks, the
   operations exercised by repository tests, and the family's known limits.
   Eleven rows are proven against faithful management-API doubles: the seven
-  appliances, the three cloud stores and Envoy's SDS management surface (A59,
+  appliances, the three cloud stores and the trstctl HTTP contract for Envoy (A59,
   A60). PostgreSQL has no device API to double; its proof instead drives the
   connector against the pinned bundled PostgreSQL runtime started with TLS on,
   and a real SSLRequest handshake sees the renewed certificate after the
@@ -2850,8 +2851,8 @@ upgrade as a path back into control-plane execution.
 
 The census is per connector KIND, written by hand in the composition root, and
 deliberately not derived from transport: Envoy is HTTP-driven yet classified
-host-agent, because its admin surface binds loopback in the deployments we ship
-for. The agent has constructors for the same 14 host families, including Envoy,
+host-agent, because the management service you provide runs on loopback
+by default. The agent has constructors for the same 14 host families, including Envoy,
 and a generated parity test compares the two closed sets. A host stamp is carried
 through the control-plane outbox claim rather than discarded; the dispatcher
 defers it before unsealing, and its direct handler repeats the family check before
@@ -2862,7 +2863,7 @@ to touch the control-plane host.
 target may declare `vantage: network` in its configuration: its deploys and
 previews are then stamped for the network role, need no host assignment, are
 refused by the control plane like any host-family row, and are executed by an
-enrolled network relay against the remote SDS endpoint with the same connector
+enrolled network relay against your management service with the same connector
 the host agent uses. The declaration is validated when the target is saved —
 any other family, or any value but `network`, is refused — and the row's role is
 derived from it at enqueue, so neither an agent nor the console can relocate
@@ -3386,11 +3387,14 @@ serves the machine, not against the control plane's own filesystem. The
 connector implementations moved unchanged: they were always host-neutral, and
 what changed is which filesystem they resolve against.
 
-Envoy is the fourteenth host connector. It pushes SDS over HTTP instead of
-writing files, but the shipped target is a co-resident loopback listener. The
-agent therefore supplies its own HTTP client and the control plane refuses the
-row exactly like every file/reload family; transport shape does not make a
-loopback address reachable from the right machine.
+Envoy is the fourteenth host connector. You supply the
+[management service](features/deployment-connectors.md#envoy-certificate-delivery)
+that accepts the trstctl HTTP contract and activates the certificate. Envoy's
+admin port and native gRPC SDS cannot serve these requests. The host agent
+contacts a loopback endpoint. Use an explicit network relay, HTTPS and a
+stored bearer reference for an off-host service. A configured token applies
+to the certificate GET and PUT. GET needs only public certificate metadata.
+Check the actual listener separately.
 
 The exec profile moved with them, and had to. An allowlist naming
 `/usr/sbin/nginx` is a statement about a host; leaving it on the control plane

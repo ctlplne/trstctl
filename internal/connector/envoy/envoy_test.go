@@ -379,3 +379,48 @@ func hasWorkloadPath(paths []string) bool {
 	}
 	return false
 }
+
+// A reply from an arbitrary HTTP health endpoint is not a Secret read.
+func TestPreviewRequiresTheNamedCertificateMetadata(t *testing.T) {
+	const kind = "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret"
+	fp := connector.CertificateFingerprint(envoyCert)
+	resource := func(typ, name, fingerprint string) string {
+		return `{"@type":"` + typ + `","name":"` + name + `","fingerprint":"` + fingerprint + `"}`
+	}
+	valid := resource(kind, "edge", fp)
+	for _, tc := range []struct {
+		name, items string
+		ready       bool
+	}{
+		{"certificate metadata alone", valid, true},
+		{"missing resource", "", false},
+		{"wrong name", resource(kind, "another", fp), false},
+		{"wrong type", resource("other", "edge", fp), false},
+		{"no fingerprint", resource(kind, "edge", ""), false},
+		{"malformed fingerprint", resource(kind, "edge", strings.Repeat("z", 64)), false},
+		{"two resources", valid + "," + valid, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := envoy.New("http://127.0.0.1:19090", "edge")
+			operations := &secretPreviewOps{body: `{"resources":[` + tc.items + `]}`}
+			_, err := connector.RunPreview(t.Context(), c, operations, "edge")
+			if (err == nil) != tc.ready || operations.reads != 1 {
+				t.Fatalf("preview ready=%v reads=%d", err == nil, operations.reads)
+			}
+		})
+	}
+}
+
+type secretPreviewOps struct {
+	connector.Ops
+	body  string
+	reads int
+}
+
+func (o *secretPreviewOps) Request(r *http.Request) (*http.Response, error) {
+	if r.Method != http.MethodGet || r.URL.Path != "/v1/sds/secrets/edge" {
+		return nil, io.ErrUnexpectedEOF
+	}
+	o.reads++
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(o.body))}, nil
+}

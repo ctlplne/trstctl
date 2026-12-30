@@ -113,3 +113,19 @@ func TestIssuerProofLevelSeparatesProtocolEvidenceFromVendorQualification(t *tes
 		}
 	}
 }
+
+func TestEnvoyManagementRecoveryDisclosure(t *testing.T) {
+	row, ok := connector.SupportRowFor("envoy")
+	if !ok || !connector.CanExecuteRollback("envoy") {
+		t.Fatal("missing Envoy host restore contract")
+	}
+	text := strings.Join(append(row.ProvenOperations, row.KnownLimits...), " ")
+	for _, want := range []string{"service you provide", "retry", "host restore", "no automatic restore"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("Envoy support row lacks %q", want)
+		}
+	}
+	if strings.Contains(text, "re-push the previous SDS secret") || strings.Contains(text, "no rollback:") {
+		t.Error("Envoy cannot recover a private key from GET and can restore a proven host predecessor")
+	}
+}

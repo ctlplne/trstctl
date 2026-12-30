@@ -3317,9 +3317,9 @@ not this file.
 | `internal/agent/relay/host_renew_expired_test.go:112` | test-owned directory |
 | `internal/agent/relay/host_renew_pending.go:162` | validated agent-local state directory |
 | `internal/agent/relay/host_renew_pending_replay_test.go:56` | test-owned directory |
-| `internal/agent/relay/hostexec.go:174` | operator-supplied profile path, read at their instruction (CWE-22) |
-| `internal/agent/relay/hostexec.go:197` | operator-supplied profile path, read at their instruction (CWE-22) |
-| `internal/agent/relay/hostexec.go:284` | operator-supplied profile path, read at their instruction (CWE-22) |
+| `internal/agent/relay/hostexec.go:175` | operator-supplied profile path, read at their instruction (CWE-22) |
+| `internal/agent/relay/hostexec.go:198` | operator-supplied profile path, read at their instruction (CWE-22) |
+| `internal/agent/relay/hostexec.go:285` | operator-supplied profile path, read at their instruction (CWE-22) |
 | `internal/agent/relay/hostexec_haproxy_guard_test.go:208` | private test directory and fixed path (CWE-22) |
 | `internal/agent/relay/hostposture_store_test.go:34` | test-owned directory |
 | `internal/agent/relay/hostrenew_tpm_test.go:140` | owned fixture log (CWE-22) |

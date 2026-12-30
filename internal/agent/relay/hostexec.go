@@ -28,6 +28,7 @@ import (
 	"trstctl.com/trstctl/internal/connector/native/filepolicy"
 	"trstctl.com/trstctl/internal/connector/nginx"
 	"trstctl.com/trstctl/internal/connector/tomcat"
+	"trstctl.com/trstctl/internal/credref"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/tlsprobe"
@@ -442,6 +443,7 @@ type HostTargetConfig struct {
 	ConfigPath string `json:"config_path,omitempty"`
 	Endpoint   string `json:"endpoint,omitempty"`
 	SecretName string `json:"secret_name,omitempty"`
+	TokenRef   string `json:"token_ref,omitempty"`
 	// Namespace is the Kubernetes namespace of a k8s_secret target's Secret.
 	Namespace string `json:"namespace,omitempty"`
 
@@ -586,7 +588,10 @@ func ExecuteOnHost(
 		if len(clients) > 0 {
 			client = clients[0]
 		}
-		ops = connector.NewHTTPOps(client)
+		ops, err = hostEnvoyOps(client)
+		if err != nil {
+			return connector.Stats{}, err
+		}
 	} else {
 		// NewLocalOps re-canonicalizes roots and re-Lstats every command HERE,
 		// so the authorization and effect bind to the same machine.
@@ -872,14 +877,28 @@ func DryRunOnHost(
 		})
 	}
 
-	var reachability PlanStep
 	if intent.Connector == "envoy" {
+		// A bare endpoint can return 401 or answer a health check even
+		// when the assigned credential cannot read the named Secret.
 		plan.Endpoint = strings.TrimSpace(target.Endpoint)
-		reachability = probeEndpoint(ctx, client, plan.Endpoint)
-	} else {
-		plan.Endpoint = strings.TrimSpace(intent.VerifyAddress)
-		reachability = probeHostListenerWithNative(ctx, plan.Endpoint, strings.TrimSpace(intent.VerifyServerName), listenerNegotiation(intent.Connector, plan.Endpoint, verifyProtocolOf(intent.TargetConfig)), profile.TLSProbeOpenSSL)
+		check, cancel := context.WithTimeout(ctx, dryRunProbeTimeout)
+		defer cancel()
+		ops, err := hostEnvoyOps(client)
+		if err == nil {
+			var preview connector.Preview
+			preview, err = connector.RunPreview(check, built, ops, intent.Target)
+			if err == nil {
+				plan.Steps = append(plan.Steps, PlanStep{Name: "target-access", Status: StepOK, Detail: preview.Detail})
+				plan.Ready, plan.WouldMutate = true, preview.WouldMutate
+				return plan, nil
+			}
+		}
+		plan.Steps = append(plan.Steps, PlanStep{Name: "target-access", Status: StepFailed,
+			Detail: "Could not read the named Envoy certificate. Check the management service, secret name, token and read permission. A first delivery can create a missing resource."})
+		return plan, nil
 	}
+	plan.Endpoint = strings.TrimSpace(intent.VerifyAddress)
+	reachability := probeHostListenerWithNative(ctx, plan.Endpoint, strings.TrimSpace(intent.VerifyServerName), listenerNegotiation(intent.Connector, plan.Endpoint, verifyProtocolOf(intent.TargetConfig)), profile.TLSProbeOpenSSL)
 	plan.Steps = append(plan.Steps, reachability)
 	if reachability.Status == StepFailed {
 		return plan, nil
@@ -1138,6 +1157,14 @@ func buildHostConnector(name string, target HostTargetConfig, material Material)
 		if err := validateCoResidentEnvoyEndpoint(target.Endpoint); err != nil {
 			return nil, err
 		}
+		if target.TokenRef != "" {
+			// Only named stored credentials may supply a header. Material
+			// also contains the key and certificate during a deployment.
+			if _, err := credref.Parse(target.TokenRef); err != nil {
+				return nil, errors.New("relay: Envoy token_ref must be a stored secret reference")
+			}
+			target.TokenRef = strings.TrimSpace(target.TokenRef)
+		}
 	case "java-keystore":
 		ref := strings.TrimSpace(target.KeystorePasswordRef)
 		if ref == "" {
@@ -1157,6 +1184,18 @@ func buildHostConnector(name string, target HostTargetConfig, material Material)
 func filesTarget(t HostTargetConfig) *files.Connector {
 	return files.New(files.Paths{Cert: t.CertPath, Key: t.KeyPath, Chain: t.ChainPath, Bundle: t.BundlePath},
 		files.WithTestAction(t.TestAction), files.WithReloadAction(t.ReloadAction))
+}
+
+// Bind both modes to the exact reviewed management endpoint. A redirect
+// must never carry a bearer credential or a key-bearing PUT elsewhere.
+func hostEnvoyOps(client *http.Client) (connector.Ops, error) {
+	if client == nil {
+		return nil, errors.New("relay: Envoy requires the host management HTTP client")
+	}
+	bounded := *client
+	bounded.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	bounded.Jar = nil
+	return connector.NewHTTPOps(&bounded), nil
 }
 
 func validateCoResidentEnvoyEndpoint(raw string) error {

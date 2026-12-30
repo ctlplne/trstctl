@@ -228,7 +228,7 @@ and reload, or call a cloud/appliance API.
   where you name them, with your own test and reload actions.
 - Cloud certificate stores — AWS Certificate Manager, Azure Key Vault, GCP Certificate
   Manager: import via each provider's native API.
-- Other targets — Java KeyStore (deterministic PKCS#12/JKS), Envoy (SDS push), Postfix
+- Other targets — Java KeyStore (deterministic PKCS#12/JKS), [Envoy](#envoy-certificate-delivery) (your management service), Postfix
   and Dovecot (mail-server reload), and F5 BIG-IP (iControl REST bind to the SSL
   profile).
 
@@ -1286,28 +1286,175 @@ no application requests and does not establish CA trust or revocation status.
 Those checks, and testing the application's actual operation, remain separate
 qualification steps.
 
-Envoy uses its co-resident HTTP SDS endpoint and does not consume filesystem or exec
-permissions, but it is still host-vantage work: the control plane never falls back to
-dialing a loopback Envoy endpoint on its own machine. The host executor accepts only
-`localhost` or a literal loopback IP, so an Envoy target cannot become arbitrary
-network egress from the agent host. A server that gets a copy of a key in an ordered
-rollout takes it through Envoy only on the port that
-[its host's permission names](../custody.md#a-key-that-two-named-places-share).
+### Envoy certificate delivery
 
-Envoy SDS endpoint security. Any endpoint that is not loopback (127.0.0.0/8, `::1`
-or `localhost`) must use `https`, on the control plane and on a network-vantage
-relay alike; plain `http` is accepted only for loopback. A non-loopback target must
-also name a `token_ref`, a `secret://` reference to a bearer token that trstctl
-sends as `Authorization: Bearer` on every SDS and TLS-posture request. A target
-that omits either is refused when you create it. Loopback targets may leave
-`token_ref` out. After a push, trstctl verifies by comparing the certificate (its
-fingerprint and chain) only. It never reads the private key back, so your SDS
-management service does not need to return key material and is not asked to. If an
-endpoint returns key bytes anyway, trstctl ignores them and does not keep or log
-them. Because no predecessor key is read back, a failed update is not rolled back by
-trstctl; the failure is reported, and a retry converges the endpoint on the new
-certificate. Remote PQC posture jobs on a network relay also require `https` for a
-non-loopback management URL; they do not yet send the bearer token.
+The `envoy` connector sends a certificate and its exportable key to **a management
+service you provide**. The service must speak the trstctl HTTP contract below and
+activate the named certificate in Envoy. Pointing the connector at the public TLS
+listener, Envoy admin port or a native gRPC Secret Discovery Service (SDS) will fail.
+
+#### Prepare the service and the host
+
+1. Install your management service beside the host agent. trstctl ships
+   the connector only. Give the service one fixed secret name and a fixed
+   destination. For this example bind it to
+   `127.0.0.1:19090`. Keep Envoy's application listener on `127.0.0.1:8443`.
+   In containers, verify which network namespace owns each loopback address.
+   The connector needs no filesystem or exec grant for this endpoint. The
+   management service itself needs permission to publish the certificate and key.
+2. Configure Envoy to consume that secret. For a filesystem integration, consult
+   the [Envoy 1.39.3 SDS guide](https://www.envoyproxy.io/docs/envoy/v1.39.3/configuration/security/secret)
+   and [v3 Secret schema](https://www.envoyproxy.io/docs/envoy/v1.39.3/api-v3/extensions/transport_sockets/tls/v3/secret.proto).
+   Seed the watched source with a valid resource before starting Envoy. Remove
+   the project `fingerprint` field from the native Secret. Publish the complete
+   response by atomic rename on the watched filesystem. Confirm that the
+   listener actually loads a change, especially across container mounts.
+   These references describe one filesystem configuration. There is no certified
+   Envoy version range for a customer-supplied service.
+3. Keep the service, its transport and its storage inside the key's trust
+   boundary. Authorize a single destination per writer. Validate the name,
+   certificate, key match and intended identity before changing anything.
+   Restrict local access, protect any staged files and disable request-body and
+   authorization-header logging. An HTTP request body contains the private key.
+   Base64 encoding provides no secrecy. A local user able to replace a
+   tokenless service could receive the key.
+4. Enable the `envoy` connector. Enroll the exact host agent, start it with
+   `--relay-claim` and enable `connector.test`, `endpoint.renew` and
+   `connector.rollback` in `agent_channel.claimable_job_kinds`. Keep the agent
+   key and `--host-rollback-dir` on persistent storage. For an ordered rollout,
+   the [host's permission](../custody.md#a-key-that-two-named-places-share)
+   must also name the management port.
+5. When the agent uses `--relay-egress-allow`, include both
+   `127.0.0.1:19090` and `127.0.0.1:8443` in the approved list. Preserve
+   any other destinations this agent needs. For private HTTPS, use
+   `--relay-ca-bundle` to trust the service CA and check the URL hostname
+   against the service certificate. Keep control-plane trust separate.
+
+Use `localhost` or a literal loopback IP for host execution. Only loopback
+allows plain HTTP or omission of `token_ref`. Prefer HTTPS with a trusted
+service certificate and a stored token. The target writer needs `secrets:read`
+and access to the secret's environment. When configured, the agent redeems that reference for
+each attempt and sends `Authorization: Bearer …` on management GET and PUT.
+It refuses a missing credential. For off-host delivery, select
+`"vantage":"network"` with a network relay, HTTPS and a `secret://` bearer
+reference. The control plane never dials the agent's loopback address.
+
+#### Management HTTP contract
+
+Use a base URL without user information, query or fragment. The connector
+appends `/v1/sds/secrets/{name}` with `secret_name` escaped as one path segment.
+Choose a simple name such as `payments`. Serve the exact path without redirects.
+The following PUT body shows the wire shape. Replace the markers in your
+implementation. Let the agent send the credential.
+
+```json
+{
+  "resources": [{
+    "@type": "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret",
+    "name": "payments",
+    "fingerprint": "<64 hex digits>",
+    "tls_certificate": {
+      "certificate_chain": {"inline_bytes": "<standard base64 of certificate PEM bytes>"},
+      "private_key": {"inline_bytes": "<standard base64 of key PEM bytes>"}
+    }
+  }]
+}
+```
+
+- GET returns 200 and one resource with the same type, name and fingerprint.
+  Compute the fingerprint as lowercase hexadecimal SHA-256 over the leaf's DER
+  bytes. Return only public information. The chain is optional on GET. If
+  supplied, preserve the exact PEM bytes including line breaks. A matching
+  fingerprint and, when supplied, byte-identical chain suppress the PUT.
+  The connector bounds its GET body at 1 MiB and ignores private key fields.
+- Return 404 only for an absent resource. Return 401 or 403 for denied access.
+  A target test requires an existing readable resource. Use an initial
+  certificate for that check. An authorized first deployment can create the
+  missing resource after a 404. An absent path alone cannot distinguish a
+  fresh destination from a wrongly configured service.
+- PUT uses `application/json`. Replace only the named resource. Repeating the
+  same request must be safe. Return a 2xx status on success. The connector
+  ignores the response body. A 2xx or a matching management GET cannot prove
+  that a listener switched certificates.
+- TLS posture uses a different management route, `/v1/tls-posture/{target}`. The separate agent posture
+  job does not use this deployment token. The demo listener-discovery
+  controller does not supply this certificate service.
+
+#### Create and check one destination
+
+Use an authenticated CLI, Bash and jq. Set `AGENT_ID` to the enrolled host
+UUID and `CHANGE_ID` to a new identifier for this change. Reuse it on retries of the same request.
+The example uses a stored reference. Replace the addresses, trust settings,
+secret reference and name with the reviewed values. Create and test require
+`connectors:write`. Read the completed job before proceeding.
+
+```bash
+set -euo pipefail
+: "${AGENT_ID:?Set the enrolled host UUID}"
+: "${CHANGE_ID:?Set the stable identifier for this change}"
+TARGET_ID=$(jq -n --arg agent "$AGENT_ID" '{
+  name:"payments-envoy", connector:"envoy", enabled:true,
+  config:{endpoint:"http://127.0.0.1:19090", secret_name:"payments",
+    token_ref:"secret://envoy/payments", executor:"agent",
+    required_agent_role:"host", required_agent_id:$agent,
+    verify_address:"127.0.0.1:8443", verify_server_name:"payments.example.com"}
+}' | trstctl-cli --idempotency-key "$CHANGE_ID-create" \
+  connector target create -f - | jq -er .id)
+trstctl-cli --idempotency-key "$CHANGE_ID-test" connector target test "$TARGET_ID"
+```
+
+The test reads the named resource. **Write access and listener activation
+remain unverified.** For a requested X.509 identity, attest its owner, check
+the selected issuer, profile, DNS name and approvals, then deploy with
+`connectors:write` and `certs:issue`. Set `IDENTITY_ID` to this identity's UUID.
+
+```bash
+jq -n --arg identity "${IDENTITY_ID:?Set the requested identity UUID}" \
+  '{identity_id:$identity}' |
+  trstctl-cli --idempotency-key "$CHANGE_ID-deploy" \
+    connector target deploy "$TARGET_ID" -f -
+```
+
+Wait for the agent's delivery and verification receipts. Check the actual
+service separately from the management port. On the listener host, use Bash
+and OpenSSL 3 or later. Set `CA_FILE` to the approved trust bundle and
+`EXPECTED_SHA256` to the 64 lowercase hex digits from the new leaf in inventory.
+Repeat against each backend with a fresh connection and check the application.
+
+```bash
+set -euo pipefail
+if ! served=$(openssl s_client -connect 127.0.0.1:8443 -servername payments.example.com \
+  -verify_hostname payments.example.com -verify_return_error \
+  -CAfile "${CA_FILE:?Set the approved trust bundle}" -no-CApath -no-CAstore </dev/null |
+  openssl x509 -noout -sha256 -fingerprint |
+  awk -F= '{gsub(/:/,"",$2); print tolower($2)}'); then
+  echo 'TLS verification failed' >&2
+  exit 1
+fi
+if [[ ! "$served" =~ ^[0-9a-f]{64}$ || "$served" != "${EXPECTED_SHA256:?Set the leaf fingerprint}" ]]; then
+  echo 'Unexpected served leaf' >&2
+  exit 1
+fi
+printf 'Matched served leaf %s\n' "$served"
+```
+
+#### Recover a failed change
+
+For a refused read, check the assigned agent, URL, name, token and read grant.
+For a failed PUT or a lost reply, compare the service's GET with fresh TLS
+and check Envoy's update counters or logs. Fix the cause and retry the same
+delivery. If GET already matches but TLS is stale, repair activation in the
+management service. The connector skips the PUT when the certificate already matches.
+
+GET cannot recover the old private key. A failed write triggers no automatic
+restore. An explicit host rollback can use a proven predecessor retained by
+the same agent. Confirm the restored leaf, then
+[resume renewal](#resume-renewal-after-restoring-a-certificate). If the
+predecessor is unavailable or compromised, issue a safe replacement. Check
+signed revocation status separately. Closing a site does not stop the
+customer-managed service or the listener.
+
+### Create a file and reload target
 
 A tenant with `connectors:write` then creates the target with the connector's strict
 schema and drives its lifecycle. Replace the paths and listener address with the
@@ -1410,7 +1557,9 @@ loaded or a retry succeeds; they do not prove that no lifecycle work occurred.
 
 `target test` is an effect-free dress rehearsal from the machine or network that
 would perform the real deployment. Enable `connector.test` as a claimable job kind
-in addition to enrolling the required agent role. For all 14 host-vantage families,
+in addition to enrolling the required agent role. For [Envoy](#envoy-certificate-delivery),
+the host agent reads the named resource with the configured credentials. This test
+leaves write access and listener activation unverified. For file and reload targets
 the host agent validates the exact target fields, confirms every path and logical
 command fits its operator-owned `--host-exec-profile`, and, when configured,
 handshakes `verify_address` using `verify_server_name`. When the listener still
@@ -1869,7 +2018,7 @@ the same computer. Leave it out for `"executor": "agent"`: the agent uses the
 | `iis` | `profile`, `binding`, `import_dir`; optional `store`, `app_id` |
 | `postfix` | `profile`, `postfix_cert_path`, `postfix_key_path`, `dovecot_cert_path`, `dovecot_key_path` |
 | `java-keystore` | `profile`, `keystore_path`, `keystore_password_ref`, `alias`; optional `format` (`jks` or `pkcs12`) and `reload_action` |
-| `envoy` | `endpoint`, `secret_name`; `token_ref` (required unless the endpoint is loopback) is sent as `Authorization: Bearer` on every SDS and TLS-posture call; optional `vantage` (`network`) makes a remote SDS endpoint relay work instead of co-resident host-agent work |
+| `envoy` | `endpoint`, `secret_name` for the [management service you provide](#envoy-certificate-delivery). `token_ref` supplies the certificate GET and PUT bearer token and is required off loopback. Only `vantage: network` selects a remote relay. Agent PQC posture is separate. |
 | `f5` | `endpoint`, `client_ssl_profile`, `username`, `password_ref`, optional `object_name`, `cert_key_chain_name` and `configuration_save` |
 | `netscaler` | `endpoint`, `username`, `password_ref`, optional `file_location` and `configuration_save`; with `key_generation=appliance` also `csr_country`, `csr_state`, `csr_organization`. Intermediates are added as certkeys and linked |
 | `a10` | `endpoint`, `username`, `password_ref`; the destination's name of the client-SSL template must exist. Optional `configuration_save`: `exclusive_device` writes memory after the change, which saves every unsaved change on the appliance; otherwise a restart brings the earlier certificate back |

@@ -102,7 +102,7 @@ func relayTarget(t TargetConfig) native.Target {
 func hostTarget(t HostTargetConfig) native.Target {
 	return native.Target{
 		CertPath: t.CertPath, KeyPath: t.KeyPath, CRTPath: t.CRTPath, ConfigPath: t.ConfigPath,
-		Endpoint: t.Endpoint, SecretName: t.SecretName,
+		Endpoint: t.Endpoint, SecretName: t.SecretName, TokenRef: t.TokenRef,
 		Binding: t.Binding, Store: t.Store, AppID: t.AppID, ImportDir: t.ImportDir,
 		PostfixCertPath: t.PostfixCertPath, PostfixKeyPath: t.PostfixKeyPath,
 		DovecotCertPath: t.DovecotCertPath, DovecotKeyPath: t.DovecotKeyPath,

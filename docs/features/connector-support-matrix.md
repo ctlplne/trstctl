@@ -130,14 +130,14 @@ that we implement the named contract and exercise the listed calls. Run a dry-ru
 **Exercised against a stand-in without vendor documents, not against a device:**
 
 - deploy: read the current SDS secret and push the desired v3 Secret only when it differs
-- compensation: re-push the previous SDS secret when an update fails after current-state read
+- retry: after a lost update reply, read the certificate again and skip the write if it matches
 - relay deploy: a target declaring vantage network is driven by the network relay through the same connector (targets with vantage network only)
 
 **Known limits:**
 
-- Envoy itself pulls secrets and takes no push: the endpoint at this address is a service you provide
+- the endpoint is a management service you provide. See Envoy certificate delivery in the deployment connector guide for the HTTP contract and listener check
 - the default target is a co-resident loopback SDS endpoint and executes on a host agent; a target that declares vantage network is driven by a network relay against a remote SDS endpoint
-- no rollback: SDS replaces the secret in place, so no predecessor object survives to re-bind
+- no automatic restore after a failed write. GET never retrieves a key. Explicit host restore requires a proven predecessor retained by the agent
 - no E1 network-relay migration as a family: the relay path exists only for targets that declare it, and no family-wide refusal or readback exists
 
 ## f5
