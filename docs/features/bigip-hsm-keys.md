@@ -5,6 +5,9 @@
 > When a license ends, everything goes on for 30 days of grace; after that, installed certificates keep working, can be rolled back and have their old keys removed, but no new renewal with a key in an HSM starts.
 <!-- edition-ledger:end paid-appliance_hsm -->
 
+> **Conditional.** Renewal requires a configured relay, compatible BIG-IP devices and
+> an HSM. Verify each combination with your device administrator.
+>
 > **Tested on a stand-in only.** The tests simulate a BIG-IP i5800 reporting TMOS 17.1.1. They
 > exercise the relay's decisions and recovery paths. They cannot establish compatibility with a
 > particular firmware, physical key custody or service after failover. Follow
