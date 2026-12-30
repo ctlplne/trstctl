@@ -589,7 +589,7 @@ func dodRunAllNativeConnectorsProductionAssembly(t *testing.T) {
 	dodRunConnector(t, "connector.nginx", "nginx", nginxExternal, srv, token, ownerID, dodPairConfig(t, "nginx", roots["nginx"]), "dod-target", filepath.Join(roots["nginx"], "server.crt"))
 	dodRunConnector(t, "connector.apache", "apache", apacheExternal, srv, token, ownerID, dodPairConfig(t, "apache", roots["apache"]), "dod-target", filepath.Join(roots["apache"], "server.crt"))
 	dodRunConnector(t, "connector.caddy", "caddy", caddyExternal, srv, token, ownerID, dodPairConfig(t, "caddy", roots["caddy"]), "dod-target", filepath.Join(roots["caddy"], "server.crt"))
-	dodRunConnector(t, "connector.envoy", "envoy", envoyExternal, srv, token, ownerID, dodJSON(t, map[string]any{"endpoint": productionEndpoint(envoyExternal), "secret_name": "dod-secret"}), "dod-target", "")
+	dodRunConnector(t, "connector.envoy", "envoy", envoyExternal, srv, token, ownerID, dodJSON(t, map[string]any{"endpoint": productionEndpoint(envoyExternal), "secret_name": "dod-secret", "token_ref": "secret://dod/token"}), "dod-target", "")
 	iisImport := filepath.Join(roots["iis"], "import")
 	if err := os.MkdirAll(iisImport, 0o700); err != nil {
 		t.Fatal(err)
@@ -657,7 +657,7 @@ func dodRunFocusedNativeConnector(t *testing.T, entryID, connectorName string, e
 		root := local("caddy", []string{"caddy"})
 		targetConfig, readbackPath = dodPairConfig(t, "caddy", root), filepath.Join(root, "server.crt")
 	case "connector.envoy":
-		targetConfig = dodJSON(t, map[string]any{"endpoint": productionEndpoint, "secret_name": "dod-secret"})
+		targetConfig = dodJSON(t, map[string]any{"endpoint": productionEndpoint, "secret_name": "dod-secret", "token_ref": "secret://dod/token"})
 	case "connector.iis":
 		root := local("iis", []string{"powershell", "netsh"})
 		importDir := filepath.Join(root, "import")

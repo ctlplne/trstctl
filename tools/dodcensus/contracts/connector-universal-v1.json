@@ -6,7 +6,7 @@
     "connector.nginx": "atomic certificate/key files, config-test process, reload process, readback",
     "connector.apache": "atomic certificate/key files, config-test process, graceful reload process, readback",
     "connector.caddy": "atomic watched files, reload process, readback",
-    "connector.envoy": "SDS GET followed by PUT of a v3 TLS Secret and readback",
+    "connector.envoy": "project HTTP management service: bearer-authenticated named public Secret preview, validated certificate/key PUT, public GET and independent certificate readback; not native Envoy SDS",
     "connector.iis": "PFX staging, PowerShell import, HTTP.SYS rebind, process transcript",
     "connector.haproxy": "combined PEM write, configuration validation, reload, readback",
     "connector.f5": "authenticated iControl uploads, crypto installs, Client SSL profile bind, readback",

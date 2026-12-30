@@ -14,6 +14,7 @@ import re
 import shutil
 import signal
 import socketserver
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -234,6 +235,58 @@ class State:
         self.active_checked = False
         self.first_readback = b""
         self.preview_reads = set()
+        self.envoy_secret = None
+        if entry_id == "connector.envoy":
+            # Public synthetic fixture. No predecessor key is loaded or returned.
+            fixture = Path(__file__).resolve().parents[3] / "internal/crypto/tlsprobe/testdata/native-probe-leaf.pem"
+            chain = fixture.read_bytes()
+            self.envoy_secret = {"resources": [{
+                "@type": "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret",
+                "name": "dod-secret", "fingerprint": hashlib.sha256(ssl.PEM_cert_to_DER_cert(chain.decode())).hexdigest(),
+                "tls_certificate": {"certificate_chain": {"inline_bytes": base64.b64encode(chain).decode()}},
+            }]}
+
+    def envoy_reply(self, path: str) -> bytes | None:
+        if self.entry_id != "connector.envoy" or path != "/v1/sds/secrets/dod-secret":
+            return None
+        with self.lock:
+            return json.dumps(self.envoy_secret, sort_keys=True).encode()
+
+    def envoy_write(self, method: str, path: str, body: bytes) -> bool:
+        """This project's HTTP envelope; this is not a native Envoy API."""
+        if self.entry_id != "connector.envoy" or method != "PUT" or path != "/v1/sds/secrets/dod-secret":
+            return False
+        try:
+            resource, = json.loads(body)["resources"]
+            if resource["@type"] != "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret" or resource["name"] != "dod-secret":
+                return False
+            tls = resource["tls_certificate"]
+            chain = base64.b64decode(tls["certificate_chain"]["inline_bytes"], validate=True)
+            key = base64.b64decode(tls["private_key"]["inline_bytes"], validate=True)
+            leaf = extract_certificate(chain)
+            if not leaf or CERT_RE.sub(b"", chain).strip():
+                return False
+            fingerprint = hashlib.sha256(ssl.PEM_cert_to_DER_cert(leaf.decode())).hexdigest()
+            if resource["fingerprint"] != fingerprint:
+                return False
+            for block in CERT_RE.findall(chain)[1:]:
+                checked = subprocess.run(["openssl", "x509", "-noout"], input=block, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+                if checked.returncode:
+                    return False
+            cert_public = subprocess.run(["openssl", "x509", "-pubkey", "-noout"], input=chain, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5)
+            key_public = subprocess.run(["openssl", "pkey", "-pubout", "-passin", "pass:"], input=key, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5)
+            if cert_public.returncode or key_public.returncode or not cert_public.stdout or cert_public.stdout != key_public.stdout:
+                return False
+        except (ValueError, TypeError, KeyError, UnicodeError, OSError, subprocess.TimeoutExpired):
+            return False
+        public = {"resources": [{"@type": resource["@type"], "name": resource["name"], "fingerprint": fingerprint,
+                  "tls_certificate": {"certificate_chain": {"inline_bytes": base64.b64encode(chain).decode()}}}]}
+        with self.lock:
+            if self.envoy_secret != public:
+                self.readback = b""
+            self.envoy_secret = public
+            self.cert = leaf
+        return True
 
     def binding_reply(self, path: str) -> bytes | None:
         """Only expose the named appliance object after authentication."""
@@ -397,6 +450,9 @@ class State:
 
     def record(self, method: str, path: str, headers, body: bytes) -> None:
         with self.lock:
+            if self.entry_id == "connector.envoy":
+                self.requests.append((method, path, {}, b""))
+                return
             self.requests.append((method, path, {k.lower(): v for k, v in headers.items()}, body))
             cert = extract_certificate(body)
             if cert and self.entry_id in {"connector.registry", "connector.a10"}:
@@ -490,6 +546,8 @@ class State:
             )
         if entry in expected:
             required = expected[entry]
+            if entry == "connector.envoy" and self.readback != self.cert:
+                return False
             if not all(item in paths for item in required) or not self.readback:
                 return False
             if entry == "connector.f5":
@@ -543,6 +601,8 @@ class State:
         digest = hashlib.sha256()
         with self.lock:
             digest.update(b"cert\0" + self.cert)
+            if self.envoy_secret is not None:
+                digest.update(json.dumps(self.envoy_secret, sort_keys=True).encode())
             digest.update(b"readback\0" + self.readback)
             digest.update(json.dumps([self.profile, self.active, self.upload, self.pending,
                                       self.commit_started], sort_keys=True).encode())
@@ -657,7 +717,7 @@ def auth_ok(state: State, method: str, headers, path: str, body: bytes) -> bool:
             return path == KEMP_API and json.loads(body)["apikey"] == "dod-token-connector"
         except (KeyError, TypeError, ValueError):
             return False
-    if entry == "connector.fortigate":
+    if entry in {"connector.fortigate", "connector.envoy"}:
         return authorization == "Bearer dod-token-connector"
     if entry in {"connector.azurekv", "connector.gcpcm"}:
         return authorization == "Bearer dod-bearer-token"
@@ -797,6 +857,14 @@ class Handler(BaseHTTPRequestHandler):
             self.state.record("GET", self.path, self.headers, body)
             self._send(200, reply)
             return
+        if self.state.entry_id == "connector.envoy":
+            reply = self.state.envoy_reply(self.path)
+            if reply is None:
+                self._send(404)
+                return
+            self.state.record("GET", self.path, self.headers, body)
+            self._send(200, reply)
+            return
         self.state.record("GET", self.path, self.headers, body)
         if self.path.startswith("/v1/sds/secrets/"):
             self._send(404)
@@ -829,6 +897,16 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not auth_ok(self.state, method, self.headers, self.path, body):
             self._send(401, b'{"error":"authentication required"}')
+            return
+        if self.state.entry_id == "connector.envoy":
+            if self.headers.get_content_type() != "application/json":
+                self._send(415)
+                return
+            if not self.state.envoy_write(method, self.path, body):
+                self._send(400)
+                return
+            self.state.record(method, self.path, self.headers, body)
+            self._send(200)
             return
         if self.state.entry_id == "connector.kemp":
             reply = self.state.kemp_reply(body) if method == "POST" else None

@@ -23,6 +23,96 @@ sys.dont_write_bytecode = True
 ns = runpy.run_path(sys.argv[1])
 State = ns["State"]
 
+# The project management service requires its configured bearer and exposes
+# an existing public resource for preview. Neither read nor PUT proves delivery.
+import copy
+import ssl
+import subprocess
+with tempfile.TemporaryDirectory() as folder:
+    target_root = pathlib.Path(folder) / "target"
+    target_root.mkdir()
+    state = State("connector.envoy", target_root)
+    path = "/v1/sds/secrets/dod-secret"
+    assert not ns["auth_ok"](state, "GET", {}, path, b"")
+    headers = {"Authorization": "Bearer dod-token-connector"}
+    assert ns["auth_ok"](state, "GET", headers, path, b"")
+    assert ns["auth_ok"](state, "PUT", headers, path, b"{}")
+    before = state.effect_digest()
+    prior = state.envoy_reply(path)
+    assert prior and not state.envoy_reply(path + "-other")
+    assert state.envoy_reply(path + "?wrong=1") is None
+    initial = json.loads(prior)["resources"][0]
+    chain = base64.b64decode(initial["tls_certificate"]["certificate_chain"]["inline_bytes"], validate=True)
+    assert initial["fingerprint"] == ns["hashlib"].sha256(ssl.PEM_cert_to_DER_cert(chain.decode())).hexdigest()
+    assert "private_key" not in initial["tls_certificate"]
+    state.record("GET", path, headers, b"")
+    assert before == state.effect_digest() and not state.passed()
+    root = pathlib.Path(folder) / "input"
+    root.mkdir()
+    def pair(stem):
+        key, cert = root / (stem + ".key"), root / (stem + ".crt")
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-subj", "/CN=" + stem + ".example.test", "-days", "1", "-keyout", str(key), "-out", str(cert)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+        return key.read_bytes(), cert.read_bytes()
+    key, cert = pair("next")
+    other_key, other_cert = pair("other")
+    resource = {"resources": [{"@type": "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret", "name": "dod-secret", "fingerprint": ns["hashlib"].sha256(ssl.PEM_cert_to_DER_cert(cert.decode())).hexdigest(), "tls_certificate": {"certificate_chain": {"inline_bytes": base64.b64encode(cert).decode()}, "private_key": {"inline_bytes": base64.b64encode(key).decode()}}}]}
+    invalid = []
+    for field, value in [("name", "other"), ("@type", "type.googleapis.com/other"), ("fingerprint", "0" * 64)]:
+        item = copy.deepcopy(resource)
+        item["resources"][0][field] = value
+        invalid.append(item)
+    item = copy.deepcopy(resource)
+    item["resources"][0]["tls_certificate"]["private_key"]["inline_bytes"] = base64.b64encode(other_key).decode()
+    invalid.append(item)
+    item = copy.deepcopy(resource)
+    del item["resources"][0]["tls_certificate"]["private_key"]
+    invalid.append(item)
+    item = copy.deepcopy(resource)
+    item["resources"][0]["tls_certificate"]["certificate_chain"]["inline_bytes"] = "not base64"
+    invalid.append(item)
+    item = copy.deepcopy(resource)
+    item["resources"][0]["tls_certificate"]["certificate_chain"]["inline_bytes"] = base64.b64encode(cert + b"\n-----BEGIN CERTIFICATE-----\nYmFk\n-----END CERTIFICATE-----\n").decode()
+    invalid.append(item)
+    invalid.extend([{"resources": []}, {"resources": resource["resources"] * 2}])
+    for item in invalid:
+        assert not state.envoy_write("PUT", path, json.dumps(item).encode())
+        assert state.effect_digest() == before and state.envoy_reply(path) == prior
+    body = json.dumps(resource).encode()
+    assert not state.envoy_write("POST", path, body)
+    assert not state.envoy_write("PUT", path + "-other", body)
+    assert state.envoy_write("PUT", path, body)
+    state.record("PUT", path, headers, body)
+    public = json.loads(state.envoy_reply(path))["resources"][0]
+    assert public["fingerprint"] == resource["resources"][0]["fingerprint"]
+    assert base64.b64decode(public["tls_certificate"]["certificate_chain"]["inline_bytes"]) == cert
+    assert "private_key" not in public["tls_certificate"] and key not in state.envoy_reply(path)
+    assert not state.passed(), "management update alone lacks independent readback"
+    state.readback = state.cert
+    assert state.passed()
+    changed = state.effect_digest()
+    assert state.envoy_write("PUT", path, body)
+    assert state.effect_digest() == changed
+    assert state.passed(), "identical replay preserves an independent receipt"
+    second = copy.deepcopy(resource)
+    second["resources"][0]["fingerprint"] = ns["hashlib"].sha256(ssl.PEM_cert_to_DER_cert(other_cert.decode())).hexdigest()
+    second["resources"][0]["tls_certificate"] = {"certificate_chain": {"inline_bytes": base64.b64encode(other_cert).decode()}, "private_key": {"inline_bytes": base64.b64encode(other_key).decode()}}
+    second_body = json.dumps(second).encode()
+    assert state.envoy_write("PUT", path, second_body)
+    state.record("PUT", path, headers, second_body)
+    assert not state.readback and not state.passed(), "a different write invalidates the old observation"
+    state.readback = cert
+    assert not state.passed(), "stale readback cannot prove the current leaf"
+    state.readback = state.cert
+    assert state.passed()
+    extended = copy.deepcopy(second)
+    exact_chain = other_cert + b"\n" + cert
+    extended["resources"][0]["tls_certificate"]["certificate_chain"]["inline_bytes"] = base64.b64encode(exact_chain).decode()
+    assert state.envoy_write("PUT", path, json.dumps(extended).encode())
+    got = json.loads(state.envoy_reply(path))["resources"][0]
+    assert base64.b64decode(got["tls_certificate"]["certificate_chain"]["inline_bytes"]) == exact_chain
+    assert not state.passed(), "a changed chain also needs fresh readback"
+    assert all(not headers and not body for _, _, headers, body in state.requests)
+
 cloud_list = ns["cloud_list_reply"]
 azure_list = "/certificates?api-version=7.4&maxresults=1"
 google_list = "/v1/projects/dod-project/locations/global/certificates?pageSize=1"
