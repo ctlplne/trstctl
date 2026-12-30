@@ -416,6 +416,24 @@ func TestSourceLintRunsIndependentlyOfEditionBuilds(t *testing.T) {
 	}
 }
 
+// Run 52737003840 reached tagged vet twelve minutes into a thirty-minute
+// job. Both full-tree vet jobs need room for cold builds and a finite guard.
+func TestColdVetJobsHaveBoundedTimeForTheWholeTree(t *testing.T) {
+	var wf struct {
+		Jobs map[string]struct {
+			Minutes any `yaml:"timeout-minutes"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(read(t, "../.github/workflows/ci.yml")), &wf); err != nil {
+		t.Fatal(err)
+	}
+	for _, job := range []string{"source-lint", "build-lint"} {
+		if got := wf.Jobs[job].Minutes; got != 45 {
+			t.Errorf("%s has %v minutes for the full tree, want a 45-minute hang guard", job, got)
+		}
+	}
+}
+
 // TestEditionsGateTestsThePackagesTheTagChanges keeps the editions gate the owner
 // approved on 2026-11-02: build-lint builds the core-only binary and checks its
 // graph (zero ee/, every core family), then runs the trstctl_core tests of exactly

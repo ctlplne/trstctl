@@ -475,7 +475,10 @@ jobs:
     name: build + lint gates
     if: ${{ !inputs.release_gates_only && !inputs.windows_agent_only }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30 # TEST-004
+    # TEST-004 hang guard. In run 52737003840 both builds and the Core
+    # tests used twelve minutes, then the 30-minute job cut off tagged vet.
+    # Match source-lint's cold build allowance. Test deadlines stay fixed.
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -535,7 +538,12 @@ jobs:
       # The tests of the packages the trstctl_core tag changes, and every package
       # and test compiled under it (owner decision 2026-11-02).
       - name: Editions gate (trstctl_core tests of the tagged packages, go vet under the tag)
-        run: make editions-gate-tests
+        run: |
+          df -h "$RUNNER_TEMP" "$GITHUB_WORKSPACE"
+          vmstat -w -t 30 &
+          sampler=$!
+          trap 'kill "$sampler" 2>/dev/null || true; wait "$sampler" 2>/dev/null || true' EXIT
+          /usr/bin/time -v make editions-gate-tests
 
       # Patent claim traceability: ee/docs/claim-traceability.md is generated
       # from the claim citations in ee/ Go source. A citation added, moved, or
