@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/connector/native/fileaccess"
 )
 
 // waitingRequestIDPattern finds the request that a refusal in the text form
@@ -58,7 +59,7 @@ func (a *API) sayWhoDecides(r *http.Request, tenantID string, err error) error {
 		a.approvalPermissionAuthorized(r, principal, tenantID, kind.Right()) && a.hasSingleOperatorStanding(ctx, tenantID, kind)
 	switch {
 	case alone:
-		who = "Single-operator mode lets your explicit approval meet the full requirement. Review the request and digest before using trstctl-cli approval-requests approve " + id + " <intent-digest> --single-operator=true."
+		who = "Single-operator mode lets your explicit approval meet the full requirement. Review the request and digest before using trstctl-cli approval-requests approve " + fileaccess.ShellWord(id) + " <intent-digest> --single-operator=true."
 	case len(others) > 0 && (!known || !a.mayReadPeople(r, principal)):
 		who, others = "Another person with the right to approve decides it.", nil
 	case len(others) > 0:

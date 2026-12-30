@@ -58,6 +58,7 @@ func TestEveryReaderOfARequestBodyRefusesASecondField(t *testing.T) {
 	readers := map[string]string{
 		"../api/api.go":                               once,    // the issuer and the profile of a route's scope; decodeJSON reads the body again
 		"../api/json_decode.go":                       once,    // decodeJSON
+		"../api/licensed_route_seam.go":               notJSON, // requires nonempty bytes, then the same mutation recorder and decodeJSON
 		"../api/mutation.go":                          notJSON, // the digest that a key is bound to
 		"../api/signin_body.go":                       once,
 		"../api/vault_compat.go":                      once, // decodeVendorJSON
