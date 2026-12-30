@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -181,7 +182,7 @@ func (b *Backend) GenerateKey(alg crypto.Algorithm) (crypto.Signer, error) {
 // GenerateKeyContext is the context-bearing key generation (crypto.ContextKeyGenerator):
 // the caller's context bounds and can cancel every vault round-trip the generation makes.
 func (b *Backend) GenerateKeyContext(ctx context.Context, alg crypto.Algorithm) (crypto.Signer, error) {
-	body, err := createBody(alg)
+	body, err := b.createBody(alg)
 	if err != nil {
 		return nil, err
 	}
@@ -194,7 +195,10 @@ func (b *Backend) GenerateKeyContext(ctx context.Context, alg crypto.Algorithm) 
 	if err := b.call(ctx, http.MethodPost, path, body, &created); err != nil {
 		return nil, fmt.Errorf("azure-key-vault: create key: %w", err)
 	}
-	keyName, version := keyNameAndVersion(created.Key.Kid, name)
+	keyName, version, err := b.keyIdentity(created.Key.Kid, name, "")
+	if err != nil {
+		return nil, err
+	}
 	pub, err := b.publicKey(ctx, keyName, version, alg, created)
 	if err != nil {
 		return nil, err
@@ -216,9 +220,9 @@ func (b *Backend) SignerForKey(ctx context.Context, name, version string) (crypt
 	if !containsString(resource.Key.KeyOps, "sign") {
 		return nil, fmt.Errorf("azure-key-vault: key %q does not permit sign", name)
 	}
-	resolvedName, resolvedVersion := keyNameAndVersion(resource.Key.Kid, name)
-	if version != "" {
-		resolvedVersion = version
+	resolvedName, resolvedVersion, err := b.keyIdentity(resource.Key.Kid, name, version)
+	if err != nil {
+		return nil, err
 	}
 	pub, err := b.publicKey(ctx, resolvedName, resolvedVersion, "", resource)
 	if err != nil {
@@ -252,8 +256,13 @@ type keyJWK struct {
 // response omitted public material, it fetches the key resource once.
 func (b *Backend) publicKey(ctx context.Context, name, version string, expected crypto.Algorithm, resource keyResponse) (crypto.PublicKey, error) {
 	if resource.DER == "" && resource.Key.Kty == "" {
+		// Do not retain the create response's ID if the GET omits its own.
+		resource = keyResponse{}
 		if err := b.call(ctx, http.MethodGet, keyPath(name, version), nil, &resource); err != nil {
 			return crypto.PublicKey{}, fmt.Errorf("azure-key-vault: get public key: %w", err)
+		}
+		if _, _, err := b.keyIdentity(resource.Key.Kid, name, version); err != nil {
+			return crypto.PublicKey{}, err
 		}
 	}
 	if resource.DER != "" {
@@ -352,11 +361,15 @@ func (s *kvSigner) signDigestContext(ctx context.Context, digest []byte, opts cr
 	ctx, cancel := s.b.opContext(ctx)
 	defer cancel()
 	var out struct {
+		Kid   string `json:"kid"`
 		Value string `json:"value"`
 	}
 	path := keyPath(s.name, s.version) + "/sign"
 	if err := s.b.call(ctx, http.MethodPost, path, body, &out); err != nil {
 		return nil, fmt.Errorf("azure-key-vault: sign: %w", err)
+	}
+	if _, _, err := s.b.keyIdentity(out.Kid, s.name, s.version); err != nil {
+		return nil, fmt.Errorf("azure-key-vault: signature answered for another key")
 	}
 	sig, err := base64.RawURLEncoding.DecodeString(out.Value)
 	if err != nil {
@@ -436,6 +449,47 @@ func containsString(values []string, want string) bool {
 	return false
 }
 
+// Compare HTTPS object IDs with or without the default port. Keep
+// every other port and the original path literal. Do not URL-decode
+// path separators or normalize dot segments into a different resource.
+func vaultObjectID(raw string) string {
+	const https = "https://"
+	if len(raw) < len(https) || !strings.EqualFold(raw[:len(https)], https) {
+		return raw
+	}
+	authority, path, hasPath := strings.Cut(raw[len(https):], "/")
+	if !strings.HasSuffix(authority, ":443") || strings.Contains(strings.TrimSuffix(authority, ":443"), ":") {
+		return raw
+	}
+	canonical := https + strings.TrimSuffix(authority, ":443")
+	if hasPath {
+		canonical += "/" + path
+	}
+	return canonical
+}
+
+// A key ID includes its vault, name and immutable version. Azure compares
+// identifiers case-insensitively. A proxy endpoint never changes the ID.
+func (b *Backend) keyIdentity(kid, expectedName, expectedVersion string) (string, string, error) {
+	// A versioned GET can omit its optional response ID. Creation and
+	// unversioned resolution must return enough information to pin the key.
+	if kid == "" && validKeyComponent(expectedName) && validKeyComponent(expectedVersion) {
+		return expectedName, expectedVersion, nil
+	}
+	prefix := vaultObjectID(b.vaultURL) + "/keys/"
+	kid = vaultObjectID(kid)
+	if strings.ContainsAny(kid, "@?#%") || len(kid) <= len(prefix) || !strings.EqualFold(kid[:len(prefix)], prefix) {
+		return "", "", fmt.Errorf("azure-key-vault: expected a key in the configured vault")
+	}
+	name, version, _ := strings.Cut(kid[len(prefix):], "/")
+	if !validKeyComponent(name) || !validKeyComponent(version) ||
+		(expectedName != "" && !strings.EqualFold(name, expectedName)) ||
+		(expectedVersion != "" && !strings.EqualFold(version, expectedVersion)) {
+		return "", "", fmt.Errorf("azure-key-vault: key identity does not match the expected vault, name and version")
+	}
+	return name, version, nil
+}
+
 // keyNameAndVersion extracts the key name and version from a Key Vault key identifier
 // (https://<vault>/keys/<name>/<version>). It falls back to the requested name and an empty
 // version when the identifier is absent or unparseable.
@@ -464,21 +518,30 @@ func hashOf(opts crypto.SignOptions) crypto.Hash {
 	return opts.Hash
 }
 
-// createBody builds the JSON body for the Key Vault create-key request for alg.
-func createBody(alg crypto.Algorithm) ([]byte, error) {
+// The configured vault identifies the protection model even when an
+// endpoint override routes traffic through a private gateway.
+func (b *Backend) createBody(alg crypto.Algorithm) ([]byte, error) {
+	vault, err := url.Parse(b.vaultURL)
+	if err != nil {
+		return nil, fmt.Errorf("azure-key-vault: invalid vault URL")
+	}
+	suffix := ""
+	if strings.Contains(strings.ToLower(vault.Hostname()), ".managedhsm.") {
+		suffix = "-HSM"
+	}
 	switch alg {
 	case crypto.RSA2048:
-		return json.Marshal(map[string]any{"kty": "RSA", "key_size": 2048})
+		return json.Marshal(map[string]any{"kty": "RSA" + suffix, "key_size": 2048})
 	case crypto.RSA3072:
-		return json.Marshal(map[string]any{"kty": "RSA", "key_size": 3072})
+		return json.Marshal(map[string]any{"kty": "RSA" + suffix, "key_size": 3072})
 	case crypto.RSA4096:
-		return json.Marshal(map[string]any{"kty": "RSA", "key_size": 4096})
+		return json.Marshal(map[string]any{"kty": "RSA" + suffix, "key_size": 4096})
 	case crypto.ECDSAP256:
-		return json.Marshal(map[string]any{"kty": "EC", "crv": "P-256"})
+		return json.Marshal(map[string]any{"kty": "EC" + suffix, "crv": "P-256"})
 	case crypto.ECDSAP384:
-		return json.Marshal(map[string]any{"kty": "EC", "crv": "P-384"})
+		return json.Marshal(map[string]any{"kty": "EC" + suffix, "crv": "P-384"})
 	case crypto.ECDSAP521:
-		return json.Marshal(map[string]any{"kty": "EC", "crv": "P-521"})
+		return json.Marshal(map[string]any{"kty": "EC" + suffix, "crv": "P-521"})
 	default:
 		return nil, fmt.Errorf("azure-key-vault: unsupported algorithm %q", alg)
 	}

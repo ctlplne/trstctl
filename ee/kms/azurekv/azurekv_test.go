@@ -95,7 +95,7 @@ func (f *fakeKV) create(w http.ResponseWriter, r *http.Request, body []byte) {
 	f.keys[name+"/"+version] = ls
 	f.keys[name] = ls // also resolvable without a version
 	f.mu.Unlock()
-	kid := f.srv.URL + "/keys/" + name + "/" + version
+	kid := testVault + "/keys/" + name + "/" + version
 	writeJSON(w, map[string]any{
 		"key": map[string]string{"kid": kid},
 		"der": base64.StdEncoding.EncodeToString(ls.Public().DER),

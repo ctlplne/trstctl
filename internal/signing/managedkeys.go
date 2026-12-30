@@ -299,6 +299,9 @@ func (r *managedKeyRuntime) signDigest(ctx context.Context, req *signerpb.SignMa
 	if owner.State != "active" {
 		return nil, false, status.Errorf(codes.FailedPrecondition, "managed-key state %q cannot sign", owner.State)
 	}
+	if len(owner.PublicDER) == 0 {
+		return nil, false, status.Error(codes.FailedPrecondition, "managed-key ownership record has no public key")
+	}
 	digestSigner, ok := provider.(crypto.RemoteKeyDigestSigner)
 	if !ok {
 		return nil, false, status.Error(codes.Unimplemented, "managed-key provider does not implement digest signing")
@@ -329,6 +332,11 @@ func (r *managedKeyRuntime) signDigest(ctx context.Context, req *signerpb.SignMa
 				}
 				return nil, false, status.Errorf(codes.Internal, "persist managed-key sign authorization consumption: %v", err)
 			}
+			// Older signer versions saved results before checking the signature.
+			// Never release an unverifiable result or silently sign it again.
+			if !owner.verifies(req.GetDigest(), prior.Signature, opts) {
+				return nil, false, managedKeyClosedFailure(codes.DataLoss, managedKeyFailureJournal)
+			}
 			return bytes.Clone(prior.Signature), true, nil
 		}
 	}
@@ -357,6 +365,9 @@ func (r *managedKeyRuntime) signDigest(ctx context.Context, req *signerpb.SignMa
 	if len(signature) == 0 {
 		return nil, false, managedKeyClosedFailure(codes.Internal, managedKeyFailureProviderEmpty)
 	}
+	if !owner.verifies(req.GetDigest(), signature, opts) {
+		return nil, false, managedKeyClosedFailure(codes.Unavailable, managedKeyFailureProviderSign)
+	}
 	if operationID != "" {
 		if err := r.saveSignRecord(managedKeySignRecord{
 			Version: managedKeySignJournalVersion, OperationID: operationID, RequestHash: requestHash,
@@ -366,6 +377,16 @@ func (r *managedKeyRuntime) signDigest(ctx context.Context, req *signerpb.SignMa
 		}
 	}
 	return signature, false, nil
+}
+
+// The ownership record pins the public key proved at generation. A provider
+// may later return a different key under the same handle.
+func (owner managedKeyOwner) verifies(input, signature []byte, opts crypto.SignOptions) bool {
+	pub := crypto.PublicKey{Algorithm: owner.Algorithm, DER: owner.PublicDER}
+	if crypto.PureMessageSignatureAlgorithm(owner.Algorithm) {
+		return crypto.VerifyPureSignature(pub, input, signature) == nil
+	}
+	return crypto.VerifyDigest(pub, input, signature, opts) == nil
 }
 
 const (
@@ -654,15 +675,7 @@ func (r *managedKeyRuntime) applyAction(ctx context.Context, provider crypto.Rem
 			return managedKeyJournalResult{}, err
 		}
 		probe := append([]byte("trstctl managed-key custody verification v1\x00"), challenge...)
-		// Cloud KMS signing algorithms bind the digest hash to the EC curve.
-		// Use the matching hash so the same proof works for every supported key.
-		hash := crypto.SHA256
-		switch owner.Algorithm {
-		case crypto.ECDSAP384:
-			hash = crypto.SHA384
-		case crypto.ECDSAP521:
-			hash = crypto.SHA512
-		}
+		hash := managedKeyCustodyHash(owner.Algorithm)
 		if crypto.PureMessageSignatureAlgorithm(owner.Algorithm) {
 			// A post-quantum key signs the probe itself, not a digest of it.
 			signature, err := signer.SignManagedDigest(ctx, ref, probe, crypto.SignOptions{Hash: crypto.HashNone})
@@ -753,6 +766,19 @@ func (r *managedKeyRuntime) applyAction(ctx context.Context, provider crypto.Rem
 	}
 }
 
+// A cloud provider can require a specific digest for each EC curve.
+// Use the same pair for creation, rotation and later custody checks.
+func managedKeyCustodyHash(alg crypto.Algorithm) crypto.Hash {
+	switch alg {
+	case crypto.ECDSAP384:
+		return crypto.SHA384
+	case crypto.ECDSAP521:
+		return crypto.SHA512
+	default:
+		return crypto.SHA256
+	}
+}
+
 // proveManagedKeyCustody performs a real private-key operation before a newly
 // created provider handle can become active. This runs inside the isolated
 // signer process. It catches a read-only/misconfigured HSM slot and proves the
@@ -786,7 +812,7 @@ func proveManagedKeyCustody(signer crypto.Signer) error {
 		}
 		return nil
 	}
-	opts := crypto.SignOptions{Hash: crypto.SHA256}
+	opts := crypto.SignOptions{Hash: managedKeyCustodyHash(signer.Algorithm())}
 	signature, err := signer.Sign(probe, opts)
 	if err != nil {
 		return fmt.Errorf("managed-key custody self-test sign: %w", err)

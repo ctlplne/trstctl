@@ -18,6 +18,29 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 )
 
+func TestCreateBodyUsesTheConfiguredVaultProtection(t *testing.T) {
+	for _, tc := range []struct {
+		vault    string
+		alg      crypto.Algorithm
+		wantType string
+	}{
+		{"https://pool.managedhsm.azure.net", crypto.RSA2048, "RSA-HSM"},
+		{"https://pool.managedhsm.azure.net", crypto.ECDSAP384, "EC-HSM"},
+		{"https://pool.vault.azure.net", crypto.RSA2048, "RSA"},
+		{"https://pool.vault.azure.net", crypto.ECDSAP384, "EC"},
+	} {
+		b := &Backend{vaultURL: tc.vault, endpoint: "https://proxy.test"}
+		body, err := b.createBody(tc.alg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var in struct{ Kty string }
+		if err := json.Unmarshal(body, &in); err != nil || in.Kty != tc.wantType {
+			t.Errorf("%s %s key type = %q, want %s", tc.vault, tc.alg, in.Kty, tc.wantType)
+		}
+	}
+}
+
 func TestRemoteKeyLifecycle(t *testing.T) {
 	doer := newLifecycleDoer(t, "azure-token")
 	b := New("https://trstctl-test.managedhsm.azure.net", Credentials{BearerToken: []byte("azure-token")},
@@ -216,7 +239,7 @@ func (d *lifecycleDoer) create(req *http.Request, body []byte) *http.Response {
 		KeySize int               `json:"key_size"`
 		Tags    map[string]string `json:"tags"`
 	}
-	if err := json.Unmarshal(body, &in); err != nil || in.Kty != "RSA" || in.KeySize != 2048 {
+	if err := json.Unmarshal(body, &in); err != nil || (in.Kty != "RSA-HSM" && in.Kty != "RSA") || in.KeySize != 2048 {
 		return jsonResponse(req, http.StatusBadRequest, map[string]any{"error": map[string]string{"code": "BadParameter"}})
 	}
 	signer, err := crypto.GenerateLockedKey(crypto.RSA2048)
@@ -400,7 +423,7 @@ func TestTenantScopedLifecycleTagsTheKeysTenantA168L1(t *testing.T) {
 		t.Fatal(err)
 	}
 	tagsOf := func(id string) map[string]string {
-		name, _, err := parseRef(crypto.KeyRef{ID: id})
+		name, _, err := b.keyIdentity(id, "", "")
 		if err != nil {
 			t.Fatal(err)
 		}

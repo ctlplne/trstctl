@@ -25,17 +25,21 @@ import (
 )
 
 type journalProvider struct {
-	mu         sync.Mutex
-	keys       map[string]*crypto.LockedSigner
-	next       int
-	generate   int
-	revoke     int
-	zeroize    int
-	sign       int
-	signHashes []crypto.Hash
+	mu          sync.Mutex
+	keys        map[string]*crypto.LockedSigner
+	next        int
+	generate    int
+	revoke      int
+	zeroize     int
+	sign        int
+	signHashes  []crypto.Hash
+	proofHashes []crypto.Hash
 }
 
-type journalSigner struct{ key *crypto.LockedSigner }
+type journalSigner struct {
+	key         *crypto.LockedSigner
+	recordProof func(crypto.Hash)
+}
 
 type echoingJournalProvider struct {
 	delegate      *journalProvider
@@ -178,6 +182,9 @@ func (p *echoingJournalProvider) SignManagedDigest(ctx context.Context, ref cryp
 func (s journalSigner) Public() crypto.PublicKey    { return s.key.Public() }
 func (s journalSigner) Algorithm() crypto.Algorithm { return s.key.Algorithm() }
 func (s journalSigner) Sign(message []byte, opts crypto.SignOptions) ([]byte, error) {
+	if s.recordProof != nil {
+		s.recordProof(opts.Hash)
+	}
 	hash := opts.Hash
 	if hash == "" {
 		hash = crypto.SHA256
@@ -204,7 +211,11 @@ func (p *journalProvider) GenerateManagedKey(_ context.Context, alg crypto.Algor
 	p.generate++
 	id := fmt.Sprintf("provider-key-%d", p.next)
 	p.keys[id] = key
-	return journalSigner{key: key}, crypto.KeyRef{ID: id, Algorithm: alg}, nil
+	return journalSigner{key: key, recordProof: func(h crypto.Hash) {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		p.proofHashes = append(p.proofHashes, h)
+	}}, crypto.KeyRef{ID: id, Algorithm: alg}, nil
 }
 
 func (p *journalProvider) RotateKey(ctx context.Context, ref crypto.KeyRef) (crypto.Signer, crypto.KeyRef, error) {
@@ -274,6 +285,9 @@ func TestManagedKeyCustodyVerificationUsesProviderSupportedCurveHash(t *testing.
 				KeyId: created.GetKeyId(), Algorithm: tc.wire,
 			}); err != nil {
 				t.Fatal(err)
+			}
+			if len(provider.proofHashes) != 1 || provider.proofHashes[0] != tc.wantHash {
+				t.Fatalf("initial proof hash = %v, want %s for %s", provider.proofHashes, tc.wantHash, tc.algorithm)
 			}
 			if len(provider.signHashes) != 1 || provider.signHashes[0] != tc.wantHash {
 				t.Fatalf("provider hash = %v, want %s for %s", provider.signHashes, tc.wantHash, tc.algorithm)

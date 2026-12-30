@@ -6230,7 +6230,7 @@ stays in the inventory but cannot be changed until that provider returns.
 | Provider | Shipped binding | Required proof substrate |
 | --- | --- | --- |
 | `aws` | AWS SDK v2 asymmetric KMS | Faithful SigV4 KMS emulator |
-| `azure-key-vault` | Azure Keys/Managed HSM data plane | Faithful Managed HSM wire emulator |
+| `azure-key-vault` | Azure Keys/Managed HSM data plane | Local HTTP tests with software keys. Live vault and hardware behavior need separate validation. |
 | `gcp-kms` | GCP Cloud KMS REST data plane | Faithful resource/digest emulator |
 | `pkcs11` | Native cgo PKCS#11 module | SoftHSM plus independent `pkcs11-tool` readback |
 | `tpm2` | `google/go-tpm` persistent object driver | swtpm plus independent `tpm2-tools` readback |
@@ -6266,7 +6266,30 @@ managed_keys:
     secret_access_key_file: /etc/trstctl/aws-kms-secret-access-key
 ```
 
-Example Azure Key Vault HSM shape:
+For an Azure Managed HSM, set `vault_url` to the pool URL, even when
+`endpoint` sends traffic through a private gateway. The signer requests
+`RSA-HSM` or `EC-HSM` for a Managed HSM and `RSA` or `EC` for an ordinary
+vault. This is a trstctl request preference. Microsoft’s 7.4 examples also show
+[unsuffixed RSA](https://github.com/Azure/azure-sdk-assets/blob/go/security/keyvault/azkeys_afbe036428/go/sdk/security/keyvault/azkeys/testdata/recordings/TestCRUD/RSA_MHSM.json) and
+[unsuffixed EC](https://github.com/Azure/azure-sdk-assets/blob/go/security/keyvault/azkeys_afbe036428/go/sdk/security/keyvault/azkeys/testdata/recordings/TestCRUD/EC_MHSM.json)
+requests returning the corresponding hardware key type. The signer checks that each new key can sign before
+marking it active.
+For P-256, P-384 and P-521 it uses SHA-256, SHA-384 and SHA-512 respectively.
+
+A managed Azure key ID includes the vault, key name and version. Changing
+`vault_url` leaves existing keys in their original vault. If a key stops
+working after a configuration change, check the original vault URL and
+the exact version before retrying. A proxy override belongs in `endpoint`.
+Disabling a key targets that version. Azure key deletion applies to all
+versions under its name. Soft-delete and purge protection can retain key
+material after deletion.
+
+The signer verifies each managed signature against the public key recorded
+at creation. If an older completed operation contains an invalid signature,
+the signer reports `DataLoss`. Preserve the journal and investigate the
+key and request history before starting a new operation.
+
+Example Azure Managed HSM configuration
 
 ```yaml
 managed_keys:

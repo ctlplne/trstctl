@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4560 annotated sites across 38 rules. Each row is
+4561 annotated sites across 38 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -2180,7 +2180,7 @@ not this file.
 | `internal/server/scan_annotation_served_test.go:81` | collected test fixture under t.TempDir (CWE-22) |
 | `internal/server/secret_validity_providers_served_test.go:51` | test fixture under t.TempDir (CWE-22) |
 | `internal/signing/design_test.go:142` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
-| `internal/signing/managedkeys_test.go:563` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
+| `internal/signing/managedkeys_test.go:577` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `internal/store/store_isolation_test.go:514` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `internal/store/store_isolation_test.go:566` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `internal/tenantnames/callers_test.go:45` | a source file of this repository (CWE-22) |
@@ -3009,7 +3009,7 @@ not this file.
 | `tools/dodcensus/substrate_broker_test.go:166` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `tools/dodcensus/substrate_broker_test.go:293` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 
-### G304 — CWE-22 Path traversal (file inclusion via variable) (1124 sites)
+### G304 — CWE-22 Path traversal (file inclusion via variable) (1125 sites)
 
 | Location | Reason |
 |---|---|
@@ -3967,12 +3967,13 @@ not this file.
 | `internal/signing/keystore_test.go:139` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/signing/keystore_test.go:229` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/signing/legacy_migration.go:43` | signer operator supplies the one legacy migration path |
-| `internal/signing/managedkeys.go:418` | the signer's own journal directory from its config (CWE-22) |
-| `internal/signing/managedkeys.go:846` | the signer's own keystore/journal directory from its config (CWE-22) |
-| `internal/signing/managedkeys.go:989` | the signer's own keystore/journal directory from its config (CWE-22) |
+| `internal/signing/managedkeys.go:439` | the signer's own journal directory from its config (CWE-22) |
+| `internal/signing/managedkeys.go:872` | the signer's own keystore/journal directory from its config (CWE-22) |
+| `internal/signing/managedkeys.go:1015` | the signer's own keystore/journal directory from its config (CWE-22) |
 | `internal/signing/managedkeys_c0218_test.go:22` | the path is inside the test's own temporary directory (CWE-22) |
 | `internal/signing/managedkeys_lock_unix.go:42` | fixed lock name under the operator-selected signer keystore (CWE-22) |
-| `internal/signing/managedkeys_test.go:563` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
+| `internal/signing/managedkeys_ownership_test.go:79` | test reads the exact journal file beneath its own TempDir (CWE-22) |
+| `internal/signing/managedkeys_test.go:577` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `internal/signing/offline_breakglass.go:293` | path is the signer-owned offline vault journal or kit (CWE-22) |
 | `internal/signing/offline_lock_unix.go:14` | fixed lock name under dedicated operator-selected offline vault (CWE-22) |
 | `internal/signing/revocation.go:113` | path passed the explicit signer-keystore confinement check above (CWE-22) |

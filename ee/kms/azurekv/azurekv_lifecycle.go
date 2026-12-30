@@ -39,8 +39,8 @@ func (b *Backend) GenerateManagedKey(ctx context.Context, alg crypto.Algorithm) 
 // RotateKey mints a successor Azure key. The caller re-points issuance before it
 // retires the superseded key, matching the other remote-custody backends.
 func (b *Backend) RotateKey(ctx context.Context, ref crypto.KeyRef) (crypto.Signer, crypto.KeyRef, error) {
-	if ref.ID == "" {
-		return nil, crypto.KeyRef{}, fmt.Errorf("azure-key-vault: rotate requires a key ref")
+	if _, _, err := b.keyIdentity(ref.ID, "", ""); err != nil {
+		return nil, crypto.KeyRef{}, err
 	}
 	return b.GenerateManagedKey(ctx, ref.Algorithm)
 }
@@ -75,8 +75,8 @@ func (l tenantKeyLifecycle) GenerateManagedKeyForOperation(ctx context.Context, 
 }
 
 func (l tenantKeyLifecycle) RotateKeyForOperation(ctx context.Context, operationID string, ref crypto.KeyRef) (crypto.Signer, crypto.KeyRef, error) {
-	if ref.ID == "" {
-		return nil, crypto.KeyRef{}, fmt.Errorf("azure-key-vault: rotate requires a key ref")
+	if _, _, err := l.b.keyIdentity(ref.ID, "", ""); err != nil {
+		return nil, crypto.KeyRef{}, err
 	}
 	return l.b.managedKeyForOperation(ctx, "rotate", operationID, ref.ID, ref.Algorithm, l.tenant)
 }
@@ -93,8 +93,8 @@ func (l tenantKeyLifecycle) ZeroizeKeyForOperation(ctx context.Context, operatio
 // ref participates in the digest, so this command cannot resolve a different
 // lifecycle action that reused the same operation id.
 func (b *Backend) RotateKeyForOperation(ctx context.Context, operationID string, ref crypto.KeyRef) (crypto.Signer, crypto.KeyRef, error) {
-	if ref.ID == "" {
-		return nil, crypto.KeyRef{}, fmt.Errorf("azure-key-vault: rotate requires a key ref")
+	if _, _, err := b.keyIdentity(ref.ID, "", ""); err != nil {
+		return nil, crypto.KeyRef{}, err
 	}
 	return b.managedKeyForOperation(ctx, "rotate", operationID, ref.ID, ref.Algorithm, "")
 }
@@ -103,7 +103,8 @@ func (b *Backend) managedKeyForOperation(ctx context.Context, kind, operationID,
 	if strings.TrimSpace(operationID) == "" {
 		return nil, crypto.KeyRef{}, fmt.Errorf("azure-key-vault: durable operation id is required")
 	}
-	if _, err := createBody(alg); err != nil {
+	body, err := b.createBody(alg)
+	if err != nil {
 		return nil, crypto.KeyRef{}, err
 	}
 	name := azureOperationKeyName(kind, operationID, source, alg)
@@ -115,10 +116,6 @@ func (b *Backend) managedKeyForOperation(ctx context.Context, kind, operationID,
 	}
 	if found {
 		return signer, ref, nil
-	}
-	body, err := createBody(alg)
-	if err != nil {
-		return nil, crypto.KeyRef{}, err
 	}
 	if tenant != "" {
 		var withTags map[string]any
@@ -163,7 +160,10 @@ func (b *Backend) findManagedKey(ctx context.Context, name string, alg crypto.Al
 }
 
 func (b *Backend) signerFromManagedResource(ctx context.Context, fallbackName string, alg crypto.Algorithm, resource keyResponse) (crypto.Signer, crypto.KeyRef, error) {
-	name, version := keyNameAndVersion(resource.Key.Kid, fallbackName)
+	name, version, err := b.keyIdentity(resource.Key.Kid, fallbackName, "")
+	if err != nil {
+		return nil, crypto.KeyRef{}, err
+	}
 	pub, err := b.publicKey(ctx, name, version, alg, resource)
 	if err != nil {
 		return nil, crypto.KeyRef{}, err
@@ -175,7 +175,7 @@ func (b *Backend) signerFromManagedResource(ctx context.Context, fallbackName st
 // RevokeKey disables the Azure key version so the provider refuses future signing
 // operations with it.
 func (b *Backend) RevokeKey(ctx context.Context, ref crypto.KeyRef) error {
-	name, version, err := parseRef(ref)
+	name, version, err := b.keyIdentity(ref.ID, "", "")
 	if err != nil {
 		return err
 	}
@@ -196,7 +196,7 @@ func (b *Backend) RevokeKey(ctx context.Context, ref crypto.KeyRef) error {
 // remotely custodied material. The provider enforces its configured recovery/purge
 // policy; after this call the active key can no longer sign.
 func (b *Backend) ZeroizeKey(ctx context.Context, ref crypto.KeyRef) error {
-	name, _, err := parseRef(ref)
+	name, _, err := b.keyIdentity(ref.ID, "", "")
 	if err != nil {
 		return err
 	}
@@ -216,7 +216,7 @@ func (b *Backend) RevokeKeyForOperation(ctx context.Context, operationID string,
 	if strings.TrimSpace(operationID) == "" {
 		return fmt.Errorf("azure-key-vault: durable operation id is required")
 	}
-	name, version, err := parseRef(ref)
+	name, version, err := b.keyIdentity(ref.ID, "", "")
 	if err != nil {
 		return err
 	}
@@ -254,7 +254,7 @@ func (b *Backend) ZeroizeKeyForOperation(ctx context.Context, operationID string
 	if strings.TrimSpace(operationID) == "" {
 		return fmt.Errorf("azure-key-vault: durable operation id is required")
 	}
-	name, _, err := parseRef(ref)
+	name, _, err := b.keyIdentity(ref.ID, "", "")
 	if err != nil {
 		return err
 	}
@@ -286,13 +286,15 @@ func (b *Backend) ZeroizeKeyForOperation(ctx context.Context, operationID string
 // key's scheduledPurgeDate, read from deletedkeys, where a soft-deleted key is
 // kept until then (A168-L3).
 func (b *Backend) KeyDates(ctx context.Context, ref crypto.KeyRef) (crypto.KeyDates, error) {
-	name, version, err := parseRef(ref)
+	name, version, err := b.keyIdentity(ref.ID, "", "")
 	if err != nil {
 		return crypto.KeyDates{}, err
 	}
 	ctx, cancel := b.opContext(ctx)
 	defer cancel()
 	var resource struct {
+		Key        keyJWK `json:"key"`
+		RecoveryID string `json:"recoveryId"`
 		Attributes struct {
 			Created int64 `json:"created"`
 		} `json:"attributes"`
@@ -304,6 +306,12 @@ func (b *Backend) KeyDates(ctx context.Context, ref crypto.KeyRef) (crypto.KeyDa
 	}
 	if err != nil {
 		return crypto.KeyDates{}, fmt.Errorf("azure-key-vault: read key dates: %w", err)
+	}
+	if _, _, err := b.keyIdentity(resource.Key.Kid, name, version); err != nil {
+		return crypto.KeyDates{}, err
+	}
+	if resource.RecoveryID != "" && !strings.EqualFold(vaultObjectID(resource.RecoveryID), vaultObjectID(b.vaultURL)+"/deletedkeys/"+name) {
+		return crypto.KeyDates{}, fmt.Errorf("azure-key-vault: recovery ID refers to another key")
 	}
 	var dates crypto.KeyDates
 	if resource.Attributes.Created > 0 {
@@ -317,6 +325,7 @@ func (b *Backend) KeyDates(ctx context.Context, ref crypto.KeyRef) (crypto.KeyDa
 
 func (b *Backend) azureKeyState(ctx context.Context, name, version string) (exists, enabled bool, err error) {
 	var resource struct {
+		Key        keyJWK `json:"key"`
 		Attributes struct {
 			Enabled *bool `json:"enabled"`
 		} `json:"attributes"`
@@ -326,6 +335,9 @@ func (b *Backend) azureKeyState(ctx context.Context, name, version string) (exis
 			return false, false, nil
 		}
 		return false, false, fmt.Errorf("azure-key-vault: read key state: %w", err)
+	}
+	if _, _, err := b.keyIdentity(resource.Key.Kid, name, version); err != nil {
+		return false, false, err
 	}
 	if resource.Attributes.Enabled == nil {
 		return true, false, fmt.Errorf("azure-key-vault: key %q returned no enabled state", keyPath(name, version))
@@ -338,21 +350,10 @@ func isAzureStatus(err error, status int) bool {
 	return errors.As(err, &statusErr) && statusErr.StatusCode == status
 }
 
-func parseRef(ref crypto.KeyRef) (name, version string, err error) {
-	if ref.ID == "" {
-		return "", "", fmt.Errorf("azure-key-vault: key ref is required")
-	}
-	name, version = keyNameAndVersion(ref.ID, "")
-	if name == "" {
-		return "", "", fmt.Errorf("azure-key-vault: key ref %q does not contain a key name", ref.ID)
-	}
-	return name, version, nil
-}
-
 // SignManagedDigest binds the provider ref to its real Azure key version and
 // performs the digest signature inside the isolated signer process.
 func (b *Backend) SignManagedDigest(ctx context.Context, ref crypto.KeyRef, digest []byte, opts crypto.SignOptions) ([]byte, error) {
-	name, version, err := parseRef(ref)
+	name, version, err := b.keyIdentity(ref.ID, "", "")
 	if err != nil {
 		return nil, err
 	}

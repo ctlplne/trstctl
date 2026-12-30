@@ -251,6 +251,21 @@ class Key:
         self.digest = b""
         self.tags = dict(tags or {})
 
+    def azure_bundle(self) -> dict:
+        # The Managed HSM response carries an RSA-HSM JWK for either
+        # accepted RSA request spelling. This fixture uses a software key.
+        raw = run_openssl(["rsa", "-pubin", "-in", str(self.public_pem), "-noout", "-modulus"])
+        modulus = bytes.fromhex(raw.decode().split("=", 1)[1].strip())
+        return {
+            "key": {
+                "kid": f"https://dod.managedhsm.azure.net/keys/{self.key_id}/v1",
+                "kty": "RSA-HSM", "n": b64url(modulus), "e": "AQAB",
+                "key_ops": ["sign", "verify"],
+            },
+            "tags": self.tags,
+            "attributes": {"enabled": self.state == "active", "created": self.created_at},
+        }
+
     def sign_digest(self, digest: bytes) -> bytes:
         if self.state != "active" or len(digest) != 32:
             raise RuntimeError("key is not active or digest is invalid")
@@ -511,11 +526,7 @@ def handler_for(state: State):
                 if key is None or key.state == "zeroized":
                     self.send_json(404, {"error": {"code": "KeyNotFound"}})
                     return
-                self.send_json(200, {
-                    "key": {"kid": f"https://dod.managedhsm.azure.net/keys/{key.key_id}/v1"},
-                    "der": base64.b64encode(key.public_der).decode(),
-                    "attributes": {"enabled": key.state == "active", "created": key.created_at},
-                })
+                self.send_json(200, key.azure_bundle())
                 return
             if state.mode == "gcp" and "/cryptoKeys/" in parsed.path:
                 if not self.authenticated(b""):
@@ -710,15 +721,11 @@ def handler_for(state: State):
         def azure(self, value: dict) -> None:
             path = urlparse(self.path).path
             if path.endswith("/create"):
-                if value.get("kty") != "RSA" or value.get("key_size") != 2048:
+                if value.get("kty") not in ("RSA", "RSA-HSM") or value.get("key_size") != 2048:
                     raise ValueError("invalid Azure RSA-HSM create request")
                 key_name = path.strip("/").split("/")[1]
-                key = state.create_named(key_name)
-                self.send_json(200, {
-                    "key": {"kid": f"https://dod.managedhsm.azure.net/keys/{key.key_id}/v1"},
-                    "der": base64.b64encode(key.public_der).decode(),
-                    "attributes": {"enabled": True, "created": key.created_at},
-                })
+                key = state.create_named(key_name, value.get("tags"))
+                self.send_json(200, key.azure_bundle())
                 return
             if path.endswith("/sign"):
                 key_id = path.strip("/").split("/")[1]
