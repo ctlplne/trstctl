@@ -98,7 +98,7 @@ var errManagedKeyTenantLimit = errors.New("the tenant holds as many keys under t
 func (r *managedKeyRuntime) tenantHoldsLimit(tenantID, provider string) bool {
 	held := 0
 	for _, owner := range r.owners {
-		if owner.TenantID == tenantID && owner.Provider == provider && managedkeystate.HoldsProviderCapacity(owner.State) {
+		if owner.TenantID == tenantID && owner.Provider == provider && managedkeystate.HoldsProviderCapacity(managedkeystate.PublicState(owner.Provider, owner.State)) {
 			held++
 		}
 	}
@@ -120,13 +120,23 @@ type managedKeyRuntime struct {
 	tenantLimits  map[string]int
 }
 
+// A completed ownership write can outlive an interrupted result write.
+// The exact allocating command and dates share that same atomic file.
+type managedKeyAllocation struct {
+	Command  managedKeyJournalRequest `json:"command"`
+	Created  int64                    `json:"created,omitempty"`
+	Deletion int64                    `json:"deletion,omitempty"`
+}
+
 type managedKeyOwner struct {
-	TenantID  string           `json:"tenant_id"`
-	Provider  string           `json:"provider"`
-	KeyID     string           `json:"key_id"`
-	Algorithm crypto.Algorithm `json:"algorithm"`
-	PublicDER []byte           `json:"public_der,omitempty"`
-	State     string           `json:"state"`
+	Allocation *managedKeyAllocation `json:"allocation,omitempty"`
+	Proof      *keyProofReservation  `json:"proof,omitempty"`
+	TenantID   string                `json:"tenant_id"`
+	Provider   string                `json:"provider"`
+	KeyID      string                `json:"key_id"`
+	Algorithm  crypto.Algorithm      `json:"algorithm"`
+	PublicDER  []byte                `json:"public_der,omitempty"`
+	State      string                `json:"state"`
 }
 
 type managedKeyOperation struct {
@@ -478,6 +488,9 @@ func (r *managedKeyRuntime) execute(ctx context.Context, req *signerpb.ManageKey
 	if provider == nil {
 		return managedKeyJournalResult{}, false, status.Errorf(codes.FailedPrecondition, "managed-key provider %q is not configured in the signer", jr.Provider)
 	}
+	if p, ok := provider.(resumableKeyProof); ok && jr.Action == int32(signerpb.ManagedKeyAction_MANAGED_KEY_ACTION_ZEROIZE) && strings.HasPrefix(jr.KeyID, proofRollbackPrefix) {
+		return r.cancelProof(ctx, jr, p)
+	}
 	if prior, ok, err := r.loadOperation(jr.OperationID); err != nil {
 		return managedKeyJournalResult{}, false, status.Errorf(codes.Internal, "load managed-key operation: %v", err)
 	} else if ok {
@@ -485,17 +498,25 @@ func (r *managedKeyRuntime) execute(ctx context.Context, req *signerpb.ManageKey
 			return managedKeyJournalResult{}, false, status.Error(codes.AlreadyExists, "managed-key operation id was already used for a different command")
 		}
 		switch prior.Status {
+		case "proven":
+			return r.finishProof(&prior)
 		case "completed":
 			return prior.Result, true, nil
 		case "failed":
 			return managedKeyJournalResult{}, true, managedKeyClosedFailure(codes.FailedPrecondition, closedManagedKeyFailureCode(prior.Failure))
 		case "executing":
+			if result, found, err := r.recoverRecordedAllocation(&prior); found {
+				return result, true, err
+			}
 			if _, ok := provider.(crypto.OperationAwareRemoteKeyLifecycle); !ok && jr.Action != int32(signerpb.ManagedKeyAction_MANAGED_KEY_ACTION_VERIFY_CUSTODY) {
 				return managedKeyJournalResult{}, true, status.Error(codes.Aborted, "managed-key operation has an indeterminate provider outcome; configured provider cannot reconcile the durable operation id")
 			}
 			result, execErr := r.apply(ctx, provider, jr)
 			if errors.Is(execErr, errManagedKeyWeak) {
 				return managedKeyJournalResult{}, true, r.failWeakManagedKey(&prior)
+			}
+			if err := r.proofFailure(provider, &prior, execErr); err != nil {
+				return managedKeyJournalResult{}, true, err
 			}
 			if execErr != nil {
 				// Keep the intent executing. Provider text is untrusted and never
@@ -527,6 +548,9 @@ func (r *managedKeyRuntime) execute(ctx context.Context, req *signerpb.ManageKey
 	if errors.Is(execErr, errManagedKeyWeak) {
 		return managedKeyJournalResult{}, false, r.failWeakManagedKey(&op)
 	}
+	if err := r.proofFailure(provider, &op, execErr); err != nil {
+		return managedKeyJournalResult{}, false, err
+	}
 	if execErr != nil {
 		if _, ok := provider.(crypto.OperationAwareRemoteKeyLifecycle); ok || jr.Action == int32(signerpb.ManagedKeyAction_MANAGED_KEY_ACTION_VERIFY_CUSTODY) {
 			// An operation-aware provider can reconcile a mutation; a read-only
@@ -552,9 +576,43 @@ func (r *managedKeyRuntime) execute(ctx context.Context, req *signerpb.ManageKey
 	return result, false, nil
 }
 
+// Reconstruct only an already recorded generation or rotation. A retry at
+// the tenant ceiling cannot allocate anything, even on a provider supporting
+// deterministic operation IDs. No provider call or owner transition is needed.
+func (r *managedKeyRuntime) recoverRecordedAllocation(op *managedKeyOperation) (managedKeyJournalResult, bool, error) {
+	req := op.Request
+	if req.Action != int32(signerpb.ManagedKeyAction_MANAGED_KEY_ACTION_GENERATE) && req.Action != int32(signerpb.ManagedKeyAction_MANAGED_KEY_ACTION_ROTATE) {
+		return managedKeyJournalResult{}, false, nil
+	}
+	for _, owner := range r.owners {
+		a := owner.Allocation
+		if a == nil || a.Command.OperationID != req.OperationID {
+			continue
+		}
+		if a.Command != req || owner.Proof != nil || owner.Provider != req.Provider || owner.Algorithm != req.Algorithm || owner.TenantID != req.TenantID || owner.KeyID == "" || owner.KeyID == req.KeyID || owner.State != "active" || len(owner.PublicDER) == 0 {
+			return managedKeyJournalResult{}, true, managedKeyClosedFailure(codes.Internal, managedKeyFailureJournal)
+		}
+		op.Status = "completed"
+		op.Result = managedKeyJournalResult{Provider: req.Provider, Algorithm: req.Algorithm, KeyID: owner.KeyID, State: "active", PublicDER: bytes.Clone(owner.PublicDER), ProviderCreated: a.Created, ProviderDeletion: a.Deletion}
+		// A failed write may have updated only the in-memory owner map.
+		if r.saveOwners() != nil || r.saveOperation(*op) != nil {
+			return managedKeyJournalResult{}, true, managedKeyClosedFailure(codes.Internal, managedKeyFailureJournal)
+		}
+		return op.Result, true, nil
+	}
+	return managedKeyJournalResult{}, false, nil
+}
+
 func (r *managedKeyRuntime) completeOperation(op *managedKeyOperation, result managedKeyJournalResult) error {
 	if op == nil {
 		return errors.New("managed-key operation is required")
+	}
+	if owner := r.owners[managedKeyOwnerKey(result.Provider, result.KeyID)]; owner.Proof != nil && owner.Proof.Command == op.Request {
+		op.Status = "proven"
+		op.Result = result
+		if err := r.saveOperation(*op); err != nil {
+			return err
+		}
 	}
 	if err := r.recordOwner(op.Request, result); err != nil {
 		return fmt.Errorf("persist managed-key ownership: %w", err)
@@ -653,14 +711,23 @@ func (r *managedKeyRuntime) applyAction(ctx context.Context, provider crypto.Rem
 	}
 	if req.Action != int32(signerpb.ManagedKeyAction_MANAGED_KEY_ACTION_GENERATE) {
 		owner, ok := r.owners[managedKeyOwnerKey(req.Provider, req.KeyID)]
-		if !ok || owner.TenantID != req.TenantID {
+		if !ok || owner.TenantID != req.TenantID || owner.Proof != nil {
 			return managedKeyJournalResult{}, fmt.Errorf("key ref is not owned by this tenant/provider")
 		}
 		if owner.Algorithm != req.Algorithm {
 			return managedKeyJournalResult{}, fmt.Errorf("key ref algorithm differs from the durable ownership record")
 		}
 	}
-	switch signerpb.ManagedKeyAction(req.Action) {
+	if p, ok := provider.(resumableKeyProof); ok && (req.Action == int32(signerpb.ManagedKeyAction_MANAGED_KEY_ACTION_GENERATE) || req.Action == int32(signerpb.ManagedKeyAction_MANAGED_KEY_ACTION_ROTATE)) {
+		return r.reserveKeyProof(ctx, p, req)
+	}
+	// All shipped adapters retain the source key and allocate a separate
+	// successor. Resumable proofs above count their own reservation exactly once.
+	action := signerpb.ManagedKeyAction(req.Action)
+	if req.TenantID != "" && (action == signerpb.ManagedKeyAction_MANAGED_KEY_ACTION_GENERATE || action == signerpb.ManagedKeyAction_MANAGED_KEY_ACTION_ROTATE) && r.tenantHoldsLimit(req.TenantID, req.Provider) {
+		return managedKeyJournalResult{}, errManagedKeyTenantLimit
+	}
+	switch action {
 	case signerpb.ManagedKeyAction_MANAGED_KEY_ACTION_VERIFY_CUSTODY:
 		owner := r.owners[managedKeyOwnerKey(req.Provider, req.KeyID)]
 		if owner.State != "active" || len(owner.PublicDER) == 0 {
@@ -701,9 +768,6 @@ func (r *managedKeyRuntime) applyAction(ctx context.Context, provider crypto.Rem
 		}
 		return managedKeyJournalResult{Provider: req.Provider, KeyID: req.KeyID, Algorithm: req.Algorithm, PublicDER: bytes.Clone(owner.PublicDER), State: "verified"}, nil
 	case signerpb.ManagedKeyAction_MANAGED_KEY_ACTION_GENERATE:
-		if req.TenantID != "" && r.tenantHoldsLimit(req.TenantID, req.Provider) {
-			return managedKeyJournalResult{}, errManagedKeyTenantLimit
-		}
 		var signer crypto.Signer
 		var next crypto.KeyRef
 		var err error
@@ -715,7 +779,7 @@ func (r *managedKeyRuntime) applyAction(ctx context.Context, provider crypto.Rem
 		if err != nil {
 			return managedKeyJournalResult{}, err
 		}
-		if err := proveManagedKeyCustody(signer); err != nil {
+		if err := proveManagedKeyCustody(context.Background(), signer); err != nil {
 			cleanupErr := provider.ZeroizeKey(ctx, next)
 			return managedKeyJournalResult{}, managedKeyCustodyFailure(err, cleanupErr)
 		}
@@ -732,7 +796,7 @@ func (r *managedKeyRuntime) applyAction(ctx context.Context, provider crypto.Rem
 		if err != nil {
 			return managedKeyJournalResult{}, err
 		}
-		if err := proveManagedKeyCustody(signer); err != nil {
+		if err := proveManagedKeyCustody(context.Background(), signer); err != nil {
 			cleanupErr := provider.ZeroizeKey(ctx, next)
 			return managedKeyJournalResult{}, managedKeyCustodyFailure(err, cleanupErr)
 		}
@@ -784,7 +848,7 @@ func managedKeyCustodyHash(alg crypto.Algorithm) crypto.Hash {
 // signer process. It catches a read-only/misconfigured HSM slot and proves the
 // returned public key matches the provider-held private key without exporting
 // private material.
-func proveManagedKeyCustody(signer crypto.Signer) error {
+func proveManagedKeyCustody(ctx context.Context, signer crypto.Signer) error {
 	if signer == nil || len(signer.Public().DER) == 0 {
 		return errors.New("managed-key provider returned no usable signer/public key")
 	}
@@ -803,7 +867,7 @@ func proveManagedKeyCustody(signer crypto.Signer) error {
 	if crypto.PureMessageSignatureAlgorithm(signer.Algorithm()) {
 		// A post-quantum key signs the probe itself. Its public key must be a
 		// well-formed key of the algorithm that was asked for.
-		signature, err := signer.Sign(probe, crypto.SignOptions{Hash: crypto.HashNone})
+		signature, err := crypto.SignContext(ctx, signer, probe, crypto.SignOptions{Hash: crypto.HashNone})
 		if err != nil {
 			return fmt.Errorf("managed-key custody self-test sign: %w", err)
 		}
@@ -813,7 +877,7 @@ func proveManagedKeyCustody(signer crypto.Signer) error {
 		return nil
 	}
 	opts := crypto.SignOptions{Hash: managedKeyCustodyHash(signer.Algorithm())}
-	signature, err := signer.Sign(probe, opts)
+	signature, err := crypto.SignContext(ctx, signer, probe, opts)
 	if err != nil {
 		return fmt.Errorf("managed-key custody self-test sign: %w", err)
 	}
@@ -842,11 +906,20 @@ func (r *managedKeyRuntime) recordOwner(req managedKeyJournalRequest, result man
 	}
 	if signerpb.ManagedKeyAction(req.Action) == signerpb.ManagedKeyAction_MANAGED_KEY_ACTION_ROTATE {
 		prior := r.owners[managedKeyOwnerKey(req.Provider, req.KeyID)]
-		prior.State = "superseded"
+		// A proven rotation can be replayed after the source was revoked
+		// or deleted. Keep the stronger state if that happened.
+		if prior.State == "active" {
+			prior.State = "superseded"
+		}
 		r.owners[managedKeyOwnerKey(req.Provider, req.KeyID)] = prior
 	}
+	var allocation *managedKeyAllocation
+	if result.State == "active" {
+		allocation = &managedKeyAllocation{Command: req, Created: result.ProviderCreated, Deletion: result.ProviderDeletion}
+	}
 	r.owners[managedKeyOwnerKey(result.Provider, result.KeyID)] = managedKeyOwner{
-		TenantID: req.TenantID, Provider: result.Provider, KeyID: result.KeyID,
+		Allocation: allocation,
+		TenantID:   req.TenantID, Provider: result.Provider, KeyID: result.KeyID,
 		Algorithm: result.Algorithm, PublicDER: bytes.Clone(result.PublicDER), State: result.State,
 	}
 	return r.saveOwners()

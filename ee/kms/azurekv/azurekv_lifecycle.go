@@ -133,7 +133,7 @@ func (b *Backend) managedKeyForOperation(ctx context.Context, kind, operationID,
 		// was lost, the next invocation's GET resolves this exact name/version.
 		return nil, crypto.KeyRef{}, fmt.Errorf("azure-key-vault: create operation-owned key: %w", err)
 	}
-	return b.signerFromManagedResource(ctx, name, alg, created)
+	return b.signerFromManagedResource(ctx, name, alg, created, tenant)
 }
 
 func azureOperationKeyName(kind, operationID, source string, alg crypto.Algorithm) string {
@@ -155,16 +155,16 @@ func (b *Backend) findManagedKey(ctx context.Context, name string, alg crypto.Al
 	if tenant != "" && resource.Tags[tenantTagKey] != tenant {
 		return nil, crypto.KeyRef{}, true, fmt.Errorf("azure-key-vault: operation-owned key %q does not carry this tenant's %s tag; refusing to adopt it", name, tenantTagKey)
 	}
-	signer, ref, err := b.signerFromManagedResource(ctx, name, alg, resource)
+	signer, ref, err := b.signerFromManagedResource(ctx, name, alg, resource, tenant)
 	return signer, ref, true, err
 }
 
-func (b *Backend) signerFromManagedResource(ctx context.Context, fallbackName string, alg crypto.Algorithm, resource keyResponse) (crypto.Signer, crypto.KeyRef, error) {
+func (b *Backend) signerFromManagedResource(ctx context.Context, fallbackName string, alg crypto.Algorithm, resource keyResponse, tenant string) (crypto.Signer, crypto.KeyRef, error) {
 	name, version, err := b.keyIdentity(resource.Key.Kid, fallbackName, "")
 	if err != nil {
 		return nil, crypto.KeyRef{}, err
 	}
-	pub, err := b.publicKey(ctx, name, version, alg, resource)
+	pub, err := b.publicKey(ctx, name, version, alg, resource, tenant)
 	if err != nil {
 		return nil, crypto.KeyRef{}, err
 	}

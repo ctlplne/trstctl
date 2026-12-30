@@ -377,7 +377,8 @@ func (s *durableService) submit(ctx context.Context, tenantID, requestedProvider
 				return store.ErrApprovalDrifted
 			}
 		}
-		if action == ActionGenerate {
+		// Each rotation allocates a successor while the source is retained.
+		if action == ActionGenerate || action == ActionRotate {
 			// C0080: a provider's key space is shared by every tenant. Refuse
 			// before the event exists, so a refused request leaves no command.
 			if err := s.store.ReserveManagedKeySlotTx(ctx, tx, tenantID, command.Provider,
@@ -488,6 +489,9 @@ func (s *durableService) wait(ctx context.Context, tenantID, operationID string)
 			return Result{Provider: key.Provider, KeyID: key.KeyID, Algorithm: crypto.Algorithm(key.Algorithm), Version: key.Version, State: managedkeystate.PublicState(key.Provider, key.State), PublicDER: key.PublicDER,
 				CustodyStatus: key.CustodyStatus, CustodyCheckedAt: key.CustodyCheckedAt}, nil
 		case "failed":
+			if op.LastError == managedkeystate.SignerCapacityFailure {
+				return Result{}, api.ErrManagedKeyLimitReached
+			}
 			return Result{}, fmt.Errorf("managedkeys: signer operation failed: %s", op.LastError)
 		}
 		select {
@@ -528,7 +532,7 @@ func (h *durableOutboxHandler) operation(ctx context.Context, tenantID, operatio
 // terminal before the generic outbox row is dead-lettered. The raw signer/provider
 // error is intentionally not persisted because upstream error strings can contain
 // credentials; the outbox exposes a sanitized retry-budget status separately.
-func (h *durableOutboxHandler) DeliverLicensedTerminalFailure(ctx context.Context, message orchestrator.Message, _ error) (bool, error) {
+func (h *durableOutboxHandler) DeliverLicensedTerminalFailure(ctx context.Context, message orchestrator.Message, cause error) (bool, error) {
 	if message.Destination != managedKeyCommandDestination {
 		return false, nil
 	}
@@ -555,7 +559,32 @@ func (h *durableOutboxHandler) DeliverLicensedTerminalFailure(ctx context.Contex
 	if stored.Status != "queued" {
 		return true, fmt.Errorf("managedkeys: terminal command has invalid durable status %q", stored.Status)
 	}
-	payload, err := managedKeyTerminalFailurePayload(command)
+	deletionPending := false
+	if azureProofCommand(command) {
+		// A terminal outbox decision, unlike an RPC timeout, retires a pending
+		// proof. A lost reply may instead have completed the original command.
+		if h.signer == nil {
+			return true, errors.New("managedkeys: signer unavailable for proof reconciliation")
+		}
+		rollback := signing.ManagedKeyProofRollback(isolatedManagedKeyCommand(message, command))
+		result, err := h.signer.ManageKey(ctx, rollback)
+		if err != nil {
+			return true, err
+		}
+		if result.State == "active" {
+			if _, err := h.completeDelivery(ctx, message, command, result); err != nil {
+				return true, err
+			}
+			// Let the usual completed-row path acknowledge the recovered result,
+			// instead of dead-lettering a command that already succeeded.
+			return true, orchestrator.DeferDelivery(errors.New("managedkeys: recovered completed proof"))
+		}
+		deletionPending = result.State == managedkeystate.DeletionPending
+		if (!deletionPending && result.State != "cancelled") || len(result.PublicDER) != 0 || result.KeyID != rollback.KeyID || result.Provider != rollback.Provider || result.Algorithm != rollback.Algorithm {
+			return true, errors.New("managedkeys: unexpected proof reconciliation result")
+		}
+	}
+	payload, err := managedKeyTerminalFailurePayload(command, deletionPending, cause)
 	if err != nil {
 		return true, err
 	}
@@ -569,14 +598,22 @@ func (h *durableOutboxHandler) DeliverLicensedTerminalFailure(ctx context.Contex
 	return true, projections.New(h.store).Apply(ctx, event)
 }
 
-func managedKeyTerminalFailurePayload(command projections.ManagedKeyCommand) ([]byte, error) {
+func managedKeyTerminalFailurePayload(command projections.ManagedKeyCommand, deletionPending bool, cause error) ([]byte, error) {
+	reason := "isolated signer operation exhausted its retry budget"
+	if (command.Action == "generate" || command.Action == "rotate") && signing.IsManagedKeyTenantLimit(cause) {
+		reason = managedkeystate.SignerCapacityFailure
+	}
+	if deletionPending {
+		reason = "proof failed and provider deletion is pending. The key still counts toward the tenant limit"
+	}
 	return json.Marshal(projections.ManagedKeyCommandFailed{
-		OperationID:    command.OperationID,
-		RequestBinding: command.RequestBinding,
-		Provider:       command.Provider,
-		Action:         command.Action,
-		KeyID:          command.KeyID,
-		Error:          "isolated signer operation exhausted its retry budget",
+		OperationID:     command.OperationID,
+		RequestBinding:  command.RequestBinding,
+		Provider:        command.Provider,
+		Action:          command.Action,
+		KeyID:           command.KeyID,
+		Error:           reason,
+		DeletionPending: deletionPending,
 	})
 }
 
@@ -598,7 +635,7 @@ func (h *durableOutboxHandler) DeliverLicensed(ctx context.Context, message orch
 		switch strings.TrimPrefix(command.Action, "managedkey:") {
 		case "generate", "rotate":
 			// Retryable: the command stays queued and runs if the license is renewed.
-			return true, errors.New("managedkeys: BYOK license is read-only; generate and rotate are paused")
+			return true, orchestrator.DeferDelivery(errors.New("managedkeys: BYOK license is read-only; generate and rotate are paused"))
 		}
 	}
 	stored, err := h.operation(ctx, message.TenantID, command.OperationID)
@@ -624,13 +661,9 @@ func (h *durableOutboxHandler) DeliverLicensed(ctx context.Context, message orch
 	if h.signer == nil {
 		return true, errors.New("managedkeys: isolated signer managed-key RPC is unavailable")
 	}
-	signerCommand := signing.ManagedKeyCommand{
-		TenantID: message.TenantID, Provider: command.Provider, OperationID: command.OperationID,
-		Action: signing.ManagedKeyAction(command.Action), KeyID: command.KeyID,
-		Algorithm: crypto.Algorithm(command.Algorithm),
-	}
+	signerCommand := isolatedManagedKeyCommand(message, command)
 	result, err := h.signer.ManageKey(ctx, signerCommand)
-	if status.Code(err) == codes.DeadlineExceeded && ctx.Err() == nil {
+	if status.Code(err) == codes.DeadlineExceeded && ctx.Err() == nil && !azureProofCommand(command) {
 		// A per-call deadline does not tell us whether the provider acted.
 		// The isolated signer journals this exact operation ID before invoking
 		// its provider and reconciles a replay; never mint a fresh command.
@@ -643,9 +676,31 @@ func (h *durableOutboxHandler) DeliverLicensed(ctx context.Context, message orch
 		}
 		result, err = h.signer.ManageKey(ctx, signerCommand)
 	}
+	if until, paused := signing.ManagedKeyProofResumeAt(err); paused {
+		if status.Code(err) == codes.ResourceExhausted {
+			return true, orchestrator.DeferDeliveryUntil(err, until)
+		}
+		return true, orchestrator.RetryNoSoonerThan(err, time.Until(until))
+	}
 	if err != nil {
 		return true, err
 	}
+	return h.completeDelivery(ctx, message, command, result)
+}
+
+func azureProofCommand(command projections.ManagedKeyCommand) bool {
+	return normalizeProvider(command.Provider) == "azure-key-vault" && (command.Action == "generate" || command.Action == "rotate")
+}
+
+func isolatedManagedKeyCommand(message orchestrator.Message, command projections.ManagedKeyCommand) signing.ManagedKeyCommand {
+	return signing.ManagedKeyCommand{
+		TenantID: message.TenantID, Provider: command.Provider, OperationID: command.OperationID,
+		Action: signing.ManagedKeyAction(command.Action), KeyID: command.KeyID,
+		Algorithm: crypto.Algorithm(command.Algorithm),
+	}
+}
+
+func (h *durableOutboxHandler) completeDelivery(ctx context.Context, message orchestrator.Message, command projections.ManagedKeyCommand, result signing.ManagedKeyResult) (bool, error) {
 	if result.Provider != command.Provider || result.KeyID == "" || result.Algorithm != crypto.Algorithm(command.Algorithm) || len(result.PublicDER) == 0 {
 		return true, errors.New("managedkeys: signer returned a result that does not match the durable command")
 	}

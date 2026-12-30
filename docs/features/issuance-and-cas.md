@@ -1675,7 +1675,7 @@ the control plane exposes:
   (`extractable: false`; no private material returned). One tenant may hold a
   limited number of keys under each provider (4 on `tpm2`, 16 on `yubihsm2`, 32 on
   `pkcs11`, 100 on a cloud provider, or `managed_keys.tenant_key_limits`); at the
-  limit the request answers `409` until a key is zeroized;
+  limit the request answers `409` until capacity is available;
 - `GET /api/v1/managed-keys` — read the tenant's event-projected key inventory with
   bounded cursor pagination, including keys from providers used before a deployment
   configuration change. A cloud KMS key (AWS KMS, Azure Key Vault/Managed HSM, GCP
@@ -1710,7 +1710,13 @@ the control plane exposes:
   remain searchable by their operation ID;
 - `POST /api/v1/managed-keys/approvals` — record a distinct custodian's approval for
   an opaque key handle and `rotate`/`revoke`/`zeroize`;
-- `POST /api/v1/managed-keys/rotate` — mint a successor key;
+- `POST /api/v1/managed-keys/rotate` — mint a successor key. Each provider
+  retains the original, so leave one slot free. A `409` at the tenant limit
+  leaves the approval unused and the original key unchanged. After freeing
+  capacity, retry with the same idempotency key while the approval is valid.
+  A failed Azure proof can leave a cloud key awaiting deletion. Check the
+  operation's `managed_key.command.failed` audit event for `deletion_pending`.
+  The slot stays occupied even though the unconfirmed key cannot sign.
 - `POST /api/v1/managed-keys/revoke` — disable the current key at the provider;
 - `POST /api/v1/managed-keys/zeroize` — destroy a local device key, or request
   provider-side deletion for a cloud key. Cloud KMS responses and inventory read

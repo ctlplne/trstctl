@@ -17,6 +17,7 @@ import (
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/managedkeystate"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/server"
@@ -235,7 +236,7 @@ func TestManagedKeyDestructiveResultCannotSubstituteAnotherKey(t *testing.T) {
 
 func TestManagedKeyTerminalFailureCarriesRequestBinding(t *testing.T) {
 	command, _, _ := testDurableManagedKeyCommand()
-	payload, err := managedKeyTerminalFailurePayload(command)
+	payload, err := managedKeyTerminalFailurePayload(command, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,6 +248,49 @@ func TestManagedKeyTerminalFailureCarriesRequestBinding(t *testing.T) {
 		failure.Provider != command.Provider || failure.Action != command.Action ||
 		failure.KeyID != command.KeyID || failure.Error == "" {
 		t.Fatalf("terminal failure lost durable identity: %+v", failure)
+	}
+}
+
+func TestManagedKeyTerminalFailureReportsPendingDeletionOnlyWhenRetained(t *testing.T) {
+	command, _, _ := testDurableManagedKeyCommand()
+	command.Provider = "azure-key-vault"
+	command.Action = "rotate"
+	for _, retained := range []bool{false, true} {
+		body, err := managedKeyTerminalFailurePayload(command, retained, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var failure projections.ManagedKeyCommandFailed
+		if err := json.Unmarshal(body, &failure); err != nil {
+			t.Fatal(err)
+		}
+		if failure.DeletionPending != retained || failure.KeyID != command.KeyID || strings.Contains(failure.Error, "still counts") != retained {
+			t.Fatalf("retained=%t, wrong terminal state: %+v", retained, failure)
+		}
+	}
+}
+
+func TestManagedKeyTerminalCapacityReasonDoesNotCopyProviderText(t *testing.T) {
+	command, _, _ := testDurableManagedKeyCommand()
+	command.Action = "rotate"
+	for _, cause := range []error{
+		status.Error(codes.ResourceExhausted, "provider text"),
+		status.Error(codes.ResourceExhausted, "managed-key proof deferred until "+time.Now().UTC().Format(time.RFC3339Nano)),
+		status.Error(codes.Unavailable, "provider text"),
+	} {
+		body, err := managedKeyTerminalFailurePayload(command, false, cause)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(body), "provider text") || strings.Contains(string(body), "tenant_key_limits") {
+			t.Fatal("untrusted error copied or reported as signer quota")
+		}
+	}
+	svc := durableService{loadOperation: func(context.Context, string, string) (store.ManagedKeyOperation, error) {
+		return store.ManagedKeyOperation{Status: "failed", LastError: managedkeystate.SignerCapacityFailure}, nil
+	}}
+	if _, err := svc.wait(context.Background(), "tenant", command.OperationID); !errors.Is(err, api.ErrManagedKeyLimitReached) {
+		t.Fatalf("capacity replay lost its reason: %v", err)
 	}
 }
 

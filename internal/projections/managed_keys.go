@@ -68,6 +68,9 @@ type ManagedKeyCommandFailed struct {
 	Action         string `json:"action,omitempty"`
 	KeyID          string `json:"key_id,omitempty"`
 	Error          string `json:"error"`
+	// An allocating command can fail while its unexposed key still
+	// consumes cloud capacity. Absent on older v2 events.
+	DeletionPending bool `json:"deletion_pending,omitempty"`
 }
 
 type managedKeyCommandFailedV1 struct {
@@ -278,9 +281,14 @@ func (p *Projector) applyManagedKeyTx(ctx context.Context, tx pgx.Tx, event even
 			(payload.Provider == "" || payload.Action == "" || (payload.Action != "generate" && payload.KeyID == "")) {
 			return true, fmt.Errorf("projections: %s v2 payload lacks exact key identity", event.Type)
 		}
+		if payload.DeletionPending && (schemaVersionOf(event) != ManagedKeyFailureEventSchemaVersion ||
+			(payload.Action != "generate" && payload.Action != "rotate") ||
+			managedkeystate.ZeroizeOutcome(payload.Provider) != managedkeystate.DeletionPending) {
+			return true, fmt.Errorf("projections: %s invalid pending provider deletion", event.Type)
+		}
 		return true, p.store.ApplyManagedKeyFailedTx(ctx, tx, event.TenantID,
 			payload.OperationID, payload.RequestBinding, payload.Provider, payload.Action, payload.KeyID,
-			payload.Error, event.Time)
+			payload.Error, payload.DeletionPending, event.Time)
 	default:
 		return false, nil
 	}

@@ -46,6 +46,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"time"
 
 	"trstctl.com/trstctl/internal/cloudanswer"
@@ -80,12 +81,25 @@ const (
 	MaxErrorBytes = 4096
 )
 
-// StatusError is a normalized non-2xx response. It deliberately retains only the
-// status code. Upstream error bodies are attacker-controlled and can echo submitted
+// Keep only the parsed date, never the original response header.
+func retryAfter(raw string) time.Time {
+	if raw == "" {
+		return time.Time{}
+	}
+	if seconds, err := strconv.ParseUint(raw, 10, 31); err == nil {
+		return time.Now().Add(time.Duration(seconds) * time.Second)
+	}
+	until, _ := http.ParseTime(raw)
+	return until
+}
+
+// StatusError is a normalized non-2xx response. It exposes the status code,
+// a sanitized reason and a parsed Retry-After time. Upstream error bodies are attacker-controlled and can echo submitted
 // credentials, so JSON keeps them in a bounded []byte, optionally classifies them,
 // and wipes them before returning (AN-8). Callers may wrap this error with provider
 // context or translate it into a package-local status error.
 type StatusError struct {
+	RetryAfter time.Time
 	StatusCode int
 	// Reason is the named reason the provider gave, cleaned and bounded.
 	Reason string
@@ -176,7 +190,7 @@ func Bytes(doer Doer, req *http.Request, opts ...Option) ([]byte, error) {
 				return nil, mapped
 			}
 		}
-		return nil, &StatusError{StatusCode: resp.StatusCode,
+		return nil, &StatusError{StatusCode: resp.StatusCode, RetryAfter: retryAfter(resp.Header.Get("Retry-After")),
 			Reason: cloudanswer.Reason(resp.StatusCode, resp.Header, msg, []byte(req.Header.Get("Authorization")))}
 	}
 	raw, err := secret.ReadBounded(resp.Body, MaxBodyBytes+1)

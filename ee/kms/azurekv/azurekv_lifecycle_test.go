@@ -5,7 +5,6 @@ package azurekv
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -255,10 +254,7 @@ func (d *lifecycleDoer) create(req *http.Request, body []byte) *http.Response {
 	d.keys[name+"/"+version] = key
 	d.keys[name] = key
 	d.mu.Unlock()
-	return jsonResponse(req, http.StatusOK, map[string]any{
-		"key": map[string]string{"kid": "https://trstctl-test.managedhsm.azure.net/keys/" + name + "/" + version},
-		"der": base64.StdEncoding.EncodeToString(signer.Public().DER),
-	})
+	return key.response(req)
 }
 
 func (d *lifecycleDoer) get(req *http.Request) *http.Response {
@@ -269,12 +265,22 @@ func (d *lifecycleDoer) get(req *http.Request) *http.Response {
 	if key == nil || key.deleted {
 		return jsonResponse(req, http.StatusNotFound, map[string]any{"error": map[string]string{"code": "KeyNotFound"}})
 	}
+	return key.response(req)
+}
+
+func (key *lifecycleKey) response(req *http.Request) *http.Response {
+	jwk, err := crypto.PublicJWK(key.signer.Public(), "")
+	if err != nil {
+		return jsonResponse(req, http.StatusInternalServerError, map[string]any{"error": map[string]string{"code": "InternalError"}})
+	}
 	return jsonResponse(req, http.StatusOK, map[string]any{
 		"key": map[string]any{
 			"kid":     "https://trstctl-test.managedhsm.azure.net/keys/" + key.name + "/" + key.version,
+			"kty":     "RSA-HSM",
+			"n":       jwk.N,
+			"e":       jwk.E,
 			"key_ops": []string{"sign"},
 		},
-		"der":        base64.StdEncoding.EncodeToString(key.signer.Public().DER),
 		"tags":       key.tags,
 		"attributes": map[string]any{"enabled": !key.disabled, "created": key.created.Unix()},
 	})

@@ -180,6 +180,12 @@ func TestManagedKeyCloudDeletionReplaysLegacyAndCurrentApprovalEvents(t *testing
 			if err != nil || key.State != tc.resultState {
 				t.Fatalf("%s projected state = %q, err=%v, want %q", tc.name, key.State, err, tc.resultState)
 			}
+			err = s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
+				return s.ReserveManagedKeySlotTx(ctx, tx, tenantA, command.Provider, 1, time.Now())
+			})
+			if !errors.Is(err, store.ErrManagedKeyLimitReached) {
+				t.Fatalf("cloud deletion released unconfirmed slot: %v", err)
+			}
 		})
 	}
 }

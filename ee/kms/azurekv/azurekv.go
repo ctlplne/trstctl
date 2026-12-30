@@ -199,7 +199,7 @@ func (b *Backend) GenerateKeyContext(ctx context.Context, alg crypto.Algorithm) 
 	if err != nil {
 		return nil, err
 	}
-	pub, err := b.publicKey(ctx, keyName, version, alg, created)
+	pub, err := b.publicKey(ctx, keyName, version, alg, created, "")
 	if err != nil {
 		return nil, err
 	}
@@ -224,7 +224,7 @@ func (b *Backend) SignerForKey(ctx context.Context, name, version string) (crypt
 	if err != nil {
 		return nil, err
 	}
-	pub, err := b.publicKey(ctx, resolvedName, resolvedVersion, "", resource)
+	pub, err := b.publicKey(ctx, resolvedName, resolvedVersion, "", resource, "")
 	if err != nil {
 		return nil, err
 	}
@@ -254,8 +254,23 @@ type keyJWK struct {
 
 // publicKey resolves the real JWK (or the compatibility DER field). If a create
 // response omitted public material, it fetches the key resource once.
-func (b *Backend) publicKey(ctx context.Context, name, version string, expected crypto.Algorithm, resource keyResponse) (crypto.PublicKey, error) {
-	if resource.DER == "" && resource.Key.Kty == "" {
+func (b *Backend) publicKey(ctx context.Context, name, version string, expected crypto.Algorithm, resource keyResponse, tenant string) (crypto.PublicKey, error) {
+	// Azure may omit tags. An explicit conflict on the original response
+	// or the exact-version readback must stop the first custody challenge.
+	checkTenant := func(r keyResponse) error {
+		if tag, present := r.Tags[tenantTagKey]; tenant != "" && present && tag != tenant {
+			return fmt.Errorf("azure-key-vault: key response carries a conflicting tenant tag")
+		}
+		return nil
+	}
+	if err := checkTenant(resource); err != nil {
+		return crypto.PublicKey{}, err
+	}
+	managed, err := b.managedHSM()
+	if err != nil {
+		return crypto.PublicKey{}, err
+	}
+	if resource.Key.Kty == "" && (managed || resource.DER == "") {
 		// Do not retain the create response's ID if the GET omits its own.
 		resource = keyResponse{}
 		if err := b.call(ctx, http.MethodGet, keyPath(name, version), nil, &resource); err != nil {
@@ -264,8 +279,20 @@ func (b *Backend) publicKey(ctx context.Context, name, version string, expected 
 		if _, _, err := b.keyIdentity(resource.Key.Kid, name, version); err != nil {
 			return crypto.PublicKey{}, err
 		}
+		if err := checkTenant(resource); err != nil {
+			return crypto.PublicKey{}, err
+		}
 	}
-	if resource.DER != "" {
+	// A signature proves possession, not where a key is stored. Require
+	// Azure's protected key type on a Managed HSM and use that same JWK
+	// for the public key. A compatibility DER field cannot establish this.
+	if managed {
+		switch strings.ToUpper(resource.Key.Kty) {
+		case "RSA-HSM", "EC-HSM":
+		default:
+			return crypto.PublicKey{}, fmt.Errorf("azure-key-vault: Managed HSM requires an RSA-HSM or EC-HSM public key")
+		}
+	} else if resource.DER != "" {
 		der, err := base64.StdEncoding.DecodeString(resource.DER)
 		if err != nil {
 			return crypto.PublicKey{}, fmt.Errorf("azure-key-vault: decode compatibility public key: %w", err)
@@ -520,13 +547,21 @@ func hashOf(opts crypto.SignOptions) crypto.Hash {
 
 // The configured vault identifies the protection model even when an
 // endpoint override routes traffic through a private gateway.
-func (b *Backend) createBody(alg crypto.Algorithm) ([]byte, error) {
+func (b *Backend) managedHSM() (bool, error) {
 	vault, err := url.Parse(b.vaultURL)
 	if err != nil {
-		return nil, fmt.Errorf("azure-key-vault: invalid vault URL")
+		return false, fmt.Errorf("azure-key-vault: invalid vault URL")
+	}
+	return strings.Contains(strings.ToLower(vault.Hostname()), ".managedhsm."), nil
+}
+
+func (b *Backend) createBody(alg crypto.Algorithm) ([]byte, error) {
+	managed, err := b.managedHSM()
+	if err != nil {
+		return nil, err
 	}
 	suffix := ""
-	if strings.Contains(strings.ToLower(vault.Hostname()), ".managedhsm.") {
+	if managed {
 		suffix = "-HSM"
 	}
 	switch alg {

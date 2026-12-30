@@ -6159,14 +6159,19 @@ provider. Without a setting the limit is 4 on `tpm2`, 16 on `yubihsm2`, 32 on
 per provider (`TRSTCTL_MANAGED_KEYS_TENANT_KEY_LIMITS=tpm2:2,pkcs11:64`), from 1 to
 100000.
 
-A key counts from the moment its generation is accepted until it is zeroized. A
-generation that failed still counts for an hour, so repeated failed attempts cannot
-empty a device either. At the limit `POST /api/v1/managed-keys` answers
-`409`; zeroize a key the tenant no longer needs, or raise the limit. The isolated
-signer applies the same limit from its own journal before it asks the device for a
-key, so a control plane that skipped the check still cannot fill the device for one
-tenant. An external signer's `--managed-keys-config` carries the same
-`tenant_key_limits`.
+A new key counts from the moment its generation is accepted. Rotation needs
+one free slot because the provider retains the old key and creates a successor.
+Superseded and revoked keys still count. Failed generations and rotations normally count
+for one hour to slow repeated allocations. A queued request or an unconfirmed
+provider deletion still holds its slot after that hour. In particular, accepting
+an Azure deletion does not prove that Azure destroyed the key.
+
+At the limit, both `POST /api/v1/managed-keys` and an approved
+`POST /api/v1/managed-keys/rotate` return `409`. The approval remains unused.
+A confirmed local zeroization frees a slot. To increase capacity, raise the limit
+on both the control plane and signer and restart them. An external signer's
+`--managed-keys-config` carries the same `tenant_key_limits`. The isolated signer
+checks its own journal before asking a device to allocate a key.
 
 The providers are read at startup; adding or removing one needs a restart of the
 control plane and the signer. A key under a provider the deployment no longer runs
@@ -6276,18 +6281,62 @@ requests returning the corresponding hardware key type. The signer checks that e
 marking it active.
 For P-256, P-384 and P-521 it uses SHA-256, SHA-384 and SHA-512 respectively.
 
+For Managed HSM, the signer checks that the public key returned by Azure
+identifies itself as `RSA-HSM` or `EC-HSM`. If the response omits the type,
+the signer requests the exact key version once. If the protected type or
+public key is still missing, check the pool URL and whether the gateway
+passes the Azure key fields through. A matching type and a successful
+signature do not independently attest hardware custody.
+
 A managed Azure key ID includes the vault, key name and version. Changing
 `vault_url` leaves existing keys in their original vault. If a key stops
 working after a configuration change, check the original vault URL and
 the exact version before retrying. A proxy override belongs in `endpoint`.
 Disabling a key targets that version. Azure key deletion applies to all
 versions under its name. Soft-delete and purge protection can retain key
-material after deletion.
+material after deletion. Reserve operation-generated key names exclusively
+for trstctl. Prevent other writers from creating versions under those names.
+The signer checks the latest version and sends DELETE in separate requests.
+A version another writer adds between the check and DELETE could be lost.
 
 The signer verifies each managed signature against the public key recorded
 at creation. If an older completed operation contains an invalid signature,
 the signer reports `DataLoss`. Preserve the journal and investigate the
 key and request history before starting a new operation.
+
+When Azure creates a key, the signer reserves its name in the tenant's
+quota, then records its exact version and public key before asking it to
+sign a challenge. Rotation also needs a free slot for the successor. The
+previous key keeps working until the new key proves possession. A pending
+key cannot sign application requests. Keep the signer journal when restarting.
+Use the original operation ID to check progress. A new request can create a
+different key.
+
+For a throttled or interrupted challenge, the outbox retries the same
+operation after backoff. A provider retry hint can extend the pause up to
+15 minutes. If the retry budget expires, the worker asks the signer to
+retire only that pending key. The signer checks the latest version, tenant
+tag and public key before deleting the Azure name. A soft-deleted key
+still counts against the tenant limit in the API and signer.
+
+For a failed proof, check the `managed_key.command.failed` audit event for
+`deletion_pending`. Have the vault administrator match the operation, tenant,
+key name and version to the vault audit log, including the deleted-key
+inventory and any later purge record. Record independent confirmation of
+purge with the original operation ID. trstctl does not automatically reclaim
+this slot after purge. Preserve the journal and database. If more capacity
+is needed, review the impact on all tenants sharing that provider, raise
+`managed_keys.tenant_key_limits` on both services and restart them. This
+increases capacity and leaves the historical reservation intact.
+
+If the create reply was lost and the signer cannot establish a version,
+or the provider identity changed, automatic cleanup stops. Compare the
+original operation and tenant with the provider inventory. Restore access
+to the original vault, verify all versions and reconcile any untracked
+object with the vault administrator. A failed request alone does not prove
+that Azure deleted the key. Keep the original journal until the signer
+can confirm the outcome. Upgrade the signer and control plane together.
+An older signer cannot reconcile a pending proof.
 
 Example Azure Managed HSM configuration
 

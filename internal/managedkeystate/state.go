@@ -7,6 +7,10 @@ package managedkeystate
 
 import "strings"
 
+// SignerCapacityFailure is the closed, durable failure reason for a
+// reached signer refusing a local tenant limit. Never store provider text.
+const SignerCapacityFailure = "The signer reached this tenant's key limit. Check managed_keys.tenant_key_limits on the signer and control plane before requesting another key."
+
 const DeletionPending = "deletion_pending"
 
 // ZeroizeOutcome is deliberately conservative. Only the shipped local device

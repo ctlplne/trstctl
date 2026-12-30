@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"trstctl.com/trstctl/internal/managedkeystate"
 )
 
 type ManagedKeyOperation struct {
@@ -277,18 +279,19 @@ func (s *Store) upsertManagedKeyTx(ctx context.Context, tx pgx.Tx, key ManagedKe
 	return err
 }
 
-func (s *Store) ApplyManagedKeyFailedTx(ctx context.Context, tx pgx.Tx, tenantID, operationID, requestBinding, provider, action, keyID, failure string, failedAt time.Time) error {
+func (s *Store) ApplyManagedKeyFailedTx(ctx context.Context, tx pgx.Tx, tenantID, operationID, requestBinding, provider, action, keyID, failure string, deletionPending bool, failedAt time.Time) error {
 	if tenantID == "" || operationID == "" || requestBinding == "" || failure == "" {
 		return fmt.Errorf("store: managed-key failure is incomplete")
 	}
 	tag, err := tx.Exec(ctx,
 		`UPDATE managed_key_operations
 		    SET status = CASE WHEN status = 'completed' THEN status ELSE 'failed' END,
-		        last_error = CASE WHEN status = 'completed' THEN last_error ELSE $7 END,
+		        last_error = CASE WHEN status = 'completed' OR result_state = 'deletion_pending' THEN last_error ELSE $7 END,
+		        result_state = CASE WHEN status <> 'completed' AND $9 THEN 'deletion_pending' ELSE result_state END,
 		        updated_at = GREATEST(updated_at, $8)
 		  WHERE tenant_id = $1 AND operation_id = $2 AND request_binding = $3
 		    AND ($4 = '' OR (provider = $4 AND action = $5 AND key_id = $6))`,
-		tenantID, operationID, requestBinding, provider, action, keyID, failure, failedAt)
+		tenantID, operationID, requestBinding, provider, action, keyID, failure, failedAt, deletionPending)
 	if err != nil {
 		return err
 	}
@@ -436,12 +439,11 @@ func sameManagedKeyApprovalEvidence(left, right []string) bool {
 // past its share of a provider's key space.
 var ErrManagedKeyLimitReached = errors.New("store: the tenant holds as many managed keys under this provider as it is allowed")
 
-// ReserveManagedKeySlotTx admits one more generation for the tenant under
-// provider, or refuses it. It counts every key that still occupies the
-// provider (any state but zeroized), every generation still queued, and every
-// generation that failed in the last hour: a failed generation may have left a
-// key behind, and counting it for a while stops a failing loop from filling
-// the provider. The count and the caller's insert share one transaction and one
+// ReserveManagedKeySlotTx admits a new key or rotation successor only if
+// there is room. An allocated key, a pending operation or a failed proof
+// awaiting provider deletion holds its slot. Other failures count for an
+// hour to stop a failing loop from filling the provider.
+// The count and the caller's insert share one transaction and one
 // tenant/provider lock, so concurrent requests cannot pass the limit together.
 // tenant_id is explicit even though RLS is the floor (AN-1).
 func (s *Store) ReserveManagedKeySlotTx(ctx context.Context, tx pgx.Tx, tenantID, provider string, limit int, now time.Time) error {
@@ -456,11 +458,12 @@ func (s *Store) ReserveManagedKeySlotTx(ctx context.Context, tx pgx.Tx, tenantID
 	var held int
 	if err := tx.QueryRow(ctx,
 		`SELECT (SELECT count(*) FROM managed_keys
-		          WHERE tenant_id = $1 AND provider = $2 AND state <> 'zeroized')
+		          WHERE tenant_id = $1 AND provider = $2 AND (state <> 'zeroized' OR $4))
 		      + (SELECT count(*) FROM managed_key_operations
-		          WHERE tenant_id = $1 AND provider = $2 AND action = 'generate'
-		            AND (status = 'queued' OR (status = 'failed' AND updated_at > $3)))`,
-		tenantID, provider, now.Add(-time.Hour)).Scan(&held); err != nil {
+		          WHERE tenant_id = $1 AND provider = $2 AND action IN ('generate', 'rotate')
+		            AND (status = 'queued' OR (status = 'failed'
+		                 AND (result_state = 'deletion_pending' OR updated_at > $3))))`,
+		tenantID, provider, now.Add(-time.Hour), managedkeystate.HoldsProviderCapacity(managedkeystate.PublicState(provider, "zeroized"))).Scan(&held); err != nil {
 		return err
 	}
 	if held >= limit {
