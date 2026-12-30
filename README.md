@@ -13,6 +13,8 @@ the keys to your infrastructure,
 discover, issue, deploy, rotate, revoke, and retire X.509 certificates, SSH certs, secrets,<br>
 API keys, and SPIFFE workload identities. No per-certificate or ephemeral-identity billing; you host it all.</p>
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-ctlplne-trstctl-9e62fa3d/badge.svg)](https://www.tensorblock.co/mcp/servers/github-ctlplne-trstctl-9e62fa3d)
+
 <p align="center">
 <a href="https://github.com/ctlplne/trstctl/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/ctlplne/trstctl/actions/workflows/ci.yml/badge.svg"></a>
 <a href="https://github.com/ctlplne/trstctl/tags"><img alt="tag" src="https://img.shields.io/github/v/tag/ctlplne/trstctl?label=tag&sort=semver"></a>
