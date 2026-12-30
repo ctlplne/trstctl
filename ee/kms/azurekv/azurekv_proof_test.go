@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -24,14 +25,17 @@ import (
 	signerpb "trstctl.com/trstctl/internal/signing/proto"
 )
 
-// Exercise the real isolated signer runtime and the native Azure REST
-// backend with a software key and an injected, network-free transport.
+// Exercise the signer runtime in this test process with the native Azure
+// REST backend, a software key, and a network-free transport.
 func TestAzureCustodyProofResumesPinnedVersion(t *testing.T) {
 	const host = "demo.vault.azure.net"
 	const wire = signerpb.Algorithm_ALGORITHM_ECDSA_P256
-	for _, failure := range []string{"429", "503", "timeout", "cancel", "response-lost", "denied", "wrong-signature", "changed-owner", "changed-version", "create-other-tenant", "create-readback-other-tenant", "create-readback-no-tags", "create-no-tags", "create-matching-tag"} {
-		t.Run(failure, func(t *testing.T) {
-			t.Parallel()
+	// Each case has its own clock. Journal writes still reach disk, but
+	// a busy runner cannot spend the 500 ms deadline before the sign request.
+	// Only the timeout case waits for that deadline inside the first sign call.
+	exercise := func(t *testing.T, failure string) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
 			const version = "2dc686886cb748efb643d5929b7a71a4"
 			key, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
 			if err != nil {
@@ -44,6 +48,7 @@ func TestAzureCustodyProofResumesPinnedVersion(t *testing.T) {
 			}
 			var name, kid string
 			var cancel context.CancelFunc
+			var firstDeadline time.Time
 			var pinnedReads, requests int
 			var owner = "tenant-a"
 			var responseID string
@@ -105,14 +110,23 @@ func TestAzureCustodyProofResumesPinnedVersion(t *testing.T) {
 				case req.Method == "POST" && len(parts) == 4 && parts[1] == name && parts[2] == version && parts[3] == "sign":
 					signs++
 					if signs == 1 {
+						if deadline, ok := req.Context().Deadline(); !ok || !deadline.Equal(firstDeadline) || req.Context().Err() != nil {
+							t.Fatal("the first proof did not receive the live request deadline")
+						}
 						switch failure {
 						case "create-other-tenant", "create-readback-other-tenant", "create-readback-no-tags", "create-no-tags", "create-matching-tag":
 							// The provider is ready to sign immediately.
 						case "timeout":
 							<-req.Context().Done()
+							if req.Context().Err() != context.DeadlineExceeded || !time.Now().Equal(firstDeadline) {
+								t.Fatal("the first proof was not interrupted at its deadline")
+							}
 							return nil, req.Context().Err()
 						case "cancel":
 							cancel()
+							if req.Context().Err() != context.Canceled {
+								t.Fatal("cancellation did not interrupt the first proof")
+							}
 							return nil, req.Context().Err()
 						case "response-lost":
 							return nil, io.ErrUnexpectedEOF
@@ -178,6 +192,7 @@ func TestAzureCustodyProofResumesPinnedVersion(t *testing.T) {
 			ctx := context.Background()
 			initial, stop := context.WithTimeout(ctx, 500*time.Millisecond)
 			cancel = stop
+			firstDeadline, _ = initial.Deadline()
 			defer stop()
 			before := time.Now()
 			first, err := server.ManageKey(initial, cmd)
@@ -283,6 +298,9 @@ func TestAzureCustodyProofResumesPinnedVersion(t *testing.T) {
 				t.Fatal("wrong side effects")
 			}
 		})
+	}
+	for _, failure := range []string{"429", "503", "timeout", "cancel", "response-lost", "denied", "wrong-signature", "changed-owner", "changed-version", "create-other-tenant", "create-readback-other-tenant", "create-readback-no-tags", "create-no-tags", "create-matching-tag"} {
+		t.Run(failure, func(t *testing.T) { exercise(t, failure) })
 	}
 }
 
