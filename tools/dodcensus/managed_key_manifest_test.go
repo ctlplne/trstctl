@@ -561,6 +561,14 @@ class FakeKey:
         self.public_pem = Path(tempfile.mkdtemp()) / "public.pem"
         self.public_pem.write_text("PUBLIC")
 
+    def azure_bundle(self):
+        # Metadata-only fake. Native public-key conversion is exercised separately.
+        return {"key": {"kid": "https://dod.managedhsm.azure.net/keys/" + self.key_id + "/v1",
+                        "kty": "RSA-HSM", "n": module.b64url(self.public_der), "e": "AQAB",
+                        "key_ops": ["sign", "verify"]},
+                "tags": self.tags,
+                "attributes": {"enabled": self.state == "active", "created": self.created_at}}
+
 def handler(entry_id):
     state = module.State(entry_id, Path(tempfile.mkdtemp()))
     instance = object.__new__(module.handler_for(state))
