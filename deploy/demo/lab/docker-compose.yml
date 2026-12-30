@@ -30,6 +30,8 @@ services:
     environment:
       TRSTCTL_FIPS: ${TRSTCTL_LAB_FIPS_REQUIRED:-0}
       TRSTCTL_CONFIG_FILE: /etc/trstctl/partner-lab.json
+      # Check the challenge TXT at the same DNS server that Pebble asks.
+      TRSTCTL_PROTOCOLS_ACME_VALIDATION_RESOLVER: "pebble-challtestsrv:8053"
       TRSTCTL_AGENT_CHANNEL_CLAIMABLE_JOB_KINDS: "discovery.run,endpoint.verify,endpoint.renew,connector.test,connector.deploy,connector.rollback"
       TRSTCTL_CONNECTORS_ENABLED: "apache,nginx,haproxy,caddy,traefik,postgresql"
     ports: !override

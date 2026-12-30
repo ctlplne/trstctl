@@ -178,6 +178,10 @@ fi
 
 $compose up -d --no-deps demo-oidc || exit $?
 $compose up -d --no-deps $recreate_license_services localstack-loopback oidc-loopback pebble-loopback dns-webhook-loopback alert-sink mailpit || exit $?
+# --no-deps skips the sign-in helper. Run it alongside the seed. It waits
+# for the seed to create the organization, then signs in for owner attestation.
+# On a retained project it keeps the existing key.
+$compose up -d --no-deps demo-person || exit $?
 $compose run --rm --no-deps demo-seed || exit $?
 if [ -n "$previous_pebble_root" ]; then
   $compose run --rm --no-deps --volume "$previous_pebble_root:/lab-previous-root.crt:ro" lab-bootstrap || exit $?

@@ -3,7 +3,7 @@ import { ensureDNSProvider } from "./dns-provider.mjs";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import tls from "node:tls";
-import { validateRetainedBinding } from "./retained-binding.mjs";
+import { ensureLabProfile, previewLabBinding, validateRetainedBinding } from "./retained-binding.mjs";
 import { dryRunResultMatches, matchingAlertReceipt, retainedListenerReceipt, verifiedDeliveryMatches } from "./delivery-selection.mjs";
 
 const server = process.env.TRSTCTL_LAB_SERVER ?? "https://trstctl:8443";
@@ -282,7 +282,7 @@ async function runNetworkDiscovery(source, phase, rollbacks) {
   };
 }
 
-async function runTargetJourney(target, owner, agentID) {
+async function runTargetJourney(target, owner, agentID, profile) {
   const before = await probeTarget(target, false);
 	const targetName = `Partner lab ${target.connector.toUpperCase()} listener ${runNonce}`;
 	const targetConfig = {
@@ -320,6 +320,7 @@ async function runTargetJourney(target, owner, agentID) {
       mode: "retained_binding_reverified",
       stages: ["discover", "understand", "configure", "observe", "verify", "automate"],
       issuer: { source: attributes.issuing_authority_source, id: attributes.issuing_authority_id },
+      profile_name: attributes.profile_name,
       identity_id: retained.id,
       target_id: existingTarget.id,
       target_name: existingTarget.name,
@@ -332,7 +333,7 @@ async function runTargetJourney(target, owner, agentID) {
       dry_run_status: dryRun.status,
     };
   }
-  const plan = {
+  const { plan, preview } = await previewLabBinding(api, profile, {
     owner_id: owner,
     identity_name: target.dns,
     target: {
@@ -341,11 +342,8 @@ async function runTargetJourney(target, owner, agentID) {
       enabled: true,
       config: targetConfig,
     },
-    issuer: { source: "external", id: "local-pebble" },
     reason: `partner lab ${target.connector} external-CA lifecycle`,
-  };
-  const preview = await api("POST", "/api/v1/lifecycle/endpoint-bindings/preview", plan);
-  if (!preview.ready || !preview.effect_free || !preview.request_fingerprint) throw new Error("endpoint-binding preview was not ready and effect-free");
+  });
   // Bind retained-lab idempotency to the exact reviewed plan. An identical
   // rerun returns the original identity and target; a deliberate plan change
   // gets a distinct key instead of colliding with stale request bytes.
@@ -353,6 +351,10 @@ async function runTargetJourney(target, owner, agentID) {
   const created = await api("POST", "/api/v1/lifecycle/endpoint-bindings", {
     ...plan, preview_fingerprint: preview.request_fingerprint,
   }, `partner-lab-binding-${target.connector}-${planKey}`);
+  if (created.preview_fingerprint !== preview.request_fingerprint || created.identity?.attributes?.profile_name !== profile.name ||
+      created.issuer?.source !== plan.issuer.source || created.issuer.id !== plan.issuer.id) {
+    throw new Error("Created binding does not match the reviewed plan, certificate rule and Pebble CA");
+  }
   const delivery = await waitForDelivery(created.identity.id, created.target.name, target.connector,
     `${target.connector} identity-bound delivery receipt`);
   const after = await waitFor(`${target.connector} external certificate deployment`, async () => {
@@ -370,6 +372,7 @@ async function runTargetJourney(target, owner, agentID) {
     status: "pass",
     stages: ["discover", "understand", "configure", "preview", "execute", "observe", "verify", "automate"],
     issuer: created.issuer,
+    profile_name: created.identity.attributes.profile_name,
     identity_id: created.identity.id,
     target_id: created.target.id,
     target_name: created.target.name,
@@ -447,13 +450,14 @@ async function runRenewAndRollbackJourney(deployed, target) {
 
 try {
   await ensureDNSProvider(api);
+  const profile = await ensureLabProfile(api);
   const owner = await ownerID();
   const agent = await waitForAgent();
   results.push({ id: "front-door-collector", class: "real_local", status: "pass", agent_id: agent.id, roles: agent.roles ?? ["host", "network"] });
   const discovery = await ensureNetworkDiscoverySource();
   results.push(await runNetworkDiscovery(discovery.source, "baseline"));
   for (const target of targets) {
-    try { results.push(await runTargetJourney(target, owner, agent.id)); }
+    try { results.push(await runTargetJourney(target, owner, agent.id, profile)); }
     catch (error) { results.push({ id: target.connector, class: "real_local", status: "fail", error: clean(error.message) }); }
   }
 	for (const target of targets) {
