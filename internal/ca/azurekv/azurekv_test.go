@@ -29,9 +29,8 @@ func azurekvCSR(t *testing.T, cn string) []byte {
 	return csr
 }
 
-// TestPluginIssuesEndToEnd is the acceptance: the Azure Key Vault plugin issues a
-// real certificate against a faithful Key Vault API double (create → operation →
-// get).
+// TestPluginIssuesEndToEnd checks the library's CSR-consuming certificate
+// gateway double. The configured issuer uses the Azure Keys signing path.
 func TestPluginIssuesEndToEnd(t *testing.T) {
 	api, err := azurekvfake.NewAPI()
 	if err != nil {
@@ -41,14 +40,18 @@ func TestPluginIssuesEndToEnd(t *testing.T) {
 	if p.Name() != "azure-key-vault" {
 		t.Errorf("Name = %q", p.Name())
 	}
+	csr := azurekvCSR(t, "svc.azurekv.test")
 	cert, err := p.Issue(context.Background(), ca.IssueRequest{
-		TenantID: "t1", CSR: azurekvCSR(t, "svc.azurekv.test"), DNSNames: []string{"svc.azurekv.test"}, TTL: 90 * 24 * time.Hour,
+		TenantID: "t1", CSR: csr, DNSNames: []string{"svc.azurekv.test"}, TTL: 90 * 24 * time.Hour,
 	})
 	if err != nil {
 		t.Fatalf("Issue: %v", err)
 	}
 	if len(cert.CertificatePEM) == 0 || cert.Serial == "" || cert.Issuer != "azure-key-vault" {
 		t.Fatalf("issued cert = %+v", cert)
+	}
+	if match, err := certinfo.LeafMatchesCSR(csr, cert.CertificatePEM); err != nil || !match {
+		t.Fatalf("gateway leaf must use the supplied key: %v", err)
 	}
 	info, err := certinfo.Inspect(cert.CertificatePEM)
 	if err != nil {

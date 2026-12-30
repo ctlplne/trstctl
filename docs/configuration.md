@@ -572,6 +572,16 @@ revocation and why, such as a relay that has never connected. The same
 relay approves (`certutil -resubmit`) or denies held requests after trstctl's own
 approval (N1); `adcs.request.decide` must be claimable for that.
 
+For an `azurekv` issuer, the requester keeps the leaf private key and sends a
+certificate signing request (CSR). trstctl builds the certificate and its
+isolated signer asks [Azure Keys to sign the digest](https://learn.microsoft.com/en-us/rest/api/keyvault/keys/sign/sign?view=rest-keyvault-keys-2025-07-01)
+with the managed CA key. The issuer capability is `requester_csr`.
+
+The separate [Key Vault Certificates workflow](https://learn.microsoft.com/en-us/azure/key-vault/certificates/create-certificate-signing-request)
+creates a CSR in the vault and merges a signed certificate. The library's
+legacy certificate gateway accepts a caller CSR through an extension.
+The configured issuer uses the Keys operation.
+
 The native Azure issuer signs with the tenant profile revision admitted for the
 request. The signed leaf carries the requested extended key usages within that
 profile, or the profile defaults when the caller requests none. An omitted TTL

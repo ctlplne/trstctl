@@ -62,6 +62,30 @@ func TestNativeAzureKeysCAAppliesBoundProfileAtSigning(t *testing.T) {
 	body["profile_name"] = "application"
 	delete(body, "ttl_seconds")
 	issued := issueExternalCAWithBody(t, h, authority, "native-profile", body)
+	// Compare the actual leaf against the request. The configured Azure key
+	// signs as the CA. A separate key belongs to the requesting workload.
+	csr, _ := pem.Decode([]byte(body["csr_pem"].(string)))
+	if csr == nil {
+		t.Fatal("missing test CSR")
+	}
+	matched, err := certinfo.LeafMatchesCSR(csr.Bytes, []byte(issued.CertificatePEM))
+	if err != nil || !matched {
+		t.Fatalf("native Azure leaf differs from the requester's public key: %v", err)
+	}
+	code, raw := doExternalCARequest(t, h, http.MethodGet, "/api/v1/issuers/capabilities", "", nil)
+	var capabilities api.IssuerCapabilityMatrix
+	if code != http.StatusOK || json.Unmarshal(raw, &capabilities) != nil {
+		t.Fatalf("read issuer capabilities: HTTP %d", code)
+	}
+	index := slices.IndexFunc(capabilities.Issuers, func(row api.IssuerCapability) bool { return row.Issuer == entry.Type })
+	if index < 0 {
+		t.Fatal("configured Azure issuer missing from the capability matrix")
+	}
+	row := capabilities.Issuers[index]
+	t.Logf("configured Azure leaf matched request CSR=%t, served key_handling=%s, revoke=%t", matched, row.KeyHandling, row.Revoke)
+	if row.KeyHandling != "requester_csr" || row.Validation != "internal" || !row.Issue || !row.Renew || row.Revoke || row.UnattendedDV {
+		t.Errorf("served Azure capabilities disagree with the CSR-based private CA")
+	}
 	info, err := certinfo.Inspect([]byte(issued.CertificatePEM))
 	if err != nil {
 		t.Fatal(err)

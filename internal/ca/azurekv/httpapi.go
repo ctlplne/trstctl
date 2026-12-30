@@ -23,14 +23,14 @@ import (
 
 const keyVaultAPIVersion = "7.4"
 
-// HTTPConfig configures the Azure Key Vault Certificates REST transport.
+// HTTPConfig configures the compatible certificate gateway transport.
 type HTTPConfig struct {
 	BearerToken []byte
 	HTTPClient  cloudhttp.Doer
 	Timeout     time.Duration
 }
 
-// HTTPAPI implements the Key Vault certificate create/pending/get wire calls.
+// HTTPAPI implements the certificate gateway create, poll and fetch calls.
 // The configured vault URL remains part of every API input so one client cannot
 // silently redirect an authority to a different vault.
 type HTTPAPI struct {

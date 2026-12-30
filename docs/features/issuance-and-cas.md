@@ -103,10 +103,10 @@ That single path wires the intended guarantees to receipts. Each issuance carrie
 [`Idempotency-Key`](../glossary.md). For an upstream CA, the request first commits one
 tenant-scoped `external-ca.issue` [outbox](../glossary.md) intent; only the normal
 bounded dispatcher calls the provider, waiting for its exact tenant/key result rather
-than draining unrelated tenants. Before calling a provider without a native request
-token, the worker durably claims that operation once; providers whose receiver
-enforces the supplied token (AWS PCA, Azure Key Vault, Google CAS) use the reconciled
-retry lane, while every unproven adapter stays at-most-once. A completed result
+than draining unrelated tenants. AWS Private CA and Google CAS enforce request
+tokens, so the worker can reconcile retries with those providers. For providers
+without a proven request token, including Azure Keys, the worker durably claims
+the operation once before calling the provider. A completed result
 replays byte-for-byte from the `certificate.recorded` projection, so a changed command
 gets 409 before provider I/O, and an interrupted tokenless submission is never
 resent — it stays explicitly indeterminate rather than guessing the CA did nothing.

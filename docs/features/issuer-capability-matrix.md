@@ -23,7 +23,7 @@ Before production, run the same scoped issuance with your configured account.
 | --- | --- | --- | --- | --- | --- | --- |
 | `adcs` | yes | yes | yes | no | no | requester_csr |
 | `awspca` | yes | yes | yes | yes | no | requester_csr |
-| `azurekv` | yes | yes | yes | no | no | authority_generated |
+| `azurekv` | yes | yes | yes | no | no | requester_csr |
 | `digicert` | yes | yes | yes | yes | yes | requester_csr |
 | `ejbca` | yes | yes | yes | yes | no | requester_csr |
 | `entrust` | yes | yes | yes | yes | no | requester_csr |
@@ -55,13 +55,13 @@ Before production, run the same scoped issuance with your configured account.
 
 ## azurekv
 
-**Backed by:** internal/server: TestDODExternalCAUniversalProductionAssembly; internal/ca: TestRevokeMatrixMatchesTheImplementations, TestUnattendedDVMatrixMatchesTheImplementations, TestExternalCAHTTPDefaultsBlockSSRF
+**Backed by:** internal/server: TestDODExternalCAUniversalProductionAssembly; internal/ca: TestRevokeMatrixMatchesTheImplementations, TestUnattendedDVMatrixMatchesTheImplementations, TestExternalCAHTTPDefaultsBlockSSRF, internal/server: TestNativeAzureKeysCAAppliesBoundProfileAtSigning
 
 **Protocol issuance proof:** the universal DoD test drives this driver through its high-fidelity authority-protocol substrate and independently verifies the returned chain. This does not replace a scoped test against your real vendor account.
 
-**Revocation:** Azure Key Vault certificates are disabled rather than revoked, and trstctl does not drive that. Use the Azure portal or CLI.
+**Revocation:** The Azure Keys signing API cannot revoke an issued leaf. Ask the CA operator to record the serial as revoked and publish its status through a CRL or OCSP.
 
-**Unattended domain validation:** Azure Key Vault issues from its own policy with no domain-validation challenge trstctl drives.
+**Unattended domain validation:** trstctl builds the leaf from the requester's CSR under the tenant profile. The managed CA key signs the digest in Azure. This private CA has no domain challenge.
 
 ## digicert
 

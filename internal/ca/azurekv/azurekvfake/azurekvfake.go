@@ -1,13 +1,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-// Package azurekvfake is a faithful in-process double of the Azure Key Vault
-// certificates API the plugin uses, enough to exercise the plugin end-to-end in a
-// Linux CI where the Azure SDK / AAD transport cannot run. It implements
-// azurekv.API with the service's semantics — CreateCertificate starts a
-// CertificateOperation (inProgress until completed), GetCertificateOperation is
-// polled, GetCertificate returns the issued leaf and chain, and an unknown vault
-// is rejected — and signs submitted CSRs with a local software authority via the
-// crypto boundary, so it holds no crypto/* itself.
+// Package azurekvfake models the library-only certificate gateway. Its local
+// software CA signs caller CSRs through the crypto boundary. The fake rejects
+// unknown vaults and supports create, poll and fetch without calling Azure.
 package azurekvfake
 
 import (

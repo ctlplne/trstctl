@@ -5,6 +5,7 @@ package azurekv
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
@@ -26,6 +27,14 @@ func TestHTTPAPIDrivesCertificateOperation(t *testing.T) {
 		var body string
 		switch req.Method + " " + req.URL.Path {
 		case "PUT /certificates/stable/create":
+			// The library's gateway accepts this caller CSR extension. Native
+			// Key Vault Certificates creates its own CSR for an unknown issuer.
+			var in struct {
+				CSR string `json:"csr"`
+			}
+			if err := json.NewDecoder(req.Body).Decode(&in); err != nil || in.CSR != "csr" {
+				t.Fatal("gateway request omitted the caller's CSR")
+			}
 			body = `{"status":"inProgress"}`
 		case "GET /certificates/stable/pending":
 			body = `{"status":"completed"}`

@@ -1,24 +1,13 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-// Package azurekv is the Azure Key Vault CA plugin (F4, sprint S4.14) — the last
-// of the cloud CAs — built from the CA-plugin template (internal/ca/catemplate):
-// it implements only the CA-specific Backend and the template contributes the
-// rest.
+// Package azurekv implements two distinct integrations. The configured
+// azurekv issuer uses NewKeysCA. It builds a leaf from a requester CSR
+// and asks the isolated signer to sign with the managed Azure CA key.
 //
-// Key Vault issues a certificate asynchronously: a create call on a named
-// certificate (with an x509 policy: subject and SANs) starts a CertificateOperation
-// whose status moves inProgress -> completed; the operation is polled, then the
-// certificate is fetched (its leaf is the base64-DER `cer`, followed by the
-// issuing chain). HTTPAPI supplies the Entra-bearer Key Vault REST transport; the
-// API seam also supports the in-process operation double in
-// internal/ca/azurekv/azurekvfake. Native Key Vault's "Unknown" issuer flow
-// generates its own CSR and requires an external issuer plus pending/merge, so a
-// caller-owned CSR works only through a compatible certificate gateway; this is
-// not a substitute for Azure remote-key signing.
-//
-// The package holds no crypto/* (AN-3) and custodies no signing key — Key Vault
-// does (it is key-custodial) — so AN-4 is not implicated; on the platform it runs
-// behind ca.IssuanceService for idempotency (AN-5) and the outbox (AN-6).
+// New is a library adapter for compatible certificate gateways. It sends
+// the caller's CSR in a gateway extension, polls the operation and fetches
+// the chain. Native Key Vault Certificates with an Unknown issuer creates
+// its own CSR and expects the signed result to be merged back into the vault.
 package azurekv
 
 import (
@@ -41,9 +30,8 @@ const (
 	StatusFailed     = "failed"
 )
 
-// CreateCertificateInput mirrors a Key Vault create-certificate request: a named
-// certificate with an x509 policy. Csr carries trstctl's CSR (supplied on the
-// Key Vault merge path).
+// CreateCertificateInput carries a named certificate policy and the
+// gateway's caller-supplied CSR extension.
 type CreateCertificateInput struct {
 	VaultBaseURL    string
 	CertificateName string
@@ -66,8 +54,7 @@ type Certificate struct {
 	Chain [][]byte
 }
 
-// API is the subset of Key Vault Certificates used by the plugin. HTTPAPI is the
-// production REST transport; tests may use an in-process double.
+// API is the certificate gateway contract used by New.
 type API interface {
 	CreateCertificate(ctx context.Context, in CreateCertificateInput) (CertificateOperation, error)
 	GetCertificateOperation(ctx context.Context, vaultBaseURL, certName string) (CertificateOperation, error)
@@ -107,8 +94,8 @@ func WithPollInterval(d time.Duration) Option {
 	}
 }
 
-// New builds the Azure Key Vault plugin over api. The returned *catemplate.Plugin
-// is a ca.CA.
+// New builds the certificate gateway adapter. For the configured Azure
+// signing key integration, use NewKeysCA.
 func New(cfg Config, api API, opts ...Option) *catemplate.Plugin {
 	b := &backend{cfg: cfg, api: api, poll: defaultPoll}
 	for _, o := range opts {

@@ -266,12 +266,13 @@ var issuerCapabilityMatrix = []IssuerCapabilities{
 	},
 	{
 		Issuer: "azurekv", Discover: false, Issue: true, Renew: true, Revoke: false,
-		KeyHandling: KeyAuthorityGenerated, Validation: ValidationInternal,
+		KeyHandling: KeyRequesterGenerated, Validation: ValidationInternal,
 		IssueProven: true,
-		Evidence:    externalCAUniversalEvidence,
-		RevokeNote: "Azure Key Vault certificates are disabled rather than revoked, and " +
-			"trstctl does not drive that. Use the Azure portal or CLI.",
-		UnattendedDVNote: "Azure Key Vault issues from its own policy with no domain-validation challenge trstctl drives.",
+		Evidence:    externalCAUniversalEvidence + ", internal/server: TestNativeAzureKeysCAAppliesBoundProfileAtSigning",
+		RevokeNote: "The Azure Keys signing API cannot revoke an issued leaf. Ask the CA operator to record " +
+			"the serial as revoked and publish its status through a CRL or OCSP.",
+		UnattendedDVNote: "trstctl builds the leaf from the requester's CSR under the tenant profile. " +
+			"The managed CA key signs the digest in Azure. This private CA has no domain challenge.",
 	},
 }
 

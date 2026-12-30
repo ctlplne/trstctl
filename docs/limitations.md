@@ -9239,7 +9239,8 @@ revoked; the outbox delivery retries it. Everything else reports `false` with a
 note saying where to revoke instead. AD CS Web Enrollment
 cannot revoke; an `adcs` issuer that names a `revocation_relay` revokes through
 that domain-joined relay with certutil (A162), and one without a relay still
-refuses. Azure Key Vault disables certificates rather than revoking them.
+refuses. The Azure Keys issuer cannot revoke a leaf. Disabling a stored Key
+Vault version changes access to that version only.
 
 **No silent no-ops.** Exact-certificate revocation against an authority that
 cannot revoke through this build returns a failed item with the unsupported
