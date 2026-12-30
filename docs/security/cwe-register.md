@@ -3144,10 +3144,10 @@ not this file.
 | `cmd/trstctl/connector.go:250` | the operator names their reviewed public preview file (CWE-22) |
 | `cmd/trstctl/connector.go:388` | the operator explicitly names the public trust-bundle path (CWE-22) |
 | `cmd/trstctl/demo.go:280` | this listener's configured public certificate (CWE-22) |
-| `cmd/trstctl/ee_attach.go:520` | operator-supplied path to their own IdP's JWKS (CWE-22) |
-| `cmd/trstctl/ee_attach.go:550` | operator-supplied path to their own IdP's JWKS (CWE-22) |
-| `cmd/trstctl/ee_attach.go:560` | operator-configured client secret file (CWE-22) |
-| `cmd/trstctl/ee_attach.go:626` | operator-pinned local IdP metadata, validated as configuration. |
+| `cmd/trstctl/ee_attach.go:521` | operator-supplied path to their own IdP's JWKS (CWE-22) |
+| `cmd/trstctl/ee_attach.go:551` | operator-supplied path to their own IdP's JWKS (CWE-22) |
+| `cmd/trstctl/ee_attach.go:561` | operator-configured client secret file (CWE-22) |
+| `cmd/trstctl/ee_attach.go:627` | operator-pinned local IdP metadata, validated as configuration. |
 | `cmd/trstctl/main.go:925` | the configured public certificate of this process's own listener (CWE-22) |
 | `cmd/trstctl/main_test.go:42` | the path is constructed from this test's private temporary directory |
 | `cmd/trstctl/main_test.go:55` | read back the same test-owned key path to prove no overwrite occurred |
@@ -4621,7 +4621,7 @@ not this file.
 | `docs/provenance/authorship_test.go:103` | test walks the repo's own checkout; no hostile symlink exposure (CWE-22, CWE-367) |
 | `ee/auditcompliance/retention_download_test.go:87` | the test's own archive under its t.TempDir (CWE-22) |
 | `ee/auditcompliance/retention_download_test.go:152` | the test's own archive under its t.TempDir (CWE-22) |
-| `ee/providerservices/served_harness_test.go:191` | test path inside its own tempdir (CWE-22) |
+| `ee/providerservices/served_harness_test.go:201` | test path inside its own tempdir (CWE-22) |
 | `internal/agent/discovery/keystore_bcfks_test.go:22` | the test writes its fixture into its own t.TempDir() (CWE-22) |
 | `internal/agent/discovery/keystore_jceks_test.go:30` | the test writes its fixture into its own t.TempDir() (CWE-22) |
 | `internal/agent/discovery/keystore_multikey_test.go:23` | the test writes its fixture into its own t.TempDir() (CWE-22) |
@@ -4852,8 +4852,8 @@ not this file.
 | `ee/auditcompliance/served_harness_test.go:164` | the harness's own loopback httptest server; the test chooses the path (CWE-918) |
 | `ee/policyfleet/worker.go:144` | the address was named by an administrator of this installation and the client holds it to the outbound guard and to one origin. |
 | `ee/providerservices/billing_sync.go:130` | the operator's configured billing endpoint, through the egress-guarded client (CWE-918) |
-| `ee/providerservices/served_harness_test.go:151` | the harness's own loopback httptest server (CWE-918) |
-| `ee/providerservices/served_harness_test.go:162` | the harness's own loopback httptest server (CWE-918) |
+| `ee/providerservices/served_harness_test.go:161` | the harness's own loopback httptest server (CWE-918) |
+| `ee/providerservices/served_harness_test.go:172` | the harness's own loopback httptest server (CWE-918) |
 | `internal/agent/enrollproxy/proxy.go:249` | the destination host is the operator-configured upstream, |
 | `internal/agent/relay/k8ssecret_kind_e2e_test.go:108` | the kind cluster API server the job exports (CWE-918) |
 | `internal/agent/relay/k8ssecret_kind_e2e_test.go:117` | the kind cluster API server the job exports (CWE-918) |

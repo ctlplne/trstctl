@@ -181,8 +181,9 @@ After that, day by day:
 When the license has lapsed, or the program has no Provider services, nothing new
 is sent to your customers' billing, ticket, device or documentation systems. Work
 that was already accepted stays queued and unsent. The System page
-(`/admin/system`, under **Exceptions**) reports how much is waiting, and it goes out
-when a current Provider license is in place.
+(`/admin/system`, under **Exceptions**) reports how much is waiting.
+When the license returns, the worker checks current permissions before sending
+a ticket, a certificate record or a device command.
 Alerts that arrive while the license is lapsed open no ticket afterwards. What a
 customer sees, approves and withdraws about your access does not depend on the
 license.
@@ -1007,7 +1008,7 @@ cannot change that list: only the tenant's own administrator can.
 | `brand` | The tenant's brand | allow | allow |
 | `suspend` | Pause and resume | allow | allow |
 | `export` | Sending tenant records to a PSA or documentation system | allow | refuse |
-| `enroll` | Enrolling agents through an RMM; changing who can sign in once the customer is claimed | allow | refuse |
+| `enroll` | Installing, upgrading or removing agents through an RMM, and changing who can sign in once the customer is claimed | allow | refuse |
 | `offboard` | Offboarding the tenant | allow | refuse |
 
 A customer is **claimed** as soon as one of its own people has signed in with an
@@ -1026,16 +1027,34 @@ trstctl-cli tenant provider-permissions set -f permissions.json
 {"operations": {"offboard": "allow", "read": "refuse"}}
 ```
 
-Reading needs `access:read`; changing needs the administrator (`*`) permission.
+Reading needs `access:read`. Changing these settings needs `provider-permissions:write`,
+which the administrator holds.
 A change names only the classes it sets, and each change is a
 `tenant.provider_permissions.set` event in the tenant's history. API: `GET` and
 `PUT /api/v1/tenant/provider-permissions`.
 
-What the customer sees: every provider action a customer refuses is recorded in
-that customer's history as `provider.action_refused`, and provider reads of a
-tenant snapshot are recorded as `provider.tenant_read` (at most one record per
-operator and tenant every five minutes). If the read record cannot be written, the
-read is refused.
+**Queued work.** Refusing `export` stops pending ticket opens, notes, resolutions
+and certificate record syncs. Refusing `enroll` stops pending agent commands before
+the worker issues an installation token or starts a script. The original operator
+must still hold `rmm:write` and the customer's `provision` grant. A queued
+command from an older installation without a verifiable operator ID fails closed.
+Claiming the account ends the setup permissions that unclaimed customers receive
+by default. For a claimed customer, the worker requires explicit permission for
+the operation before the request and checks that it stayed in force. This also
+protects a customer who withdrew permission and then opted back in while a job
+waited for the license to return. A new grant permits new work. A refused job
+stays canceled. A legacy documentation sync without a recorded position in the
+history cannot prove prior permission for a claimed customer.
+Check the device, ticket or documentation record for the reason. After restoring
+access, submit a fresh agent command or wait for the next documentation sync.
+Check the external system for any earlier attempt that already reached it.
+Withdrawal cannot undo a completed send.
+
+The customer history records a refusal at request time as `provider.action_refused`.
+A refusal at delivery appears in the corresponding `provider.psa_ticket.recorded`,
+`provider.doc_record.recorded` or `provider.rmm_device.action_recorded` event.
+Snapshot reads appear as `provider.tenant_read` at most once per operator and
+tenant every five minutes. If that record cannot be written, the read is refused.
 
 What this does not cover, stated plainly:
 

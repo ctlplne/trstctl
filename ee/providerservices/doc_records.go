@@ -27,7 +27,7 @@ import (
 // organization after a lost answer), or creating it again when it was
 // deleted there — and records the outcome.
 func (d *Delivery) handleDocRecord(ctx context.Context, m orchestrator.Message) error {
-	var req orchestrator.DocRecordRequest
+	var req queuedDocRecord
 	if err := json.Unmarshal(m.Payload, &req); err != nil {
 		return orchestrator.DefiniteNoEffect(fmt.Errorf("server: decode documentation record sync: %w", err))
 	}
@@ -47,6 +47,14 @@ func (d *Delivery) handleDocRecord(ctx context.Context, m orchestrator.Message) 
 	}
 	if !mapped {
 		return orchestrator.DefiniteNoEffect(fmt.Errorf("server: the customer is no longer mapped in documentation target %q", target.ID))
+	}
+	allowed, err := d.customerAllows(ctx, m, store.ProviderClassExport, req.AfterSequence)
+	if err != nil {
+		return orchestrator.DefiniteNoEffect(err)
+	}
+	if !allowed {
+		return d.orch.RecordDocRecord(ctx, m.TenantID, projections.DocRecordEvent{TargetID: target.ID, OrgID: org,
+			Reason: "the customer refused Provider export to documentation systems"})
 	}
 	certs, total, err := d.store.DocRecordCertificates(ctx, m.TenantID, docsys.MaxRows)
 	if err != nil {

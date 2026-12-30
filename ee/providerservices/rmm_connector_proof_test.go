@@ -68,6 +68,7 @@ func runRMMConnectorProof(t *testing.T, c rmmProofCase) {
 	registerServedTenant(t, h, target.ID+" customer A")
 	registerServedTenantID(t, h, customerB, target.ID+" customer B")
 	for tenant, org := range map[string]string{h.tenant: c.mapA, customerB: c.orgB} {
+		grantConnectorOperator(t, h, tenant)
 		if _, err := h.store.SystemPool().Exec(ctx, `INSERT INTO provider_billing_companies (tenant_id, target_id, external_company_id, mapped_by, mapped_at)
 			VALUES ($1, $2, $3, 'operator@example.test', now())`, tenant, target.ID, org); err != nil {
 			t.Fatal(err)
@@ -106,7 +107,7 @@ func runRMMConnectorProof(t *testing.T, c rmmProofCase) {
 
 	act := func(tenant, device, action, key string) {
 		t.Helper()
-		if _, err := h.orch.QueueRMMAction(ctx, tenant, target.ID, device, action, "operator@msp.example.test", key); err != nil {
+		if _, err := h.orch.QueueRMMAction(connectorActor(ctx), tenant, target.ID, device, action, "operator@msp.example.test", key); err != nil {
 			t.Fatalf("queue %s on %s = %v", action, device, err)
 		}
 		servedRMMDrain(t, h, tenant, orchestrator.DestinationRMMAction, "the "+action)
@@ -136,7 +137,7 @@ func runRMMConnectorProof(t *testing.T, c rmmProofCase) {
 		t.Fatal("an install token enrolled an agent of another device's identity")
 	}
 
-	if _, err := h.orch.QueueRMMAction(ctx, h.tenant, target.ID, c.b1, "install", "operator@msp.example.test", "install-b1"); !errors.Is(err, providerservices.ErrRMMDeviceUnknown) {
+	if _, err := h.orch.QueueRMMAction(connectorActor(ctx), h.tenant, target.ID, c.b1, "install", "operator@msp.example.test", "install-b1"); !errors.Is(err, providerservices.ErrRMMDeviceUnknown) {
 		t.Fatalf("A acting on B's device = %v, want refused", err)
 	}
 	act(h.tenant, c.a1, "upgrade", "upgrade-a1")
@@ -157,7 +158,7 @@ func runRMMConnectorProof(t *testing.T, c rmmProofCase) {
 	// with the reason, and the same action asked for again once it can runs once.
 	outcome := func(key string) store.RMMDevice {
 		t.Helper()
-		if _, err := h.orch.QueueRMMAction(ctx, h.tenant, target.ID, c.a2, "upgrade", "operator@msp.example.test", key); err != nil {
+		if _, err := h.orch.QueueRMMAction(connectorActor(ctx), h.tenant, target.ID, c.a2, "upgrade", "operator@msp.example.test", key); err != nil {
 			t.Fatalf("queue %s = %v", key, err)
 		}
 		var d store.RMMDevice

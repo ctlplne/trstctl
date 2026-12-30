@@ -7,11 +7,18 @@
 package providerservices
 
 import (
+	"context"
+
 	"trstctl.com/trstctl/internal/orchestrator"
 )
 
 // Commands are the Provider's commands over the served orchestrator.
-type Commands struct{ *orchestrator.Orchestrator }
+type Commands struct {
+	*orchestrator.Orchestrator
+	// LastSequence anchors periodic documentation syncs to the retained
+	// event history even though the sweep itself has no request event.
+	LastSequence func(context.Context) (uint64, error)
+}
 
 // truncateBytes bounds s to max bytes on a rune boundary.
 func truncateBytes(s string, max int) string {

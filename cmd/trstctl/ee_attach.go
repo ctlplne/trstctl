@@ -410,7 +410,8 @@ func attachEEProviderAPI(
 	// Registering a managed customer is Provider code; Core's route refuses without it.
 	deps.APIOptions = append(deps.APIOptions, api.WithManagedTenantProvisioner(providerservices.ProvisionManagedTenant))
 	deps.LicensedOutboxFactory = appendOutboxFactory(deps.LicensedOutboxFactory, providerservices.OutboxFactory(providerservices.Options{
-		Sync: cfg.Provider.BillingSync, BillingWritable: billingWritable, ServicesWritable: servicesWritable}))
+		Sync: cfg.Provider.BillingSync, BillingWritable: billingWritable, ServicesWritable: servicesWritable,
+		RMMActionAllowed: eeprovider.RMMActionGate(deps.Log, access, cfg.Provider.SCIM.Enabled)}))
 	// MSP-2: the billing-sync sweep runs on the leader once metering and at
 	// least one billing target are attached; it queues through the
 	// orchestrator, bound below when the spine is assembled.
@@ -460,7 +461,7 @@ func attachEEProviderAPI(
 		if authorityRuntime == nil || orch == nil {
 			return nil, errors.New("provider command surface requires the assembled mutation spine")
 		}
-		commands := providerservices.Commands{Orchestrator: orch}
+		commands := providerservices.Commands{Orchestrator: orch, LastSequence: deps.Log.LastSequence}
 		if billingSweeper != nil {
 			billingSweeper.Bind(commands)
 		}

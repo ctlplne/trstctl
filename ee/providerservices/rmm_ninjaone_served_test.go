@@ -56,6 +56,7 @@ func newNinjaHarness(t *testing.T, opts ...func(*testDeps)) ninjaHarness {
 	registerServedTenant(t, h, "ninja customer A")
 	registerServedTenantID(t, h, customerB, "ninja customer B")
 	for tenant, org := range map[string]string{h.tenant: "11", customerB: "22"} {
+		grantConnectorOperator(t, h, tenant)
 		if _, err := h.store.SystemPool().Exec(context.Background(), `INSERT INTO provider_billing_companies (tenant_id, target_id, external_company_id, mapped_by, mapped_at)
 			VALUES ($1, 'ninja', $2, 'operator@example.test', now())`, tenant, org); err != nil {
 			t.Fatal(err)
@@ -188,7 +189,7 @@ func TestServedNinjaOneInventoryMapsDevicesAndReportsHealthMSP9(t *testing.T) {
 // act queues an agent action and drains the outbox until it was delivered.
 func (n ninjaHarness) act(t *testing.T, tenant, device, action, key string) string {
 	t.Helper()
-	id, err := n.h.orch.QueueRMMAction(context.Background(), tenant, "ninja", device, action, "operator@msp.example.test", key)
+	id, err := n.h.orch.QueueRMMAction(connectorActor(context.Background()), tenant, "ninja", device, action, "operator@msp.example.test", key)
 	if err != nil {
 		t.Fatalf("queue %s on %s = %v", action, device, err)
 	}
@@ -288,7 +289,7 @@ func TestServedNinjaOneAgentActionsEnrollOnlyIntoTheCustomersTenantMSP9(t *testi
 	}
 
 	// The same request again queues and runs nothing more.
-	if again, err := n.h.orch.QueueRMMAction(ctx, n.h.tenant, "ninja", "1003", "install", "operator@msp.example.test", "install-1003-a"); err != nil || again != request {
+	if again, err := n.h.orch.QueueRMMAction(connectorActor(ctx), n.h.tenant, "ninja", "1003", "install", "operator@msp.example.test", "install-1003-a"); err != nil || again != request {
 		t.Fatalf("the retried request = %q %v, want %q", again, err, request)
 	}
 	if err := n.h.srv.Drain(ctx); err != nil {
@@ -308,7 +309,7 @@ func TestServedNinjaOneAgentActionsEnrollOnlyIntoTheCustomersTenantMSP9(t *testi
 
 	// A cannot act on B's device, and a device moved to B's organization
 	// after the inventory runs nothing.
-	if _, err := n.h.orch.QueueRMMAction(ctx, n.h.tenant, "ninja", "2001", "install", "operator@msp.example.test", "install-2001-a"); !errors.Is(err, providerservices.ErrRMMDeviceUnknown) {
+	if _, err := n.h.orch.QueueRMMAction(connectorActor(ctx), n.h.tenant, "ninja", "2001", "install", "operator@msp.example.test", "install-2001-a"); !errors.Is(err, providerservices.ErrRMMDeviceUnknown) {
 		t.Fatalf("A acting on B's device = %v, want refused", err)
 	}
 	n.ninja.MoveDevice(1002, 22)
@@ -322,10 +323,10 @@ func TestServedNinjaOneAgentActionsEnrollOnlyIntoTheCustomersTenantMSP9(t *testi
 
 	// Upgrade and remove run their scripts with no token; one action at a time.
 	n.act(t, n.h.tenant, "1001", "upgrade", "upgrade-1001-a")
-	if _, err := n.h.orch.QueueRMMAction(ctx, n.h.tenant, "ninja", "1001", "remove", "operator@msp.example.test", "remove-1001-a"); err != nil {
+	if _, err := n.h.orch.QueueRMMAction(connectorActor(ctx), n.h.tenant, "ninja", "1001", "remove", "operator@msp.example.test", "remove-1001-a"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.h.orch.QueueRMMAction(ctx, n.h.tenant, "ninja", "1001", "upgrade", "operator@msp.example.test", "upgrade-1001-b"); !errors.Is(err, providerservices.ErrRMMActionInFlight) {
+	if _, err := n.h.orch.QueueRMMAction(connectorActor(ctx), n.h.tenant, "ninja", "1001", "upgrade", "operator@msp.example.test", "upgrade-1001-b"); !errors.Is(err, providerservices.ErrRMMActionInFlight) {
 		t.Fatalf("a second action in flight = %v, want refused", err)
 	}
 	n.act(t, n.h.tenant, "1001", "remove", "remove-1001-a")

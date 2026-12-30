@@ -17,21 +17,57 @@ import (
 	"trstctl.com/trstctl/internal/projections"
 )
 
+type queuedDocRecord struct {
+	orchestrator.DocRecordRequest
+	AfterSequence uint64 `json:"after_sequence,omitempty"`
+}
+
 // QueueDocRecord queues one sync of the customer's record in the target for
 // the interval; the same interval twice queues it once.
 func (c Commands) QueueDocRecord(ctx context.Context, tenantID, targetID string, bucket time.Time) (bool, error) {
 	if !c.HasOutbox() {
 		return false, errors.New("orchestrator: documentation record outbox is unavailable")
 	}
-	payload, err := json.Marshal(orchestrator.DocRecordRequest{TargetID: targetID, Bucket: bucket.UTC()})
+	if c.LastSequence == nil {
+		return false, errProviderAuthority
+	}
+	head, err := c.LastSequence(ctx)
+	if err != nil {
+		return false, errProviderAuthority
+	}
+	request := queuedDocRecord{DocRecordRequest: orchestrator.DocRecordRequest{TargetID: targetID, Bucket: bucket.UTC()}, AfterSequence: head}
+	payload, err := json.Marshal(request)
 	if err != nil {
 		return false, err
 	}
 	queued := false
 	err = c.Store().WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		entry := orchestrator.Entry{TenantID: tenantID, Destination: orchestrator.DestinationDocRecord,
+			IdempotencyKey: orchestrator.DocRecordKey(targetID, bucket), Payload: payload}
 		var err error
-		queued, err = c.EnqueueTx(ctx, tx, orchestrator.Entry{TenantID: tenantID, Destination: orchestrator.DestinationDocRecord,
-			IdempotencyKey: orchestrator.DocRecordKey(targetID, bucket), Payload: payload})
+		queued, err = c.EnqueueTx(ctx, tx, entry)
+		var conflict *orchestrator.OutboxCommandConflictError
+		if !errors.As(err, &conflict) || conflict.ExistingDestination != entry.Destination {
+			return err
+		}
+		// EnqueueTx holds the tenant/key lock through commit. Two sweepers can
+		// observe different event heads. Reuse only the winner's position,
+		// then let the outbox compare every byte and routing field again.
+		var prior []byte
+		if readErr := tx.QueryRow(ctx, `SELECT payload FROM outbox WHERE tenant_id=$1 AND id=$2
+            AND destination=$3 AND idempotency_key=$4`, tenantID, conflict.ExistingOutboxID, entry.Destination, entry.IdempotencyKey).Scan(&prior); readErr != nil {
+			return readErr
+		}
+		var accepted queuedDocRecord
+		if json.Unmarshal(prior, &accepted) != nil || accepted.AfterSequence == request.AfterSequence {
+			return err
+		}
+		request.AfterSequence = accepted.AfterSequence
+		entry.Payload, err = json.Marshal(request)
+		if err != nil {
+			return err
+		}
+		queued, err = c.EnqueueTx(ctx, tx, entry)
 		return err
 	})
 	return queued, err

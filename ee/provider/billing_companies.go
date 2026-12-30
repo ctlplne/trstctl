@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/events"
 	corestore "trstctl.com/trstctl/internal/store"
 )
 
@@ -499,6 +500,9 @@ func (s *Service) RequestTenantRMMAction(ctx context.Context, actor Operator, cu
 	if key == "" {
 		return "", operatorInput(errors.New("provider: Idempotency-Key header is required for mutations"))
 	}
+	// Keep the email for display. The protected request event binds the
+	// queued action to the authenticated operator's stable ID and role.
+	ctx = events.ContextWithActor(ctx, events.Actor{Subject: "provider:" + actor.ID, Roles: []string{"provider:" + string(actor.Role)}})
 	return s.rmmActions.QueueRMMAction(ctx, customerID, targetID, deviceID, action, actor.Email, key)
 }
 

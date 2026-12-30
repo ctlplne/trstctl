@@ -89,6 +89,7 @@ func TestServedDattoInventoryAndInstallEnrollOnlyIntoTheCustomersTenantMSP10(t *
 	registerServedTenant(t, h, "datto customer A")
 	registerServedTenantID(t, h, customerB, "datto customer B")
 	for tenant, site := range map[string]string{h.tenant: strings.ToUpper(siteA), customerB: siteB} {
+		grantConnectorOperator(t, h, tenant)
 		if _, err := h.store.SystemPool().Exec(ctx, `INSERT INTO provider_billing_companies (tenant_id, target_id, external_company_id, mapped_by, mapped_at)
 			VALUES ($1, 'datto', $2, 'operator@example.test', now())`, tenant, site); err != nil {
 			t.Fatal(err)
@@ -126,7 +127,7 @@ func TestServedDattoInventoryAndInstallEnrollOnlyIntoTheCustomersTenantMSP10(t *
 	// token pinned to the device's identity and A's tenant.
 	act := func(tenant, device, action, key string) {
 		t.Helper()
-		if _, err := h.orch.QueueRMMAction(ctx, tenant, "datto", device, action, "operator@msp.example.test", key); err != nil {
+		if _, err := h.orch.QueueRMMAction(connectorActor(ctx), tenant, "datto", device, action, "operator@msp.example.test", key); err != nil {
 			t.Fatalf("queue %s on %s = %v", action, device, err)
 		}
 		servedRMMDrain(t, h, tenant, orchestrator.DestinationRMMAction, "the "+action)
@@ -151,7 +152,7 @@ func TestServedDattoInventoryAndInstallEnrollOnlyIntoTheCustomersTenantMSP10(t *
 	}
 
 	// A cannot act on B's device; a device moved to B's site runs nothing.
-	if _, err := h.orch.QueueRMMAction(ctx, h.tenant, "datto", devB1, "install", "operator@msp.example.test", "install-b1"); !errors.Is(err, providerservices.ErrRMMDeviceUnknown) {
+	if _, err := h.orch.QueueRMMAction(connectorActor(ctx), h.tenant, "datto", devB1, "install", "operator@msp.example.test", "install-b1"); !errors.Is(err, providerservices.ErrRMMDeviceUnknown) {
 		t.Fatalf("A acting on B's device = %v, want refused", err)
 	}
 	dt.MoveDevice(devA1, siteB)

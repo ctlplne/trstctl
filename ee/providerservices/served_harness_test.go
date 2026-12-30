@@ -45,7 +45,10 @@ type testDeps struct {
 	// BillingSync is provider.billing_sync.
 	BillingSync config.ProviderBillingSync
 	// Writable reports whether the license lets the deliveries send; nil means yes.
-	Writable func() bool
+	Writable         func() bool
+	RequireDirectory bool
+	// RMMCheckContext cancels a lookup without canceling the delivery.
+	RMMCheckContext func(context.Context) context.Context
 	// Unattached builds the server as a program without the Provider services.
 	Unattached bool
 }
@@ -84,15 +87,22 @@ func newServedHarness(t *testing.T, protocols config.Protocols, opts ...func(*te
 	// With event protection, as an installation runs.
 	serving.NewLocalSource(t, st, nats).OpenForServer(t, &d.Deps)
 	if !d.Unattached {
+		gate := provider.RMMActionGate(d.Log, provider.NewPGAccessStore(st), d.RequireDirectory)
 		attach := providerservices.OutboxFactory(providerservices.Options{Sync: d.BillingSync,
-			BillingWritable: d.Writable, ServicesWritable: d.Writable})
+			BillingWritable: d.Writable, ServicesWritable: d.Writable,
+			RMMActionAllowed: func(ctx context.Context, event events.Event) (bool, error) {
+				if d.RMMCheckContext != nil {
+					ctx = d.RMMCheckContext(ctx)
+				}
+				return gate(ctx, event)
+			}})
 		d.LicensedOutboxFactory = func(od editionseam.LicensedOutboxDeps) (editionseam.LicensedOutboxHandler, error) {
 			h.enroll, _ = od.AgentEnrollment.(agentEnroller)
 			return attach(od)
 		}
 	}
 	d.ProviderHandlerFactory = func(orch *orchestrator.Orchestrator, _ api.ProviderTenantServices) (http.Handler, error) {
-		h.orch = providerservices.Commands{Orchestrator: orch}
+		h.orch = providerservices.Commands{Orchestrator: orch, LastSequence: d.Log.LastSequence}
 		return http.NotFoundHandler(), nil
 	}
 	srv, err := server.Build(context.Background(), d.Deps)

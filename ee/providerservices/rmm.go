@@ -201,7 +201,46 @@ func (d *Delivery) handleRMMAction(ctx context.Context, m orchestrator.Message) 
 	}
 	record := func(ok bool, reason string) error {
 		return d.orch.RecordRMMActionOutcome(ctx, m.TenantID, projections.RMMDeviceEvent{TargetID: req.TargetID, DeviceID: req.DeviceID,
-			Action: req.Action, Request: eventID, OK: ok, Reason: reason})
+			Action: cur.Action, Request: eventID, OK: ok, Reason: reason})
+	}
+	if d.log == nil {
+		return orchestrator.DefiniteNoEffect(errProviderAuthority)
+	}
+	source, found, err := d.log.EventByID(ctx, eventID)
+	if err != nil {
+		return orchestrator.DefiniteNoEffect(errProviderAuthority)
+	}
+	if !found || source.TenantID != m.TenantID || source.Type != projections.EventRMMDeviceActionRequested || cur.Action != req.Action || !bytes.Equal(source.Data, m.Payload) {
+		return record(false, "the agent action does not match the original operator request")
+	}
+	// Check before opening any vendor credential, then again after the remote
+	// device lookup, before issuing a bootstrap token or running a script.
+	check := func() error {
+		allowed, err := d.customerAllows(ctx, m, store.ProviderClassEnroll, source.Sequence)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return rmmActionRefusal{"the customer refused Provider enrollment actions"}
+		}
+		if d.rmmActionAllowed == nil {
+			return rmmActionRefusal{"cannot verify the requesting operator"}
+		}
+		allowed, err = d.rmmActionAllowed(ctx, source)
+		if err != nil {
+			return errProviderAuthority
+		}
+		if !allowed {
+			return rmmActionRefusal{"the requesting operator no longer has permission for this customer's RMM action"}
+		}
+		return nil
+	}
+	if err := check(); err != nil {
+		var refused rmmActionRefusal
+		if errors.As(err, &refused) {
+			return record(false, refused.reason)
+		}
+		return orchestrator.DefiniteNoEffect(err)
 	}
 	target, ok := d.billingSync.Target(req.TargetID)
 	if !ok || !target.IsRMM() {
@@ -235,6 +274,9 @@ func (d *Delivery) handleRMMAction(ctx context.Context, m orchestrator.Message) 
 		if !strings.EqualFold(dev.OrgID, org) {
 			return rmmActionRefusal{"the RMM lists the device under another organization than the customer's"}
 		}
+		if err := check(); err != nil {
+			return err
+		}
 		var params *rmm.InstallParams
 		if action == rmm.ActionInstall {
 			if token, err = d.agentEnroll.IssueBootstrapTokenWithRoles(ctx, m.TenantID, identity, nil); err != nil {
@@ -251,6 +293,8 @@ func (d *Delivery) handleRMMAction(ctx context.Context, m orchestrator.Message) 
 		return record(true, "")
 	case errors.As(err, &refused):
 		return record(false, refused.reason)
+	case errors.Is(err, errProviderAuthority):
+		return orchestrator.DefiniteNoEffect(err)
 	case errors.Is(err, rmm.ErrBeforeWrite), errors.Is(err, rmm.ErrRefused), orchestrator.IsDefiniteNoEffect(err):
 		return record(false, rmmActionErrorText(err, token))
 	default:

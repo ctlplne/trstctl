@@ -100,6 +100,26 @@ func (d *Delivery) handlePSATicket(ctx context.Context, m orchestrator.Message) 
 			return nil
 		}
 	}
+	// New alert notes can advance the ticket's sequence while its open is
+	// pending. Check the source alert's own position for opens and notes.
+	sequence := cur.EventSequence
+	if t.Op != store.PSATicketOpClose {
+		if d.log == nil {
+			return orchestrator.DefiniteNoEffect(errProviderAuthority)
+		}
+		source, found, err := d.log.EventByID(ctx, PSATicketAlertEventID(m.TenantID, t.TargetID, t.AlertKey, t.AlertRef))
+		if err != nil || !found || source.TenantID != m.TenantID || source.Type != projections.EventPSATicketRequested {
+			return orchestrator.DefiniteNoEffect(errProviderAuthority)
+		}
+		sequence = source.Sequence
+	}
+	allowed, err := d.customerAllows(ctx, m, store.ProviderClassExport, sequence)
+	if err != nil {
+		return orchestrator.DefiniteNoEffect(err)
+	}
+	if !allowed {
+		return d.failPSATicketTerminal(ctx, m, orchestrator.DefiniteNoEffect(errors.New("the customer refused Provider export to the PSA")))
+	}
 	err = d.withPSAClient(target, func(cw psa.Client) error {
 		switch t.Op {
 		case store.PSATicketOpOpen:
