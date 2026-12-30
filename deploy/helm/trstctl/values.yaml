@@ -385,7 +385,7 @@ networkPolicy:
   ingress:
     # Admit the ingress controller by namespace + pod label. Defaults match the
     # ingress-nginx convention; override for your controller (Traefik, HAProxy,
-    # cloud LB controller, …). Set namespaceLabels/podLabels to {} to disable.
+    # cloud LB controller, …). Set enabled: false to disable this source.
     ingressController:
       enabled: true
       namespaceLabels:
@@ -396,6 +396,10 @@ networkPolicy:
     # default: the old behavior (podSelector {}) exposed the API to every
     # co-tenant pod, which the "open only what is needed" policy should not do.
     sameNamespace: false
+    # Direct API/UI peers on TCP/8443, such as clients behind a TCP load balancer.
+    # Check the actual source address after forwarding before using these ranges.
+    # These do not admit agent, publication or signer traffic.
+    allowedCIDRs: []
   # Additional namespaces allowed to reach the API port (by metadata.name).
   allowedIngressNamespaces: []
   postgres:

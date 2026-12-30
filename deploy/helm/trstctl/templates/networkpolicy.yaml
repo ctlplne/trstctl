@@ -23,9 +23,10 @@ spec:
     {{- $ic := .Values.networkPolicy.ingress.ingressController }}
     {{- $sameNS := .Values.networkPolicy.ingress.sameNamespace }}
     {{- $extraNS := .Values.networkPolicy.allowedIngressNamespaces }}
+    {{- $apiCIDRs := .Values.networkPolicy.ingress.allowedCIDRs }}
     {{- $agentNS := "" }}
     {{- with .Values.agentChannel }}{{- if .enabled }}{{- $agentNS = .inClusterNamespace }}{{- end }}{{- end }}
-    {{- if or (and $ic $ic.enabled) $sameNS $extraNS $agentNS }}
+    {{- if or (and $ic $ic.enabled) $sameNS $extraNS $agentNS $apiCIDRs }}
     - from:
         {{- if and $ic $ic.enabled }}
         # The ingress controller (namespace + pod label), not every pod.
@@ -44,6 +45,10 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: {{ .name | quote }}
+        {{- end }}
+        {{- range $apiCIDRs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
         {{- end }}
         {{- if $agentNS }}
         # Agents in this cluster enroll and request certificates at the API port.

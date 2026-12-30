@@ -51,6 +51,22 @@
         "identity": { "type": "string", "enum": ["nkey", "credentials", "mtls"] }
       }
     },
+    "networkPolicy": {
+      "type": "object",
+      "properties": {
+        "ingress": {
+          "type": "object",
+          "properties": {
+            "allowedCIDRs": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "type": "string", "minLength": 1 },
+              "description": "Direct peers admitted only to TCP/8443. Kubernetes validates CIDR syntax. Empty adds no ingress rule."
+            }
+          }
+        }
+      }
+    },
     "extraEnv": { "type": "array", "items": { "type": "object" } },
     "preflight": {
       "type": "object",

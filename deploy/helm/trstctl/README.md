@@ -126,6 +126,32 @@ plane reach what you configure.
 Changing a value rolls the pods. Changing the contents of a Secret does not:
 restart the Deployment after that.
 
+### Direct API access
+
+Set `networkPolicy.ingress.allowedCIDRs` when selected networks reach the
+API/UI directly, for example through a TCP load balancer. It admits only
+TCP/8443. The default empty list adds no access. Agent and publication ranges
+remain separate, and the signer is not exposed.
+
+```yaml
+networkPolicy:
+  ingress:
+    ingressController:
+      enabled: false
+    sameNamespace: false
+    allowedCIDRs: ["192.0.2.0/24"] # replace with the approved API client networks
+```
+
+This rule creates no load balancer, route or DNS record. Check which source
+address the pod receives after forwarding, including health checks, and enforce
+the intended client policy at the load balancer too. For agent mTLS, use TCP
+pass-through so trstctl receives the client's certificate. Independently test
+allowed and excluded sources on each listener. Kubernetes validates the CIDR
+syntax when the policy is applied. NetworkPolicy needs an enforcing CNI;
+policies are additive, so another policy can also allow a connection. On EKS,
+check that the selected CNI has network-policy enforcement enabled and test
+its startup behavior before relying on these rules.
+
 ### Single sign-on
 
 ```yaml
