@@ -40,30 +40,7 @@ func TestDNSPersistAgainstPebble(t *testing.T) {
 	if directory == "" || caFile == "" || dnsAddr == "" {
 		t.Skip("set TRSTCTL_P1_PEBBLE_DIRECTORY, TRSTCTL_P1_PEBBLE_CA_FILE and TRSTCTL_P1_DNS_ADDR")
 	}
-	// Only this test's loopback listener is an eligible private target.
-	endpoint, err := netip.ParseAddrPort(dnsAddr)
-	if err != nil || !endpoint.Addr().IsLoopback() || endpoint.Port() == 0 {
-		t.Fatal("TRSTCTL_P1_DNS_ADDR must name a loopback address and port")
-	}
-	labDNS := rfc2136.WithEgressPolicy(netsec.SafeClientOptions{AllowPrivateCIDRs: []netip.Prefix{
-		netip.PrefixFrom(endpoint.Addr(), endpoint.Addr().BitLen()),
-	}})
-	tsigSecret := []byte("p1-pebble-proof-tsig-secret-0123")
-	zone := newUpdateZone()
-	for _, network := range []string{"udp", "tcp"} {
-		server := &dns.Server{Addr: dnsAddr, Net: network, Handler: zone,
-			TsigSecret:    map[string]string{"p1-key.": base64.StdEncoding.EncodeToString(tsigSecret)},
-			MsgAcceptFunc: acceptQueryAndUpdate}
-		started := make(chan struct{})
-		server.NotifyStartedFunc = func() { close(started) }
-		go func() { _ = server.ListenAndServe() }()
-		select {
-		case <-started:
-		case <-time.After(5 * time.Second):
-			t.Fatalf("the %s DNS server did not start on %s", network, dnsAddr)
-		}
-		t.Cleanup(func() { _ = server.Shutdown() })
-	}
+	zone, provider := startPebbleDNS(t, dnsAddr)
 	caPEM, err := os.ReadFile(caFile) // #nosec G304 G703 -- the runner's copy of Pebble's test root (CWE-22)
 	if err != nil {
 		t.Fatal(err)
@@ -73,7 +50,7 @@ func TestDNSPersistAgainstPebble(t *testing.T) {
 		t.Fatal(err)
 	}
 	solver := &rfc2136PersistSolver{
-		provider: rfc2136.New(dnsAddr, "p1.test.", rfc2136.Credentials{KeyName: "p1-key", Secret: tsigSecret}, labDNS),
+		provider: provider,
 		resolver: dnsResolver{addr: dnsAddr}, publish: true,
 	}
 	account, err := newAccountPlugin(t, directory, &http.Client{Transport: transport, Timeout: time.Minute}, solver)
@@ -126,17 +103,47 @@ func TestDNSPersistAgainstPebble(t *testing.T) {
 	}
 }
 
+func startPebbleDNS(t *testing.T, dnsAddr string) (*updateZone, *rfc2136.Provider) {
+	t.Helper()
+	// Only this test's loopback listener is an eligible private target.
+	endpoint, err := netip.ParseAddrPort(dnsAddr)
+	if err != nil || !endpoint.Addr().IsLoopback() || endpoint.Port() == 0 {
+		t.Fatal("TRSTCTL_P1_DNS_ADDR must name a loopback address and port")
+	}
+	labDNS := rfc2136.WithEgressPolicy(netsec.SafeClientOptions{AllowPrivateCIDRs: []netip.Prefix{
+		netip.PrefixFrom(endpoint.Addr(), endpoint.Addr().BitLen()),
+	}})
+	tsigSecret := []byte("p1-pebble-proof-tsig-secret-0123")
+	zone := newUpdateZone()
+	for _, network := range []string{"udp", "tcp"} {
+		server := &dns.Server{Addr: dnsAddr, Net: network, Handler: zone,
+			TsigSecret:    map[string]string{"p1-key.": base64.StdEncoding.EncodeToString(tsigSecret)},
+			MsgAcceptFunc: acceptQueryAndUpdate}
+		started := make(chan struct{})
+		server.NotifyStartedFunc = func() { close(started) }
+		go func() { _ = server.ListenAndServe() }()
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("the %s DNS server did not start on %s", network, dnsAddr)
+		}
+		t.Cleanup(func() { _ = server.Shutdown() })
+	}
+	return zone, rfc2136.New(dnsAddr, "p1.test.", rfc2136.Credentials{KeyName: "p1-key", Secret: tsigSecret}, labDNS)
+}
+
 // updateZone models only this Pebble lab's IN zone and authenticated TXT
 // permission. It serves no CAA restrictions and has no delegated zones.
 // It does not model caching, replication, or general update prerequisites.
 type updateZone struct {
-	mu      sync.Mutex
-	txt     map[string][]*dns.TXT
-	updates int
+	mu       sync.Mutex
+	txt      map[string][]*dns.TXT
+	updates  int
+	answered map[string]int
 }
 
 func newUpdateZone() *updateZone {
-	return &updateZone{txt: make(map[string][]*dns.TXT)}
+	return &updateZone{txt: make(map[string][]*dns.TXT), answered: make(map[string]int)}
 }
 
 func (z *updateZone) ServeDNS(w dns.ResponseWriter, r *dns.Msg) {
@@ -201,6 +208,7 @@ func (z *updateZone) reply(m, r *dns.Msg, status error) int {
 		for _, q := range r.Question {
 			if q.Qtype == dns.TypeTXT && q.Qclass == dns.ClassINET {
 				for _, txt := range z.txt[dns.CanonicalName(q.Name)] {
+					z.answered[dns.CanonicalName(q.Name)]++
 					answer := *txt
 					answer.Hdr.Name = q.Name
 					m.Answer = append(m.Answer, &answer)

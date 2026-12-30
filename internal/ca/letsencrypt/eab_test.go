@@ -128,6 +128,15 @@ func TestPluginRequestsTheConfiguredProfileOnlyWhenAdvertised(t *testing.T) {
 	issue := func(p *letsencrypt.Plugin) (ca.Certificate, error) {
 		return p.Issue(ctx, ca.IssueRequest{TenantID: "t1", CSR: csr, DNSNames: []string{"profile.acme.test"}, TTL: 24 * time.Hour})
 	}
+	for _, tc := range []struct {
+		profile string
+		allowed bool
+	}{{"tenday", false}, {"short", true}} {
+		steps := build(letsencrypt.WithProfile(tc.profile)).Check(ctx)
+		if len(steps) != 2 || !steps[0].OK || steps[1].Name != "certificate profile" || steps[1].OK != tc.allowed {
+			t.Errorf("check for %q returned %+v, want profile allowed %t", tc.profile, steps, tc.allowed)
+		}
+	}
 	if _, err := issue(build(letsencrypt.WithProfile("tenday"))); err == nil {
 		t.Fatal("an unadvertised profile must be refused before an order exists")
 	}

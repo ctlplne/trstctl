@@ -373,7 +373,7 @@ func (s *Server) nextNonce() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.nonce++
-	return fmt.Sprintf("nonce-%d", s.nonce)
+	return base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf("nonce-%d", s.nonce)))
 }
 
 func (s *Server) route(w http.ResponseWriter, r *http.Request) {
@@ -517,17 +517,11 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 		s.mu.Unlock()
 		w.Header().Set("Location", s.u(fmt.Sprintf("/order/%d", n)))
 		w.WriteHeader(http.StatusCreated)
+		status := "ready"
 		if requireDV {
-			// PENDING. The order cannot be finalized until the authorization
-			// validates, which happens only after the client publishes the
-			// record and accepts the challenge.
-			_, _ = fmt.Fprintf(w, `{"status":"pending","authorizations":[%q],"finalize":%q}`,
-				s.u(fmt.Sprintf("/authz/%d", n)), s.u(fmt.Sprintf("/order/%d/finalize", n)))
-			return
+			status = "pending"
 		}
-		// Pre-authorized: the order is immediately ready to finalize.
-		_, _ = fmt.Fprintf(w, `{"status":"ready","authorizations":[%q],"finalize":%q}`,
-			s.u(fmt.Sprintf("/authz/%d", n)), s.u(fmt.Sprintf("/order/%d/finalize", n)))
+		s.writeOrder(w, strconv.Itoa(n), status)
 	case strings.HasPrefix(r.URL.Path, "/authz/"):
 		s.mu.Lock()
 		requireDV := s.requireDV
@@ -585,25 +579,16 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 		n := strings.TrimPrefix(r.URL.Path, "/order/")
 		authzPath := "/authz/" + n
 		s.mu.Lock()
-		accepted := s.accepted[authzPath]
+		ready := s.accepted[authzPath] || !s.requireDV
 		_, finalized := s.certs["/cert/"+n]
 		s.mu.Unlock()
-		if finalized {
-			writeJSON(w, map[string]any{
-				"status": "valid", "authorizations": []string{s.u(authzPath)},
-				"finalize": s.u(r.URL.Path + "/finalize"), "certificate": s.u("/cert/" + n),
-			})
-			return
-		}
 		status := "pending"
-		if accepted || !s.requireDV {
+		if finalized {
+			status = "valid"
+		} else if ready {
 			status = "ready"
 		}
-		writeJSON(w, map[string]any{
-			"status":         status,
-			"authorizations": []string{s.u(authzPath)},
-			"finalize":       s.u(r.URL.Path + "/finalize"),
-		})
+		s.writeOrder(w, n, status)
 	case strings.HasSuffix(r.URL.Path, "/finalize"):
 		s.mu.Lock()
 		s.finalizes++
@@ -668,11 +653,26 @@ func (s *Server) finalize(w http.ResponseWriter, r *http.Request) {
 	asyncFinalize := s.asyncFinalize
 	s.mu.Unlock()
 	if asyncFinalize {
-		_, _ = fmt.Fprintf(w, `{"status":"processing","finalize":%q}`, s.u(r.URL.Path)) // #nosec G705 -- test-support package compiled only into test binaries (CWE-79)
+		s.writeOrder(w, id, "processing")
 		return
 	}
 	w.Header().Set("Location", s.u("/order/"+id))
-	_, _ = fmt.Fprintf(w, `{"status":"valid","finalize":%q,"certificate":%q}`, s.u(r.URL.Path), s.u(certPath)) // #nosec G705 -- test-support package compiled only into test binaries (CWE-79)
+	s.writeOrder(w, id, "valid")
+}
+
+// The profile belongs to this order throughout validation and finalization.
+func (s *Server) writeOrder(w http.ResponseWriter, id, status string) {
+	wire := map[string]any{"status": status, "authorizations": []string{s.u("/authz/" + id)}, "finalize": s.u("/order/" + id + "/finalize")}
+	n, err := strconv.Atoi(id)
+	s.mu.Lock()
+	if err == nil && n > 0 && n <= len(s.orderProfiles) && s.orderProfiles[n-1] != "" {
+		wire["profile"] = s.orderProfiles[n-1]
+	}
+	s.mu.Unlock()
+	if status == "valid" {
+		wire["certificate"] = s.u("/cert/" + id)
+	}
+	writeJSON(w, wire)
 }
 
 // revokeWithAuthority applies RFC 8555 §7.6 to a revokeCert request signed by

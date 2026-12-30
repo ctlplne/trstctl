@@ -63,10 +63,14 @@ func TestACMETrustAuthenticatedProfileMakesOrderReadyWithoutDVChallenge(t *testi
 		t.Fatalf("new order status = %d, want 201: %s", rec.Code, rec.Body.String())
 	}
 	var body struct {
-		Status string `json:"status"`
+		Status  string `json:"status"`
+		Profile string `json:"profile"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode new-order response: %v", err)
+	}
+	if body.Profile != internalProfile.Name {
+		t.Fatalf("authenticated order returned profile %q, want %q", body.Profile, internalProfile.Name)
 	}
 	if body.Status != statusReady {
 		t.Fatalf("trust-authenticated order status = %q, want ready", body.Status)

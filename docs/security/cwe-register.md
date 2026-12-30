@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4562 annotated sites across 38 rules. Each row is
+4560 annotated sites across 38 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -626,8 +626,8 @@ not this file.
 | `internal/server/acme_adcs_upstream_served_test.go:188` | fabricated test-only webhook credential (CWE-798) |
 | `internal/server/acme_dns01_authorization_served_test.go:71` | logical fixture reference (CWE-798) |
 | `internal/server/acme_dns01_live_txt_served_test.go:28` | fabricated fixture reference, no value is real (CWE-798) |
-| `internal/server/acme_dns01_propagation_stock_test.go:297` | secret reference, no credential value (CWE-798) |
-| `internal/server/acme_dns01_propagation_stock_test.go:631` | secret reference, no credential value (CWE-798) |
+| `internal/server/acme_dns01_propagation_stock_test.go:302` | secret reference, no credential value (CWE-798) |
+| `internal/server/acme_dns01_propagation_stock_test.go:658` | secret reference, no credential value (CWE-798) |
 | `internal/server/acme_dns01_qualification.go:25` | this is an operator-facing disclosure sentence, not credential material. |
 | `internal/server/acme_dns01_suspension_served_test.go:65` | secret reference, no credential value (CWE-798) |
 | `internal/server/acme_dns01_waiting_served_test.go:177` | secret reference, no credential value (CWE-798) |
@@ -3490,8 +3490,8 @@ not this file.
 | `internal/ca/adcs/kerberos_lab_test.go:33` | lab password file named by the test environment, never by a request (CWE-22) |
 | `internal/ca/capability_evidence_test.go:65` | fixed in-tree proof manifest |
 | `internal/ca/external_error_redaction_test.go:62` | test reads its own fixture/tempdir path (CWE-22) |
-| `internal/ca/letsencrypt/dnspersist_pebble_test.go:67` | the runner's copy of Pebble's test root (CWE-22) |
-| `internal/ca/letsencrypt/revoke_authorized_pebble_test.go:42` | the runner's copy of Pebble's test root (CWE-22) |
+| `internal/ca/letsencrypt/dnspersist_pebble_test.go:44` | the runner's copy of Pebble's test root (CWE-22) |
+| `internal/ca/letsencrypt/revoke_authorized_pebble_test.go:47` | the runner's copy of Pebble's test root (CWE-22) |
 | `internal/ca/profilelint/profilelint_test.go:146` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/ca/shellca/shellca.go:104` | operator-configured shell-CA output path; the shell CA is an explicit operator integration (CWE-22) |
 | `internal/ca/shellca/shellca_test.go:161` | test reads its own fixture/tempdir path (CWE-22) |
@@ -4656,8 +4656,8 @@ not this file.
 | `internal/approvalauthority/authority_test.go:313` | a file of this test (CWE-22) |
 | `internal/backup/full_manifest_io_test.go:144` | test writes its own fixture path (CWE-22) |
 | `internal/ca/adcs/kerberos_lab_test.go:33` | lab password file named by the test environment, never by a request (CWE-22) |
-| `internal/ca/letsencrypt/dnspersist_pebble_test.go:67` | the runner's copy of Pebble's test root (CWE-22) |
-| `internal/ca/letsencrypt/revoke_authorized_pebble_test.go:42` | the runner's copy of Pebble's test root (CWE-22) |
+| `internal/ca/letsencrypt/dnspersist_pebble_test.go:44` | the runner's copy of Pebble's test root (CWE-22) |
+| `internal/ca/letsencrypt/revoke_authorized_pebble_test.go:47` | the runner's copy of Pebble's test root (CWE-22) |
 | `internal/ca/profilelint/profilelint_test.go:146` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/ca/profilelint/profilelint_test.go:173` | non-secret fixture directory in t.TempDir (CWE-22, CWE-276) |
 | `internal/ca/profilelint/profilelint_test.go:241` | fixture file in a test tempdir; the mode is part of the fixture (CWE-22, CWE-276) |
@@ -4940,7 +4940,7 @@ not this file.
 | `internal/server/vault_dynamic_credentials_cloud_test.go:181` | test calls the cluster its runner named (CWE-918) |
 | `tools/dodcensus/proof/launched.go:1928` | developer tool calling the endpoint it was pointed at (CWE-918) |
 
-### G705 — CWE-79 Cross-site scripting (taint) (49 sites)
+### G705 — CWE-79 Cross-site scripting (taint) (47 sites)
 
 | Location | Reason |
 |---|---|
@@ -4948,9 +4948,7 @@ not this file.
 | `internal/agent/accessgateway/webconsole_cookie_mask_test.go:68` | a test console that echoes its request, served as text/plain (CWE-79) |
 | `internal/agent/relay/plugin_redaction_c0261_test.go:27` | test appliance reflecting fixed fixture values (CWE-79) |
 | `internal/ca/letsencrypt/acmefake/acmefake.go:444` | test-support package compiled only into test binaries (CWE-79) |
-| `internal/ca/letsencrypt/acmefake/acmefake.go:644` | test-support package compiled only into test binaries (CWE-79) |
-| `internal/ca/letsencrypt/acmefake/acmefake.go:671` | test-support package compiled only into test binaries (CWE-79) |
-| `internal/ca/letsencrypt/acmefake/acmefake.go:675` | test-support package compiled only into test binaries (CWE-79) |
+| `internal/ca/letsencrypt/acmefake/acmefake.go:629` | test-support package compiled only into test binaries (CWE-79) |
 | `internal/connector/fortigate/fortigatetest/fortigatetest.go:296` | test-support package compiled only into test binaries (CWE-79) |
 | `internal/connector/fortigate/fortigatetest/fortigatetest.go:357` | test-support package compiled only into test binaries (CWE-79) |
 | `internal/connector/paloalto/paloaltotest/paloaltotest.go:1311` | XML for a program, in a stand-in for tests (CWE-79) |

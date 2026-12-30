@@ -2695,6 +2695,11 @@ func (s *Server) orderJSON(base string, o *order, authzURLs []string) map[string
 		"authorizations": authzURLs,
 		"finalize":       base + "/acme/order/" + o.id + "/finalize",
 	}
+	// Only the authenticated order holder sees the selected profile. A
+	// private pin stays out of the unauthenticated directory.
+	if o.profile != "" {
+		out["profile"] = o.profile
+	}
 	if !o.notAfter.IsZero() {
 		out["notAfter"] = o.notAfter.Format(time.RFC3339)
 	}

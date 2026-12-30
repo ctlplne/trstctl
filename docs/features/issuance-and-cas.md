@@ -113,9 +113,20 @@ resent — it stays explicitly indeterminate rather than guessing the CA did not
 An ACME authority that pre-authorizes accounts out of band (CertiNext, HARICA and
 other EAB-gated CAs) is configured with `eab_key_id` plus `eab_hmac_key_ref`; the
 upstream client then presents the external account binding at registration and
-the MAC key never leaves locked memory. `acme_profile` names the
-draft-ietf-acme-profiles profile the client requests on every order; the request
-is made only when the authority advertises that profile in its directory.
+the MAC key never leaves locked memory. Set `acme_profile` to request a
+specific [ACME profile](https://datatracker.ietf.org/doc/html/draft-ietf-acme-profiles-03#section-4)
+on every order. The CA must list it in its directory or support private
+profile selection for an externally bound account. The order must confirm
+the requested name on creation and when it becomes ready. If either check
+fails, trstctl stops before finalization. Leaving the setting empty accepts
+the CA's choice.
+
+For an explicit profile, a CA can reject an expired request nonce. In
+response to a [badNonce error](https://www.rfc-editor.org/rfc/rfc8555.html#section-6.5)
+trstctl can sign the same order request again with the fresh nonce supplied
+by the CA, up to three retries. Missing, repeated or malformed nonces stop
+this retry. Rate limits and service unavailability keep the CA's
+`Retry-After` advice for the worker.
 
 For ACME, a live attempt that stops before submitting the CSR for finalization can
 prove that signing never began. The worker may then retry the same issuance request

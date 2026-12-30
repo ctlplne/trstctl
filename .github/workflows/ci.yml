@@ -3651,6 +3651,11 @@ jobs:
           SSL_CERT_FILE: ${{ runner.temp }}/pebble-ca.pem
         run: go test ./internal/protocols/acme/ -run TestACMEProtocolDifferentialVsPebble -count=1 -v
 
+      # A separate Pebble instance shares a loopback network with the
+      # DNS fixture. It validates the records and reports revocation status.
+      - name: Verify upstream DNS persistence and revocation with Pebble
+        run: scripts/ci/acme-issuer-pebble.sh
+
   acme-stock-client-conformance:
     name: acme stock-client conformance (certbot transcript)
     if: ${{ !inputs.release_gates_only && !inputs.windows_agent_only }}

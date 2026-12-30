@@ -493,6 +493,9 @@ func (d *Driver) IssueChain(ctx context.Context, req OrderRequest) (chain [][]by
 	// Order with an empty URI after WaitOrder. This stable handle is also what
 	// lets us reconcile an ambiguous finalize without creating another order.
 	orderURL := order.URI
+	if order.Status != acme.StatusReady && order.Status != acme.StatusPending {
+		return nil, errors.New("acmekey: no pending or ready order for issuance")
+	}
 	if order.Status != acme.StatusReady {
 		if err := d.fulfill(ctx, req.TenantID, order, dnsNames); err != nil {
 			return nil, err
@@ -514,6 +517,9 @@ func (d *Driver) IssueChain(ctx context.Context, req OrderRequest) (chain [][]by
 		// nothing for it meant the console showed an empty panel, which reads
 		// as "no problems" and is the opposite of the truth.
 		d.observeReusedOrder(ctx, req.TenantID, order, dnsNames)
+	}
+	if d.profile != "" && string(order.Profile) != d.profile {
+		return nil, ErrProfileNotConfirmed
 	}
 	if req.BeforeFinalize != nil {
 		if err := req.BeforeFinalize(ctx); err != nil {
@@ -607,6 +613,9 @@ func (d *Driver) AuthorizeIdentifiers(ctx context.Context, tenantID string, dnsN
 		d.observeReusedOrder(ctx, tenantID, order, dnsNames)
 		return nil
 	}
+	if order.Status != acme.StatusPending {
+		return errors.New("acmekey: no pending order for authorization")
+	}
 	if err := d.fulfill(ctx, tenantID, order, dnsNames); err != nil {
 		return err
 	}
@@ -643,7 +652,7 @@ func (d *Driver) observeReusedOrder(ctx context.Context, tenantID string, order 
 	}
 	for _, authzURL := range order.AuthzURLs {
 		authz, err := d.authorization(ctx, authzURL)
-		if err != nil {
+		if err != nil || authz.Identifier.Type != "dns" || authz.Status != acme.StatusValid {
 			continue
 		}
 		if _, ok := asked[canonicalIdentifier(identifierOf(authz))]; !ok {
@@ -674,6 +683,12 @@ func (d *Driver) fulfill(ctx context.Context, tenantID string, order *acme.Order
 		authz, err := d.authorization(ctx, authzURL)
 		if err != nil {
 			return fmt.Errorf("acmekey: get authorization: %w", err)
+		}
+		if authz.Identifier.Type != "dns" {
+			return errors.New("acmekey: expected a DNS authorization")
+		}
+		if authz.Status != acme.StatusValid && authz.Status != acme.StatusPending {
+			return errors.New("acmekey: the authorization is neither pending nor valid")
 		}
 		if _, ok := asked[canonicalIdentifier(identifierOf(authz))]; !ok {
 			return fmt.Errorf("acmekey: the authority listed an authorization for %q, which this order did not ask for",
@@ -803,7 +818,7 @@ func (d *Driver) fulfill(ctx context.Context, tenantID string, order *acme.Order
 func selectChallenge(authz *acme.Authorization, prefer []string) *acme.Challenge {
 	for _, want := range prefer {
 		for _, c := range authz.Challenges {
-			if c.Type == want {
+			if c.Type == want && c.Status == acme.StatusPending {
 				return c
 			}
 		}

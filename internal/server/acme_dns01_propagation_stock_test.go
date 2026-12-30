@@ -250,6 +250,11 @@ const stockOtherTenant = "22222222-2222-2222-2222-222222222222"
 // A slow order must never start using a later scenario's validation view.
 func (lab *propagationLab) site(t *testing.T, resolver string, named bool, address func(netip.Addr) string) (*servedHarness, string, string) {
 	t.Helper()
+	return lab.profileSite(t, resolver, named, address, "")
+}
+
+func (lab *propagationLab) profileSite(t *testing.T, resolver string, named bool, address func(netip.Addr) string, profile string) (*servedHarness, string, string) {
+	t.Helper()
 	custodyDir := t.TempDir()
 	accountKEK, err := kek.LoadOrCreate(filepath.Join(custodyDir, "kek.bin"))
 	if err != nil {
@@ -260,7 +265,7 @@ func (lab *propagationLab) site(t *testing.T, resolver string, named bool, addre
 	upstreamDV := &upstreamDVHolder{}
 	authority := func(id, tenantID string) config.ExternalCAConfig {
 		return config.ExternalCAConfig{ID: id, Type: "letsencrypt", Name: "Pebble " + id, TenantID: tenantID, DirectoryURL: lab.directory,
-			UpstreamDNS01: true, CAAIssuerDomain: "pebble.letsencrypt.org",
+			UpstreamDNS01: true, CAAIssuerDomain: "pebble.letsencrypt.org", ACMEProfile: profile,
 			Network: config.ExternalCANetworkConfig{AllowPrivateEndpoint: true, PrivateEgressCIDRs: []string{"127.0.0.1/32"}, RootCAFile: lab.rootCA}}
 	}
 
@@ -466,6 +471,28 @@ func TestServedOrdersWaitUntilTheCACanSeeTheRecordWithStockBINDAndPebble(t *test
 	lagging := func(d time.Duration) {
 		lab.lag.Store(int64(d))
 	}
+	t.Run("selected certificate profile", func(t *testing.T) {
+		lagging(2 * time.Second)
+		h, _, _ := lab.profileSite(t, lab.primary, true, lab.address, "shortlived")
+		orders := queueStockOrders(t, h, h.tenant, "pebble", "profile.corp.test")
+		awaitStockLeaves(t, h, orders, 90*time.Second)
+		leaf, err := h.store.GetIssuedCertificateRecovery(t.Context(), h.tenant, orders[0].key())
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := certinfo.Inspect(leaf.CertificatePEM)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Pebble 2.10.1 configures six days for shortlived and ninety for default.
+		// Allow for inclusive expiry and the CA clock's precision.
+		lifetime := info.NotAfter.Sub(info.NotBefore)
+		const want = 6 * 24 * time.Hour
+		if lifetime < want-time.Second || lifetime > want+time.Second {
+			t.Fatalf("shortlived order yielded a leaf valid for %s, want six days", lifetime)
+		}
+		t.Logf("shortlived profile, checked leaf validity %s, DNS name and request key", lifetime)
+	})
 	t.Run("a lagging secondary", func(t *testing.T) {
 		lagging(20 * time.Second)
 		h, token, corp := lab.site(t, lab.primary, true, lab.address)

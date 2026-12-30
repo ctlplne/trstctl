@@ -765,9 +765,14 @@ named, and a DNS zone trstctl can write for validation:
   configuration that has `allow_upstream_dv`. Upstream HTTP-01 is not served.
 - `caa_issuer_domain` is the CA's CAA identifier. trstctl refuses an order when
   the domain's CAA records name another issuer.
-- `acme_profile` chooses a certificate profile. Without it the CA picks one for
-  every order, which can give a very short lifetime. `trstctl-cli external-cas
-  check corp-acme` lists the profiles the CA offers.
+- `acme_profile` chooses the certificate rule for each order. Leave it empty
+  to accept the CA's default, which can give a short lifetime. Before setting
+  it, run `trstctl-cli external-cas check corp-acme` to see the public choices.
+  A CA that advertises `meta.credentialProfileSelection` can also accept a
+  private profile through external account binding. Only an authenticated
+  order confirms access to it. If the order omits or changes the requested
+  profile, trstctl stops before submitting the signing request. Check the
+  name and account binding with the CA before retrying.
 - A private DNS server for validation goes in
   `protocols.acme_validation.resolver`. It must be recursive: it follows a CNAME
   delegation and returns the TXT record at the target.

@@ -138,8 +138,11 @@ func (p *Plugin) Check(ctx context.Context) []ca.CheckStep {
 // profiles at all.
 func (p *Plugin) profileStep(ctx context.Context) []ca.CheckStep {
 	offered, err := p.driver.OfferedProfiles(ctx)
+	if errors.Is(err, acmekey.ErrProfileNotOffered) {
+		return []ca.CheckStep{{Name: "certificate profile", Detail: "This CA does not offer the configured profile to this account. Check acme_profile and the external account binding."}}
+	}
 	if err != nil {
-		return nil // the account step already says the directory cannot be read
+		return []ca.CheckStep{{Name: "certificate profile", Detail: "The CA's profile list could not be read. Check the directory and retry."}}
 	}
 	chosen := p.driver.Profile()
 	switch {
@@ -151,7 +154,7 @@ func (p *Plugin) profileStep(ctx context.Context) []ca.CheckStep {
 	case slices.Contains(offered, chosen):
 		return []ca.CheckStep{{Name: "certificate profile", OK: true, Detail: "Orders ask for the profile " + chosen + "."}}
 	}
-	return []ca.CheckStep{{Name: "certificate profile", OK: true, Detail: "Orders ask for the profile " + chosen + ", which the CA does not list: it is refused unless the CA allows it for this account."}}
+	return []ca.CheckStep{{Name: "certificate profile", OK: true, Detail: "The CA allows private profile requests. Only a new order can confirm whether the account may use the configured profile."}}
 }
 
 // Destroy releases the ACME client. Local/test constructors also zero their
@@ -304,6 +307,10 @@ func explain(result, cause error, dnsNames []string) error {
 	const answer = " Set upstream_dns01 and caa_issuer_domain on this CA, and add a DNS provider for the zone " +
 		"that allows upstream validation (allow_upstream_dv)."
 	switch {
+	case errors.Is(cause, acmekey.ErrProfileNotConfirmed):
+		return ca.Answered(result, "The CA did not confirm the requested certificate profile. Check acme_profile before retrying. No signing request was sent.")
+	case errors.Is(cause, acmekey.ErrProfileNotOffered):
+		return ca.Answered(result, "The CA does not offer the configured certificate profile to this account. Check acme_profile and the external account binding.")
 	case errors.Is(cause, acmekey.ErrSolverNotConfigured):
 		return ca.Answered(result, "The CA waits for proof that you control "+names+" (domain validation), and nothing here answers it."+answer)
 	case errors.Is(cause, acmekey.ErrNoSolvableChallenge):

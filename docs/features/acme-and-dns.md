@@ -210,6 +210,10 @@ the profile field to use its pin or explicitly name its pin. The server resolves
 that name and refuses a different profile before creating an order. The
 `meta.credentialProfileSelection` capability tells EAB-capable clients that the
 server accepts private profile selections without publishing their names.
+The authenticated order response includes the selected profile so the
+account can verify it before sending its signing request. When using
+trstctl as the client of another CA, see
+[choosing an upstream profile](issuance-and-cas.md) for the matching checks.
 
 The default ACME profile mode is full public-trust domain validation. For internal PKI,
 an active certificate profile can explicitly set `"acme_auth_mode":"trust_authenticated"`.
