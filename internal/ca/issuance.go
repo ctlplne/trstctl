@@ -673,6 +673,7 @@ func (s *IssuanceService) deliverExternalIssue(ctx context.Context, m orchestrat
 	var answer string
 	var validationRefused, interrupted bool
 	var comeBack time.Time
+	var retryDelay time.Duration
 	var begin func(context.Context) error // set for a resumable claim
 	effect := func(ctx context.Context) (result []byte, effectErr error) {
 		defer func() {
@@ -682,6 +683,9 @@ func (s *IssuanceService) deliverExternalIssue(ctx context.Context, m orchestrat
 			interrupted = notSubmitted && errors.Is(effectErr, orchestrator.ErrDeliveryStopped)
 			if notSubmitted {
 				comeBack = comeBackAt(effectErr)
+				// A DNS update may have failed and opened its zone circuit.
+				// Retain its delay across idempotency error sanitization.
+				retryDelay = orchestrator.MinimumRetryDelay(effectErr)
 			}
 			if text := AnswerText(effectErr); text != "" {
 				answer = text
@@ -799,7 +803,10 @@ func (s *IssuanceService) deliverExternalIssue(ctx context.Context, m orchestrat
 			return orchestrator.DeferDeliveryUntil(failed, comeBack)
 		}
 		if validationRefused {
-			failed = orchestrator.RetryNoSoonerThan(failed, validationRetryDelay(m.Attempts))
+			retryDelay = max(retryDelay, validationRetryDelay(m.Attempts))
+		}
+		if retryDelay > 0 {
+			failed = orchestrator.RetryNoSoonerThan(failed, retryDelay)
 		}
 		return failed
 	}

@@ -1182,6 +1182,12 @@ tenant cannot read another tenant's certificate identifiers or rotation evidence
 
 - **DNS-01 needs a provider credential** scoped to the (validation) zone; prefer CNAME
   delegation so trstctl never holds production DNS keys.
+- **If the DNS server refuses a signed update**, check the provider's TSIG
+  key name and secret reference. After repeated failures trstctl temporarily
+  pauses updates to that tenant's zone. A pending external certificate order
+  retries automatically after the pause. Correct the provider configuration
+  and follow the same order with the original request, CSR and idempotency key.
+  Other zones can continue to validate.
 - **Propagation takes time.** An order at an external CA waits for the record, so a slow
   DNS service makes each order slow; up to 8 orders per CA wait side by side. Raise
   `propagation_timeout_seconds` for a service that needs more than two minutes, and set

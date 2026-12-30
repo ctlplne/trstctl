@@ -319,7 +319,9 @@ func RetryNoSoonerThan(err error, atLeast time.Duration) error {
 	return &delayedRetryError{cause: err, atLeast: atLeast}
 }
 
-func minimumRetryDelay(err error) time.Duration {
+// MinimumRetryDelay is the lower bound attached by RetryNoSoonerThan.
+// A parent delivery can retain it when a child failure is sanitized.
+func MinimumRetryDelay(err error) time.Duration {
 	var delayed *delayedRetryError
 	if errors.As(err, &delayed) {
 		return delayed.atLeast
@@ -1619,7 +1621,7 @@ func (o *Outbox) finalizeClaim(ctx context.Context, claim claimedOutboxEntry, at
 		}
 		waits := claim.waitsForOwnSystems(deliverErr)
 		now := o.clockNow()
-		delay := max(o.retryDelay(claim.attempts-claim.outageAttempts), minimumRetryDelay(deliverErr))
+		delay := max(o.retryDelay(claim.attempts-claim.outageAttempts), MinimumRetryDelay(deliverErr))
 		if waits {
 			delay = min(delay, ownOutageRecheck)
 		}
@@ -2191,6 +2193,19 @@ func (o *Outbox) emitCircuitTransitions(transitions []CircuitTransition) {
 	for _, tr := range transitions {
 		o.circuitObserver(tr)
 	}
+}
+
+// CircuitRetryDelay returns the remaining cooldown of one tenant's effect
+// lane. A parent that needs this lane can delay its own retry without
+// reserving a probe or affecting the retry budget of the failed child.
+func (o *Outbox) CircuitRetryDelay(tenantID, lane string) time.Duration {
+	o.circuitMu.Lock()
+	defer o.circuitMu.Unlock()
+	circuit := o.circuits[circuitKey{tenantID: tenantID, destination: lane}]
+	if circuit == nil || circuit.state != CircuitOpen {
+		return 0
+	}
+	return max(0, circuit.openUntil.Sub(o.clockNow()))
 }
 
 // CircuitStates returns a deterministic snapshot of the worker's per-tenant,

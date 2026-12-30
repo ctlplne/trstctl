@@ -173,6 +173,7 @@ func (a *servedACMEDNS01Automation) presentRecord(ctx context.Context, tenantID 
 		// Refused, abandoned or lost on the way: whatever did reach the zone
 		// goes now rather than at the end of the waiting time.
 		err = errors.Join(err, a.outbox.Expedite(context.WithoutCancel(ctx), tenantID, cleanupKey))
+		err = a.zoneRetry(tenantID, payload, err)
 		return nil, fmt.Errorf("acme: dns-01 present %s: %w", recordName, err)
 	}
 	return func(cleanupCtx context.Context) error {
@@ -189,9 +190,18 @@ func (a *servedACMEDNS01Automation) presentRecord(ctx context.Context, tenantID 
 func (a *servedACMEDNS01Automation) presentStanding(ctx context.Context, tenantID string, cfg store.ACMEDNS01ProviderConfig, domain, recordName, value string) error {
 	payload, presentKey, _ := dns01Publication(cfg, domain, recordName, value)
 	if err := a.enqueueAndWait(ctx, tenantID, destinationACMEDNS01Present, presentKey, payload); err != nil {
-		return fmt.Errorf("acme: present the standing record %s: %w", recordName, err)
+		return fmt.Errorf("acme: present the standing record %s: %w", recordName, a.zoneRetry(tenantID, payload, err))
 	}
 	return nil
+}
+
+// zoneRetry keeps the parent order from spending its next validation
+// attempt waiting for the circuit that just blocked its TXT update.
+func (a *servedACMEDNS01Automation) zoneRetry(tenantID string, payload acmeDNS01OutboxPayload, err error) error {
+	if delay := a.outbox.CircuitRetryDelay(tenantID, dns01Lane(payload)); delay > 0 {
+		return orchestrator.RetryNoSoonerThan(err, delay)
+	}
+	return err
 }
 
 // dns01Publication is the command that publishes one TXT record, with its key and

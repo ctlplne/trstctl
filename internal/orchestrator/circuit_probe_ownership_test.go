@@ -37,3 +37,34 @@ func TestStaleProbeCleanupCannotReleaseNewerAuthorityProbe(t *testing.T) {
 		t.Fatal("current owner could not release its probe")
 	}
 }
+
+func TestCircuitRetryDelayIsBoundToTenantAndLane(t *testing.T) {
+	now := time.Unix(1_900_000_000, 0).UTC()
+	o := NewOutbox(nil, WithCircuitBreaker(2, time.Minute), WithNow(func() time.Time { return now }))
+	m := Message{TenantID: "tenant-a", Destination: "acme.dns01.present", EffectLane: "acme.dns01:zone:example.test"}
+	fail := func() { o.recordCircuitFailure(m, errors.New("refused"), now) }
+	check := func(tenant, lane string, want time.Duration) {
+		t.Helper()
+		if got := o.CircuitRetryDelay(tenant, lane); got != want {
+			t.Fatalf("retry delay for %s %s: got %v, want %v", tenant, lane, got, want)
+		}
+	}
+	fail()
+	check(m.TenantID, m.EffectLane, 0)
+	fail()
+	now = now.Add(5 * time.Second)
+	check(m.TenantID, m.EffectLane, 55*time.Second)
+	check("tenant-b", m.EffectLane, 0)
+	check(m.TenantID, "acme.dns01:zone:other.test", 0)
+	now = now.Add(time.Minute)
+	check(m.TenantID, m.EffectLane, 0)
+	_, probes := o.reserveHalfOpenProbes(now, DestinationScope{})
+	if len(probes) != 1 {
+		t.Fatalf("expected one available probe, got %d", len(probes))
+	}
+	check(m.TenantID, m.EffectLane, 0)
+	fail()
+	check(m.TenantID, m.EffectLane, time.Minute)
+	o.recordCircuitSuccess(m, now)
+	check(m.TenantID, m.EffectLane, 0)
+}

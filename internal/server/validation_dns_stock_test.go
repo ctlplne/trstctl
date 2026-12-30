@@ -22,12 +22,15 @@ import (
 
 	xacme "golang.org/x/crypto/acme"
 
+	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto/acmekey"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/kek"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/dns/rfc2136"
 	"trstctl.com/trstctl/internal/netsec"
+	"trstctl.com/trstctl/internal/orchestrator"
 	acmesrv "trstctl.com/trstctl/internal/protocols/acme"
 )
 
@@ -288,37 +291,131 @@ func TestServedOrdersAndTheirDNSRecordsWithStockBINDAndPebble(t *testing.T) {
 		}
 	}
 
+	// A second order in this zone still needs its TXT record. Repair of
+	// the failing order must not force this one's crash cleanup to run.
+	cfg, err := h.store.GetACMEDNS01ProviderConfig(t.Context(), h.tenant, corp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const outstanding = "_acme-challenge.active.corp.test"
+	remove, err := h.srv.acmeDNS01.presentRecord(t.Context(), h.tenant, cfg, "active.corp.test", outstanding, "still-active")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkOutstanding := func() {
+		t.Helper()
+		if got := lab.txt(t, outstanding); !slices.Equal(got, []string{"still-active"}) {
+			t.Fatalf("another order lost its active TXT record: %q", got)
+		}
+	}
+	checkOutstanding()
+
 	// The TSIG key is wrong: the order waits and says why. The key is repaired
 	// and the same request gets the certificate.
 	pending := order("order-waiting", "wait.corp.test", http.StatusBadGateway)
 	if !strings.Contains(string(pending), "NOTAUTH") {
 		t.Fatalf("the waiting order does not say what the DNS server answered: %s", pending)
 	}
-	call(http.MethodPut, "/api/v1/acme/dns-01/provider-configs/"+waiting, "repair", providerBody("waiting", "wait.corp.test", "corp.test", "tsig", ""), http.StatusOK)
-	drainServedOutbox(t, h)
-	if out := order("order-waiting", "wait.corp.test", http.StatusCreated); !strings.Contains(string(out), "BEGIN CERTIFICATE") {
-		t.Fatalf("joined order: %s", out)
+	// Observe this one durable request. The CAA refusal above can still
+	// be pending, and another order still needs its TXT record. Forcing
+	// all pending work due would retract that record prematurely.
+	waitingOrder := func() (int64, string) {
+		t.Helper()
+		var id int64
+		var status string
+		var count int
+		if err := h.store.SystemPool().QueryRow(t.Context(), `SELECT id, status, count(*) OVER ()
+			FROM outbox WHERE tenant_id=$1 AND destination='external-ca.issue'
+			AND convert_from(payload,'UTF8')::jsonb->'dns_names'='["wait.corp.test"]'::jsonb`,
+			h.tenant).Scan(&id, &status, &count); err != nil || count != 1 {
+			t.Fatalf("want exactly one waiting order, got %d: %v", count, err)
+		}
+		return id, status
 	}
-	drainServedOutbox(t, h)
-	var owed int
-	if err := h.store.SystemPool().QueryRow(t.Context(), `SELECT count(*) FROM outbox
-		WHERE tenant_id = $1 AND destination = 'acme.dns01.cleanup' AND status <> 'delivered'`, h.tenant).Scan(&owed); err != nil || owed != 0 {
-		t.Fatalf("%d removals are still owed: %v", owed, err)
+	orderID, _ := waitingOrder()
+	// The parent must not spend a second attempt or open another
+	// authorization while the DNS worker cannot update this zone.
+	var openUntil time.Time
+	for _, c := range h.srv.acmeDNS01.outbox.CircuitStates() {
+		if c.TenantID == h.tenant && c.Destination == "acme.dns01:zone:wait.corp.test" && c.State == orchestrator.CircuitOpen {
+			openUntil = c.OpenUntil
+		}
+	}
+	var due time.Time
+	var attempts int
+	if err := h.store.SystemPool().QueryRow(t.Context(), `SELECT next_attempt_at, attempts
+		FROM outbox WHERE tenant_id=$1 AND id=$2 AND status='pending'`, h.tenant, orderID).Scan(&due, &attempts); err != nil ||
+		openUntil.IsZero() || due.Before(openUntil.Truncate(time.Microsecond)) || attempts != 1 {
+		t.Fatalf("order %d after DNS refusal: retry %s, zone opens for a probe at %s, attempts %d: %v", orderID, due, openUntil, attempts, err)
+	}
+	call(http.MethodPut, "/api/v1/acme/dns-01/provider-configs/"+waiting, "repair", providerBody("waiting", "wait.corp.test", "corp.test", "tsig", ""), http.StatusOK)
+	checkOutstanding()
+	// Three failed updates can open the zone circuit for one full
+	// request wait. Allow time for the probe and for issuance, without
+	// forcing a retry or resubmitting the order.
+	waitFor(t, "unattended completion of the repaired order", time.Minute, func() bool {
+		id, status := waitingOrder()
+		if id != orderID || status == "failed" || status == "cancelled" {
+			t.Fatalf("order %d became %d (%s)", orderID, id, status)
+		}
+		return status == "delivered"
+	})
+	var issued api.ExternalCAIssuedCertificate
+	out := order("order-waiting", "wait.corp.test", http.StatusCreated)
+	if err := json.Unmarshal(out, &issued); err != nil || !strings.Contains(issued.CertificatePEM, "BEGIN CERTIFICATE") || issued.Serial == "" {
+		t.Fatalf("joined order did not return its certificate and serial: %v", err)
+	}
+	info, err := certinfo.Inspect([]byte(issued.CertificatePEM))
+	if err != nil || !slices.Equal(info.DNSNames, []string{"wait.corp.test"}) {
+		t.Fatalf("wrong certificate after DNS repair: %v, %v", info.DNSNames, err)
+	}
+	if id, status := waitingOrder(); id != orderID || status != "delivered" {
+		t.Fatalf("rejoining order %d returned %d (%s)", orderID, id, status)
+	}
+	checkOutstanding()
+	if err := remove(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := lab.txt(t, outstanding); len(got) != 0 {
+		t.Fatalf("finished order left its record: %q", got)
+	}
+	// Observe cleanup independently. A missing or late removal is a
+	// failure, even if the corresponding order received its certificate.
+	waitFor(t, "all due DNS removals", acmeDNS01OutboxWait, func() bool {
+		var owed int
+		if err := h.store.SystemPool().QueryRow(t.Context(), `SELECT count(*) FROM outbox
+			WHERE tenant_id=$1 AND destination='acme.dns01.cleanup' AND status <> 'delivered'`, h.tenant).Scan(&owed); err != nil {
+			t.Fatal(err)
+		}
+		return owed == 0
+	})
+	if got := lab.txt(t, "_acme-challenge.wait.corp.test"); len(got) != 0 {
+		t.Fatalf("the repaired order left a TXT record: %q", got)
 	}
 
 	// An order that is cut off never asks for the removal. It is queued with
 	// the publish, and runs when its time comes, also after a restart.
-	cfg, err := h.store.GetACMEDNS01ProviderConfig(t.Context(), h.tenant, corp)
-	if err != nil {
-		t.Fatal(err)
-	}
 	if _, err := h.srv.acmeDNS01.presentRecord(t.Context(), h.tenant, cfg, "cut.corp.test", "_acme-challenge.cut.corp.test", "cut-off-value"); err != nil {
 		t.Fatal(err)
 	}
 	if got := lab.txt(t, "_acme-challenge.cut.corp.test"); len(got) != 1 {
 		t.Fatalf("published record: %q", got)
 	}
-	drainServedOutbox(t, h)
+	// Only this abandoned order's cleanup should become due. A second
+	// outstanding removal or a missing deadline fails the check.
+	var cleanupKey string
+	if err := h.store.SystemPool().QueryRow(t.Context(), `SELECT idempotency_key FROM outbox
+		WHERE tenant_id=$1 AND destination='acme.dns01.cleanup' AND status='pending'
+		  AND next_attempt_at>now() AND (SELECT count(*) FROM outbox WHERE tenant_id=$1
+		    AND destination='acme.dns01.cleanup' AND status <> 'delivered')=1`, h.tenant).Scan(&cleanupKey); err != nil {
+		t.Fatalf("missing unique deferred removal: %v", err)
+	}
+	if err := h.srv.acmeDNS01.outbox.Expedite(t.Context(), h.tenant, cleanupKey); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.srv.acmeDNS01.waitOutboxDeliveredRecord(t.Context(), h.tenant, destinationACMEDNS01Cleanup, cleanupKey); err != nil {
+		t.Fatal(err)
+	}
 	if got := lab.txt(t, "_acme-challenge.cut.corp.test"); len(got) != 0 {
 		t.Fatalf("the cut-off order's record stays: %q", got)
 	}
