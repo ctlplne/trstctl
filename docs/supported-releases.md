@@ -20,7 +20,8 @@ software before version 1.0.
 | Version | Fixes | How long |
 | --- | --- | --- |
 | The newest published release | Offered | Until the next release is published. |
-| The `main` branch | Offered: fixes land here first | Continuously. It is not a release. |
+| The `dev` branch | Development and verification of fixes | During development. Use a published release for installation. |
+| The `main` branch | Receives tested revisions from `dev` for release | At promotion. Use the release tag to identify what shipped. |
 | Every older release | Unavailable | Move to the newest release to get a fix. |
 
 A fix comes as a new release. There are no maintenance branches and no long-term releases, and a
@@ -56,7 +57,7 @@ otherwise. A FIPS build artifact is not a certification of the product.
 ## How a security fix reaches you
 
 1. You report the problem [privately](security/reporting.md).
-2. The fix lands on `main` and then in a new release. [Vulnerability
+2. We test the fix on `dev`, promote it to `main` and publish a new release. [Vulnerability
    management](security/vulnerability-management.md) says how severity sets the order.
 3. The release carries signed downloads and images, a software inventory and its notes. For a
    security fix a GitHub advisory names the versions concerned.

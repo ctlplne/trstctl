@@ -405,6 +405,25 @@ and tested. What remains:
 - **Plugin marketplace maturity** for third-party CAs and connectors, on the existing
   WASM capability host.
 
+### Enterprise and Provider priorities
+
+We develop on `dev` and promote a tested revision to `main` for release. Use the
+[edition table](docs/editions.md) for what ships today. These priorities describe
+work to build or verify. They carry no delivery dates or service guarantees.
+
+| Area | What an operator should be able to demonstrate |
+| --- | --- |
+| Hardware and cloud key custody | Renew with an HSM or an external KMS, recover from an outage and verify that the key stayed protected. |
+| Directory access and reviews | Provision through SCIM, sign in with SAML or LDAP, withdraw access in a review and verify that the user loses it. |
+| Policy and availability | Roll out policy across installations, pause when a site falls behind, recover from failover and verify each site's effective policy. |
+| Privileged access and compliance | Investigate multiple recorded sessions, preserve selected evidence and deliver a scheduled audit package that a reviewer can verify independently. |
+| Provider operations | Delegate customers separately, connect ticketing and fleet tools, reconcile usage against billing and prove that one customer's data stays out of another's reports. |
+
+We also plan to evaluate long-term maintenance and security backports, dedicated
+support, assisted disaster recovery, managed deployments and hands-on migration
+services. See [supported releases](docs/supported-releases.md) for current coverage.
+Operators keep self-service backup, recovery and audit export.
+
 ## Security
 
 If you find a security issue, please report it privately rather than opening a public
