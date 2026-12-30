@@ -353,7 +353,7 @@ merely reports:
 
 - **SAST — CodeQL** (`.github/workflows/codeql.yml`): static analysis of the
   Go and web-UI code with the `security-extended` query suite, on every PR,
-  on pushes to `main`, and weekly.
+  on pushes to `main` and `dev`, and weekly.
 - **Secret scanning — gitleaks** (`.github/workflows/security.yml`,
   `.gitleaks.toml`, `.gitleaksignore`): installs the same checksum-verified
   Gitleaks `v8.27.2` release used by the served scanner, then scans the

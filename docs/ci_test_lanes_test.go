@@ -452,18 +452,21 @@ func TestEditionsGateTestsThePackagesTheTagChanges(t *testing.T) {
 }
 
 // TestScheduledCIRunsHaveTheirOwnConcurrencyGroup pins the queue for each
-// workflow, event and ref. A fresh main push supersedes a stale run, even if
+// workflow, event and ref. Each new push replaces the previous one on its branch, even if
 // some jobs are still running. Retrying an older push must not cancel a newer
 // running build. Manual qualification, scheduled runs and tags stay separate.
 func TestScheduledCIRunsHaveTheirOwnConcurrencyGroup(t *testing.T) {
-	const cancel = "${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1') }}"
+	const cancel = "${{ github.event_name == 'pull_request' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && github.run_attempt == '1') }}"
 	for _, tc := range []struct{ file, group string }{
-		{"ci.yml", "ci-${{ github.event_name == 'workflow_dispatch' && (inputs.windows_agent_only && 'windows-agent' || inputs.release_gates && 'full-release') || github.event_name }}-${{ github.ref }}"},
+		{"ci.yml", "ci-${{ inputs.release_gates_only && 'release' || github.event_name == 'workflow_dispatch' && (inputs.windows_agent_only && 'windows-agent' || inputs.release_gates && 'full-release') || github.event_name }}-${{ github.ref }}"},
 		{"codeql.yml", "codeql-${{ github.event_name }}-${{ github.ref }}"},
 		{"security.yml", "security-${{ github.event_name }}-${{ github.ref }}"},
 	} {
 		t.Run(tc.file, func(t *testing.T) {
 			var wf struct {
+				On struct {
+					Push map[string][]string `yaml:"push"`
+				} `yaml:"on"`
 				Concurrency struct {
 					Group            string `yaml:"group"`
 					CancelInProgress string `yaml:"cancel-in-progress"`
@@ -472,14 +475,44 @@ func TestScheduledCIRunsHaveTheirOwnConcurrencyGroup(t *testing.T) {
 			if err := yaml.Unmarshal([]byte(read(t, "../.github/workflows/"+tc.file)), &wf); err != nil {
 				t.Fatal(err)
 			}
+			if got := wf.On.Push; len(got) != 1 || !slices.Equal(got["branches"], []string{"main", "dev"}) {
+				t.Errorf("push triggers are %v, want unfiltered pushes to both main and dev", got)
+			}
 			if got := wf.Concurrency.Group; got != tc.group {
 				t.Errorf("concurrency group is %q, want %q to isolate workflows, events and refs", got, tc.group)
 			}
 			if got := wf.Concurrency.CancelInProgress; got != cancel {
-				t.Errorf("cancel-in-progress is %q, want %q for pull requests and new pushes to main", got, cancel)
+				t.Errorf("cancel-in-progress is %q, want %q for pull requests and new pushes to main or dev", got, cancel)
 			}
 		})
 	}
+}
+
+func TestTrustAuditSeparatesScheduledAndManualRuns(t *testing.T) {
+	var wf struct {
+		Concurrency struct {
+			Group  string `yaml:"group"`
+			Cancel bool   `yaml:"cancel-in-progress"`
+		} `yaml:"concurrency"`
+	}
+	if err := yaml.Unmarshal([]byte(read(t, "../.github/workflows/trust-audit.yml")), &wf); err != nil {
+		t.Fatal(err)
+	}
+	if wf.Concurrency.Group != "trust-audit-${{ github.event_name }}-${{ github.ref }}" || wf.Concurrency.Cancel {
+		t.Errorf("manual and scheduled trust audits must be independent: %+v", wf.Concurrency)
+	}
+}
+
+func TestReleaseImageChecksRunOnBothBranches(t *testing.T) {
+	for _, step := range readCIWorkflow(t).Jobs["build-lint"].Steps {
+		if strings.TrimSpace(step.Run) == "bash scripts/ci/verify-release-bases.sh" {
+			if step.If != "${{ github.event_name == 'push' }}" {
+				t.Fatalf("release image digests must be checked on every branch push, got %q", step.If)
+			}
+			return
+		}
+	}
+	t.Fatal("missing release image digest check")
 }
 
 // TestFuzzSmokeRunsInLanesThatCoverEveryTarget keeps fuzz smoke whole after it

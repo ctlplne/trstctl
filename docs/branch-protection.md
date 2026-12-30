@@ -47,14 +47,14 @@ Merging to `main` requires:
 
 ### Which commit gets tested
 
-A new push to `main` cancels the older push in each of CI, CodeQL and
-Security scans, even if the older jobs are still passing. Check the newest
+CI, CodeQL and Security scans run on every push to `dev` and `main`.
+A new push cancels an older push on the same branch in each workflow. Check the newest
 commit for the complete set of results. A retry of an older push cannot
 cancel a newer running build. Pull requests replace earlier runs of the
 same pull request.
 
 Scheduled runs, manual checks, full manual qualification and tag releases
-use separate queues. A push to `main` leaves those runs alone. A cancelled
+use separate queues. Branch pushes leave those runs alone. A cancelled
 run cannot supply the required checks for a release.
 
 ### Required status checks
@@ -106,11 +106,18 @@ needs it, always runs and fails unless it succeeded.
 | `secret scan (gitleaks)` | `security.yml` | No committed secrets |
 | `container image scan (Trivy)` | `security.yml` | Image vulnerability scan |
 
-The release preflight uses the `release` check profile, which is the same
-required context list: a release waits for every listed CI and security check
-on its exact commit.
+The release preflight waits for all the listed checks and both CodeQL jobs.
+For each workflow, it reads the latest push run on `main` for the tagged
+commit and checks that run's own jobs. Every selected run must succeed.
+A green check on `dev`, a scheduled test or a manual run cannot qualify a release,
+even when the commit matches. A commit status alone cannot prove a job ran.
 
-On a push to `main`, the build job runs `bash scripts/ci/verify-release-bases.sh`.
+To check the development revision, run
+`TRSTCTL_REQUIRED_CHECKS_PROFILE=dev TRSTCTL_REQUIRED_CHECKS_REPO=ctlplne/trstctl scripts/ci/verify-required-checks.sh`
+from the checkout with authenticated read access to GitHub Actions and checks.
+The output identifies each run, attempt and check suite.
+
+On a push to `main` or `dev`, the build job runs `bash scripts/ci/verify-release-bases.sh`.
 It compares all four live container image digests with
 `.github/base-image-digests.env` and reports every mismatch. Run the same
 command just before tagging. If a tag moved, verify the upstream change,

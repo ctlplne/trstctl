@@ -2,11 +2,11 @@ name: CodeQL
 
 # Static application security testing (SAST) for the Go control plane and the
 # web UI. CodeQL findings at or above its default severity fail the check, so a
-# vulnerable pattern cannot merge (SF.1). Runs on every PR, on pushes to main,
+# vulnerable pattern cannot merge (SF.1). Runs on every PR, on pushes to main and dev,
 # and weekly to catch newly published queries against unchanged code.
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
   schedule:
     - cron: "27 3 * * 1" # Mondays 03:27 UTC
@@ -18,11 +18,11 @@ permissions:
   security-events: write
   actions: read
 
-# A new main push replaces the previous push, even while jobs are running.
+# A new main or dev push replaces the previous push on that branch.
 # Retrying an old push must never cancel a newer running build.
 concurrency:
   group: codeql-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && github.run_attempt == '1') }}
 
 # Every actions/setup-go step sets GOTOOLCHAIN=local for itself only: setup-go
 # installs go.mod's `go` version, and with the default GOTOOLCHAIN=auto its own

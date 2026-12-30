@@ -15,8 +15,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: trust-audit-${{ github.ref }}
-  cancel-in-progress: true
+  group: trust-audit-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
 
 # Every actions/setup-go step sets GOTOOLCHAIN=local for itself only: setup-go
 # installs go.mod's `go` version, and with the default GOTOOLCHAIN=auto its own

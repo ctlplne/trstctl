@@ -623,6 +623,11 @@ func TestReleaseRequiresRequiredCheckPreflight(t *testing.T) {
 		}
 	}
 
+	preflight := strings.SplitN(release, "\n  required-checks:\n", 2)
+	if len(preflight) != 2 || !strings.Contains(strings.SplitN(preflight[1], "\n  release-evidence:", 2)[0], "actions: read") {
+		t.Error("release preflight must read the push runs associated with the exact commit")
+	}
+
 	for _, job := range []string{"image:", "agent-windows:", "helm-chart:"} {
 		start := strings.Index(release, "\n  "+job)
 		if start < 0 {

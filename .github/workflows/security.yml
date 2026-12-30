@@ -13,11 +13,11 @@ on:
 permissions:
   contents: read
 
-# A new main push replaces the previous push, even while jobs are running.
+# A new main or dev push replaces the previous push on that branch.
 # Retrying an old push must never cancel a newer running build.
 concurrency:
   group: security-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && github.run_attempt == '1') }}
 
 env:
   GITLEAKS_VERSION: "v8.27.2"

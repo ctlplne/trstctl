@@ -29,7 +29,7 @@ resolve_commit_sha() {
 }
 
 fetch_status_json() {
-	if [ -n "${TRSTCTL_REQUIRED_CHECKS_STATUS_JSON:-}" ]; then
+	if [ "$live" = false ]; then
 		jq -ce 'if (.statuses | type) == "array" then . else error("invalid commit-status response: statuses must be an array") end' "$TRSTCTL_REQUIRED_CHECKS_STATUS_JSON"
 		return
 	fi
@@ -41,45 +41,68 @@ fetch_status_json() {
 		jq -ce 'if (.statuses | type) == "array" then . else error("invalid commit-status response: statuses must be an array") end'
 }
 
+# A commit can belong to several refs. Select the push run first and ask
+# for its own check suite, so a later run on another ref cannot stand in.
+fetch_push_checks_json() {
+	local runs selected path run attempt suite checks
+	runs="$(gh api -X GET --paginate "repos/${repo}/actions/runs" \
+		-f event=push -f branch="$branch" -f head_sha="$sha" -F per_page=100 |
+		jq -sce 'if length > 0 and all(.[]; (.workflow_runs | type) == "array")
+			then [.[].workflow_runs[]] else error("invalid workflow-runs response") end')" || return 1
+	selected="$(jq -er --arg sha "$sha" --arg branch "$branch" '
+		[.[] | select(.event == "push" and .head_branch == $branch and .head_sha == $sha)] as $runs |
+		["ci","security","codeql"][] as $workflow |
+		($runs | map(select(.path == (".github/workflows/" + $workflow + ".yml"))) | max_by(.id)) as $run |
+		if $run.status == "completed" and $run.conclusion == "success" and
+			([$run.id,$run.run_attempt,$run.check_suite_id] | all(type == "number" and . > 0))
+		then [$workflow,$run.id,$run.run_attempt,$run.check_suite_id] | @tsv
+		else error("missing or unsuccessful " + $workflow + " push on " + $branch + " at " + $sha)
+		end' <<<"$runs")" || return 1
+	while IFS=$'\t' read -r path run attempt suite; do
+		echo "$branch push $sha: $path run $run attempt $attempt suite $suite" >&2
+		checks="$(gh api -X GET --paginate "repos/${repo}/check-suites/${suite}/check-runs" \
+			-f filter=latest -F per_page=100 |
+			jq -sce --arg sha "$sha" --argjson suite "$suite" --arg workflow "$path" '
+				if length > 0 and all(.[]; (.check_runs | type) == "array")
+				then [.[].check_runs[] |
+					select(.head_sha == $sha and .check_suite.id == $suite and .app.slug == "github-actions") |
+					{name,status,conclusion,id,started_at,completed_at,workflow:$workflow}]
+				else error("invalid check-runs response: every page must contain a check_runs array")
+				end')" || return 1
+		printf '%s\n' "$checks"
+	done <<<"$selected"
+}
+
 fetch_check_runs_json() {
-	if [ -n "${TRSTCTL_REQUIRED_CHECKS_CHECK_RUNS_JSON:-}" ]; then
+	# Local unit fixtures exercise the policy evaluator without remote data.
+	if [ "$live" = false ]; then
 		jq -ce 'if (.check_runs | type) == "array" then . else error("invalid check-runs response: check_runs must be an array") end' "$TRSTCTL_REQUIRED_CHECKS_CHECK_RUNS_JSON"
 		return
 	fi
-	if [ -z "$repo" ] || [ -z "$sha" ]; then
-		echo "GITHUB_REPOSITORY and GITHUB_SHA, or TRSTCTL_REQUIRED_CHECKS_REPO and TRSTCTL_REQUIRED_CHECKS_SHA, are required" >&2
-		exit 2
-	fi
-	gh api -X GET --paginate "repos/${repo}/commits/${sha}/check-runs" -F per_page=100 |
-		jq -se 'if length > 0 and all(.[]; (.check_runs | type) == "array")
-			then {check_runs: [.[].check_runs[]]}
-			else error("invalid check-runs response: every page must contain a check_runs array")
-			end'
+	fetch_push_checks_json | jq -sce '{check_runs: add}'
 }
 
 case "$profile" in
-	main)
-		required="$(jq -r '.required_status_checks.contexts[]' "$policy")"
-		;;
-	release)
-		# A release waits for every check main requires, on its exact commit.
-		# This is the proof that the full CI lanes are green for the tag: the
-		# release's own ci.yml call runs only its selected qualification gates
-		# (release_gates_only), inside the release workflow itself.
-		required="$(jq -r '.required_status_checks.contexts[]' "$policy")"
-		;;
+	main|release) branch=main ;;
+	dev) branch=dev ;;
 	*)
 		echo "unknown required-checks profile: ${profile}" >&2
 		exit 2
 		;;
 esac
+required="$(jq -r '.required_status_checks.contexts[]' "$policy")"
 if [ -z "$required" ]; then
 	echo "no required checks in ${policy}" >&2
 	exit 2
 fi
 
-if [ -z "${TRSTCTL_REQUIRED_CHECKS_STATUS_JSON:-}" ] || [ -z "${TRSTCTL_REQUIRED_CHECKS_CHECK_RUNS_JSON:-}" ]; then
+live=true
+if [ "$profile" != main ] || [ -z "${TRSTCTL_REQUIRED_CHECKS_STATUS_JSON:-}" ] || [ -z "${TRSTCTL_REQUIRED_CHECKS_CHECK_RUNS_JSON:-}" ]; then
 	sha="$(resolve_commit_sha "$sha")"
+	# CodeQL has its own matrix and no fixed branch-protection context.
+	required="$(printf '%s\n%s\n%s' "$required" 'analyze (go)' 'analyze (javascript-typescript)')"
+else
+	live=false
 fi
 
 evaluate_once() {
@@ -89,7 +112,7 @@ evaluate_once() {
 	local pending=()
 	local failed=()
 	local passed=0
-	local ctx state check_state
+	local ctx state check_state workflow
 
 	while IFS= read -r ctx; do
 		[ -n "$ctx" ] || continue
@@ -99,8 +122,13 @@ evaluate_once() {
 			| last
 			| .state // ""
 		' <<<"$status_json")"
-		check_state="$(jq -r --arg ctx "$ctx" '
-			[.check_runs[]? | select(.name == $ctx)]
+		case "$ctx" in
+			"analyze (go)"|"analyze (javascript-typescript)") workflow=codeql ;;
+			"secret scan (gitleaks)"|"container image scan (Trivy)") workflow=security ;;
+			*) workflow=ci ;;
+		esac
+		check_state="$(jq -r --arg ctx "$ctx" --arg workflow "$workflow" --argjson live "$live" '
+			[.check_runs[]? | select(.name == $ctx and ($live == false or .workflow == $workflow))]
 			| sort_by(.created_at // .started_at // .completed_at // "", .id // 0)
 			| last
 			| if . == null then "" else "\(.status // "") \(.conclusion // "")" end
@@ -121,7 +149,7 @@ evaluate_once() {
 				pending+=("$ctx")
 				;;
 			"")
-				if [ "$state" = "success" ]; then
+				if [ "$live" = false ] && [ "$state" = "success" ]; then
 					passed=$((passed + 1))
 				else
 					missing+=("$ctx")
@@ -154,9 +182,8 @@ evaluate_once() {
 }
 
 for attempt in $(seq 1 "$attempts"); do
-	status_json="$(fetch_status_json)"
-	check_runs_json="$(fetch_check_runs_json)"
-	if evaluate_once "$status_json" "$check_runs_json"; then
+	if status_json="$(fetch_status_json)" && check_runs_json="$(fetch_check_runs_json)" &&
+		evaluate_once "$status_json" "$check_runs_json"; then
 		exit 0
 	fi
 	if [ "$attempt" -lt "$attempts" ]; then
@@ -165,5 +192,5 @@ for attempt in $(seq 1 "$attempts"); do
 	fi
 done
 
-echo "release preflight failed: required CI/security checks are not all green" >&2
+echo "$branch preflight failed: required CI/security checks are not all green" >&2
 exit 1

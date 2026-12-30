@@ -162,6 +162,7 @@ jobs:
     timeout-minutes: 90 # TEST-003 (waits for full CI/security contexts on the tag SHA)
     permissions:
       contents: read
+      actions: read
       checks: read
       statuses: read
     steps:

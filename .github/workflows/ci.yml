@@ -1,11 +1,11 @@
 name: CI
 
-# Build, test, and lint the module on every pull request and on pushes to main.
+# Build, test, and lint the module on every pull request and on pushes to main and dev.
 # The nightly schedule drives the deeper fuzz budget (FUZZ-003); per-PR runs use a
 # short smoke budget so the regression net is exercised on every change.
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -48,12 +48,12 @@ env:
   # Core proof clears it for its copy without ee/.
   TRSTCTL_REQUIRE_PAID_CODE: "1"
 
-# A new main push replaces the previous push, even while jobs are running.
+# A new main or dev push replaces the previous push on that branch.
 # Retrying an old push must never cancel a newer running build.
 # Give scheduled, manual, full qualification, Windows agent and tag runs independent queues.
 concurrency:
-  group: ci-${{ github.event_name == 'workflow_dispatch' && (inputs.windows_agent_only && 'windows-agent' || inputs.release_gates && 'full-release') || github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1') }}
+  group: ci-${{ inputs.release_gates_only && 'release' || github.event_name == 'workflow_dispatch' && (inputs.windows_agent_only && 'windows-agent' || inputs.release_gates && 'full-release') || github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && github.run_attempt == '1') }}
 
 # Every actions/setup-go step sets GOTOOLCHAIN=local for itself only: setup-go
 # installs go.mod's `go` version, and with the default GOTOOLCHAIN=auto its own
@@ -484,7 +484,7 @@ jobs:
           filter: blob:none
 
       - name: Check the four release image digests before tagging
-        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        if: ${{ github.event_name == 'push' }}
         run: bash scripts/ci/verify-release-bases.sh
 
       - name: Set up Go
