@@ -783,7 +783,7 @@ func (p *AuthorityProjection) applyTx(ctx context.Context, tx pgx.Tx, event even
 }
 
 func (p AuthorityEvent) hasState() bool {
-	return p.Tenant != nil || p.Operator != nil || p.Delegation != nil || len(p.Delegations) > 0 ||
+	return p.Tenant != nil || p.Operator != nil || p.Role != nil || p.Delegation != nil || len(p.Delegations) > 0 ||
 		p.Quota != nil || p.Brand != nil || p.Grant != nil || p.Template != nil || p.TemplateApplication != nil ||
 		p.BillingCompany != nil || p.DNSName != nil || p.SignIn != nil
 }
@@ -923,6 +923,9 @@ func validateAuthorityEvent(event eventspec.Event, payload AuthorityEvent) error
 			return fmt.Errorf("provider: %s delegation tenant mismatch %q/%q",
 				event.Type, event.TenantID, delegation.CustomerID)
 		}
+	}
+	if payload.Role != nil && event.TenantID != providerAuthorityTenant {
+		return fmt.Errorf("provider: %s role authority tenant mismatch %q", event.Type, event.TenantID)
 	}
 	if payload.Operator != nil && event.TenantID != providerAuthorityTenant {
 		return fmt.Errorf("provider: %s operator authority tenant mismatch %q", event.Type, event.TenantID)
