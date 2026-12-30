@@ -228,7 +228,11 @@ var osTrustStorePrefixes = []string{
 // osTrustStoreFile tells whether path is a file of the operating system's own trust store.
 func osTrustStoreFile(path string) bool {
 	path = filepath.ToSlash(filepath.Clean(path))
-	path = strings.TrimPrefix(path, "/private") // macOS keeps /etc under /private/etc
+	// Match macOS /private/etc against the /etc trust store rules.
+	// Stripping /private elsewhere can hide a service CA under /private/usr.
+	if strings.HasPrefix(path, "/private/etc/") {
+		path = strings.TrimPrefix(path, "/private")
+	}
 	for _, prefix := range osTrustStorePrefixes {
 		if strings.HasPrefix(path, prefix) {
 			return true

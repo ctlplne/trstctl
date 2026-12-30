@@ -36,18 +36,36 @@ func TestFilesystemScanLeavesOperatingSystemRootsToTheTrustStoreSource(t *testin
 
 func TestOperatingSystemTrustStorePaths(t *testing.T) {
 	for path, want := range map[string]bool{
-		"/etc/ssl/cert.pem":                    true,
-		"/private/etc/ssl/cert.pem":            true,
-		"/etc/ssl/certs/ca-certificates.crt":   true,
-		"/etc/pki/tls/certs/ca-bundle.crt":     true,
-		"/etc/pki/ca-trust/extracted/pem/x":    true,
-		"/etc/nginx/tls/site.crt":              false,
-		"/etc/pki/tls/certs/site.crt":          false,
-		"/etc/ssl/private/site.key":            false,
-		"/home/me/etc/ssl/certs/ca-bundle.crt": false,
+		"/etc/ssl/cert.pem":                           true,
+		"/private/etc/ssl/certs/root.pem":             true,
+		"/private/etc/local/../ssl/certs/root.pem":    true,
+		"/private/usr/share/ca-certificates/root.crt": false,
+		"/private/tmp/etc/ssl/certs/root.pem":         false,
+		"/private/etc-old/ssl/certs/root.pem":         false,
+		"/private/etc/ssl/cert.pem":                   true,
+		"/etc/ssl/certs/ca-certificates.crt":          true,
+		"/etc/pki/tls/certs/ca-bundle.crt":            true,
+		"/etc/pki/ca-trust/extracted/pem/x":           true,
+		"/etc/nginx/tls/site.crt":                     false,
+		"/etc/pki/tls/certs/site.crt":                 false,
+		"/etc/ssl/private/site.key":                   false,
+		"/home/me/etc/ssl/certs/ca-bundle.crt":        false,
 	} {
 		if got := osTrustStoreFile(path); got != want {
 			t.Errorf("osTrustStoreFile(%q) = %v, want %v", path, got, want)
 		}
+	}
+}
+
+func TestTrustStorePrefixUnderPrivateTmpIsLiteral(t *testing.T) {
+	previous := osTrustStorePrefixes
+	osTrustStorePrefixes = []string{"/private/tmp/trust/"}
+	t.Cleanup(func() { osTrustStorePrefixes = previous })
+
+	if !osTrustStoreFile("/private/tmp/trust/root.pem") {
+		t.Fatal("an exact trust store path lost its /private prefix")
+	}
+	if osTrustStoreFile("/private/tmp/trust-old/root.pem") {
+		t.Fatal("a different directory matched the private trust store")
 	}
 }
