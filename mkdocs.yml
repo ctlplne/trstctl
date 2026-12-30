@@ -121,7 +121,7 @@ nav:
           - Backup and disaster recovery: disaster-recovery.md
           - Disaster recovery drill: runbooks/disaster-recovery-drill.md
           - Migrations and upgrades: migrations.md
-          - Release notes 0.7.7: release-notes/0.7.7.md
+          - Release notes 0.7.8: release-notes/0.7.8.md
           - Upgrade rollback: runbooks/upgrade-rollback.md
           - Upgrade the Linux packages: runbooks/upgrade-packages.md
           - Compose backup and restore: runbooks/compose-backup-restore.md

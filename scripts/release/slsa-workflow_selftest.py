@@ -8,8 +8,10 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import tempfile
+import warnings
 import zipfile
 from textwrap import dedent
 
@@ -46,6 +48,7 @@ assert found == 14, found
 msi_step = jobs["agent-windows"].split("      - name: Verify the checksum manifest\n", 1)[1]
 msi_check = dedent(msi_step.split("        run: |\n", 1)[1].split("\n      - name:", 1)[0])
 msi_tools = r"""
+unzip() { echo 'unzip is unavailable on the Windows runner' >&2; return 127; }
 msiinfo() {
   printf 'ProductVersion\t%s\r\n' "$PRODUCT_VERSION"
 }
@@ -59,11 +62,14 @@ msiextract() {
     changed) echo changed >> "$2/Program Files/trstctl/trstctl-agent.exe" ;;
     duplicate) cp dist/trstctl-agent.exe "$2/trstctl-agent.exe" ;;
   esac
-  mkdir -p "$2/Program Files/trstctl/licenses"
+  licenses="$2/Program Files/trstctl/licenses"
+  mkdir -p "$licenses"
+  cp terms/* "$licenses/"
   case "$CASE" in
-    unlicensed) ;;
-    other-license) echo other > "$2/Program Files/trstctl/licenses/LICENSE" ;;
-    *) echo terms > "$2/Program Files/trstctl/licenses/LICENSE" ;;
+    unlicensed) rm "$licenses/LICENSE" ;;
+    other-license) echo other > "$licenses/LICENSE" ;;
+    extra-msi) echo extra > "$licenses/extra" ;;
+    duplicate-msi) mkdir -p "$2/Other/trstctl"; cp -R "$licenses" "$2/Other/trstctl/" ;;
   esac
 }
 cmp() {
@@ -71,26 +77,62 @@ cmp() {
   command cmp "$@"
 }
 """
-for case in ("valid", "changed", "missing", "duplicate", "unlicensed", "other-license", "wrong-version",
-             "wrong-checksum"):
+for case in ("valid", "valid-ee", "changed", "missing", "duplicate", "unlicensed", "other-license",
+             "wrong-version", "wrong-checksum", "wrong-zip-checksum", "extra-msi", "duplicate-msi",
+             "missing-both", "empty-license", "missing-zip", "extra-zip", "duplicate-zip", "zip-link",
+             "zip-traversal", "broken-zip"):
     with tempfile.TemporaryDirectory() as tmp:
         dist = Path(tmp) / "dist"
         dist.mkdir()
+        checker = Path(tmp) / "scripts/release/check-windows-licenses.py"
+        checker.parent.mkdir(parents=True)
+        checker.write_bytes((repo / "scripts/release/check-windows-licenses.py").read_bytes())
+        terms = Path(tmp) / "terms"
+        terms.mkdir()
+        for name in ("LICENSE", "NOTICE", "SOURCE.txt", "THIRD_PARTY_NOTICES.txt"):
+            (terms / name).write_bytes((name + "\n").encode())
+        if case == "valid-ee":
+            (terms / "LICENSE.ee").write_bytes(b"enterprise\n")
+        if case == "missing-both":
+            (terms / "NOTICE").unlink()
+        if case == "empty-license":
+            (terms / "LICENSE").write_bytes(b"")
+        archive = dist / "trstctl-agent-windows-licenses.zip"
+        subprocess.run(["python3", str(repo / "scripts/release/legal-archive.py"), terms, archive], check=True)
+        if case == "missing-zip":
+            (terms / "LICENSE.ee").write_bytes(b"enterprise\n")
+        elif case in ("extra-zip", "duplicate-zip", "zip-traversal"):
+            with zipfile.ZipFile(archive, "a") as legal, warnings.catch_warnings():
+                warnings.filterwarnings("ignore", "Duplicate name: 'licenses/LICENSE'", UserWarning)
+                name = {"extra-zip": "licenses/extra", "duplicate-zip": "licenses/LICENSE",
+                        "zip-traversal": "licenses/../extra"}[case]
+                legal.writestr(name, b"LICENSE\n")
+        elif case == "zip-link":
+            with zipfile.ZipFile(archive, "w") as legal:
+                for path in terms.iterdir():
+                    entry = zipfile.ZipInfo("licenses/" + path.name)
+                    if path.name == "LICENSE":
+                        entry.external_attr = (stat.S_IFLNK | 0o777) << 16
+                    legal.writestr(entry, path.read_bytes())
+        elif case == "broken-zip":
+            archive.write_bytes(b"not a zip")
         sums = []
         for name in ("trstctl-agent.exe", "trstctl-agent.msi"):
             data = name.encode()
             (dist / name).write_bytes(data)
             sums.append(hashlib.sha256(data).hexdigest() + "  " + name)
-        with zipfile.ZipFile(dist / "trstctl-agent-windows-licenses.zip", "w") as legal:
-            legal.writestr("licenses/LICENSE", "terms\n")
+        sums.append(hashlib.sha256(archive.read_bytes()).hexdigest() + "  " + archive.name)
         (dist / "SHA256SUMS").write_text("\n".join(sums) + "\n")
         if case == "wrong-checksum":
             (dist / "trstctl-agent.msi").write_bytes(b"wrong")
+        if case == "wrong-zip-checksum":
+            with zipfile.ZipFile(archive, "a") as legal:
+                legal.comment = b"changed"
         env = dict(PATH=os.environ["PATH"], CASE=case, GITHUB_REF_NAME="v1.2.3",
                    PRODUCT_VERSION="1.2.4" if case == "wrong-version" else "1.2.3")
         result = subprocess.run(["bash", "-c", msi_tools + msi_check], cwd=tmp, env=env,
                                 capture_output=True, text=True, timeout=10)
-        assert (result.returncode == 0) == (case == "valid"), (case, result.stdout, result.stderr)
+        assert (result.returncode == 0) == (case in ("valid", "valid-ee")), (case, result.stdout, result.stderr)
         assert sorted(p.name for p in dist.iterdir()) == [
             "SHA256SUMS", "trstctl-agent-windows-licenses.zip", "trstctl-agent.exe", "trstctl-agent.msi"]
 

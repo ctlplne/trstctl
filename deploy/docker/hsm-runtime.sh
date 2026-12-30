@@ -55,6 +55,15 @@ install -Dm644 /usr/share/p11-kit/modules/softhsm2.module "$root"/usr/share/p11-
 install -d -m 0700 -o 65532 -g 65532 "$root"/run/trstctl "$root"/var/lib/softhsm/tokens
 ln -s /run "$root"/var/run
 
+# BuildKit's user-mode emulator starts a child through /proc/self/exe.
+# The isolated filesystem has no procfs. Supply the same emulator there
+# just for the checks, in directories created by this build.
+emulator=/dev/.buildkit_qemu_emulator
+if [ -x "$emulator" ]; then
+    mkdir "$root/proc" "$root/proc/self"
+    install -m755 "$emulator" "$root/proc/self/exe"
+fi
+
 case "$1" in
     signer-hsm)
         install -d -m 0700 -o 65532 -g 65532 "$root"/data/signer
@@ -84,6 +93,12 @@ case "$1" in
     *) exit 1 ;;
 esac
 chroot "$root" "$loader" --list /usr/lib/softhsm/libsofthsm2.so
+
+if [ -x "$emulator" ]; then
+    rm "$root/proc/self/exe"
+    rmdir "$root/proc/self" "$root/proc"
+fi
+test ! -e "$root/proc"
 
 # Bookworm records the complete source packages. Check which parts actually
 # ship. No glibc converter directory, external locales or MiniZip may enter

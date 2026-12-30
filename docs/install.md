@@ -35,7 +35,7 @@ installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githu
 ```
 
 To start a specific published release, replace the final `--compose` with
-`--compose v0.7.7` or `v0.7.7 --compose`. Use the tag you want to install.
+`--compose v0.7.8` or `v0.7.8 --compose`. Use the tag you want to install.
 Replace the final `--compose` with `--help` to see the options before installing.
 
 If Docker reports `EOF` while reading a registry token or image manifest, the
@@ -76,7 +76,7 @@ Use `docker compose stop` to stop the evaluation and `docker compose start` to
 resume with the same credentials and data. To move to another release, follow
 [Compose backup, upgrade and rollback](runbooks/compose-upgrade.md). To lose the Docker host and get the same
 installation back, [back up and restore the stack](runbooks/compose-backup-restore.md). The stack binds its published ports
-only to localhost. Since 0.7.7, each port is one setting in `.env` beside `compose.yaml`: `TRSTCTL_CONSOLE_PORT`
+only to localhost. Since 0.7.8, each port is one setting in `.env` beside `compose.yaml`: `TRSTCTL_CONSOLE_PORT`
 (default 8443), `TRSTCTL_AGENT_PORT` (19443) and `TRSTCTL_RENEWAL_PORT` (19444). Add the line, for example
 `TRSTCTL_AGENT_PORT=39443`, and run `docker compose up --detach --wait` again. The address that agents are told
 follows `TRSTCTL_AGENT_PORT`; point agents that you installed earlier at the new address. Production deployment and source-based evaluation follow below.
@@ -116,8 +116,8 @@ The release workflow packages four executables together so the control plane can
 installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/56b9dc55069c99dc61b2f980765e85de39ca27ee/scripts/install-standalone.sh) && bash -c "$installer" -- --start
 ```
 
-To choose a published version, replace the final `--start` with `--start v0.7.7`
-or `v0.7.7 --start`. Replace it with `--help` to see all modes. Keep the
+To choose a published version, replace the final `--start` with `--start v0.7.8`
+or `v0.7.8 --start`. Replace it with `--help` to see all modes. Keep the
 separate `--` after `bash -c "$installer"` so Bash passes the first option
 through to the installer.
 

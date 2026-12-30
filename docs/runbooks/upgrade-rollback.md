@@ -303,7 +303,7 @@ pipelines on a test installation first.
   HSM, the report retention (`audit.report_retention`), and the Provider's ticketing, billing,
   monitoring and documentation connections and the adding of a managed customer. Without a current
   license nothing new of these starts, and no scheduled report is removed. Read the
-  [table of features](../release-notes/0.7.7.md#features-that-need-a-license-now) first.
+  [table of features](../release-notes/0.7.8.md#features-that-need-a-license-now) first.
 - **Searching across session recordings needs an Enterprise license.** Finding a recording by
   session, account, target or time, and opening, verifying, exporting and holding it stay free.
 - **An offline site's CA key in an HSM needs an Enterprise license**, like the other keys that an

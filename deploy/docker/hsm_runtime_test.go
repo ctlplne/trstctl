@@ -52,3 +52,27 @@ func TestHSMRuntimeChecksPackageContents(t *testing.T) {
 		}
 	}
 }
+
+// BuildKit's guest exec needs /proc/self/exe inside the new root. Keep every
+// loader and tool check between setup and removal of that build-only file.
+func TestHSMRuntimeChecksUnderBuildKitEmulation(t *testing.T) {
+	script := readArtifact(t, "hsm-runtime.sh")
+	before, rest, ok := strings.Cut(script, `install -m755 "$emulator" "$root/proc/self/exe"`)
+	if !ok || !strings.Contains(before, "emulator=/dev/.buildkit_qemu_emulator") || strings.Contains(before, "chroot ") {
+		t.Fatal("stage BuildKit's emulator before the first isolated tool runs")
+	}
+	checks, after, ok := strings.Cut(rest, `rm "$root/proc/self/exe"`)
+	if !ok || strings.Contains(after, "chroot ") || !strings.Contains(after, `rmdir "$root/proc/self" "$root/proc"`) {
+		t.Fatal("remove the temporary emulator and its directories after all checks")
+	}
+	for _, check := range []string{
+		`chroot "$root" "$loader" --list "/usr/lib/$multi/$lib"`,
+		`chroot "$root" /usr/bin/softhsm2-util --version`,
+		`chroot "$root" /usr/bin/pkcs11-tool --module /usr/lib/softhsm/libsofthsm2.so --list-slots`,
+		`chroot "$root" "$loader" --list /usr/lib/softhsm/libsofthsm2.so`,
+	} {
+		if !strings.Contains(checks, check) {
+			t.Errorf("missing isolated check %q", check)
+		}
+	}
+}

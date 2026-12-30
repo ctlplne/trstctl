@@ -1792,15 +1792,9 @@ jobs:
             exit 1
           fi
           cmp dist/trstctl-agent.exe "${files[0]}"
-          # The installer and the zip carry the same license files.
-          unzip -q -d "$extracted/zip" dist/trstctl-agent-windows-licenses.zip
-          for legal in "$extracted/zip/licenses/"*; do
-            installed="$(find "$extracted" -type f -path "*/trstctl/licenses/$(basename "$legal")" -print)"
-            if [[ -z "$installed" ]] || ! cmp "$legal" "$installed"; then
-              echo "::error::the MSI does not install the license file $(basename "$legal")"
-              exit 1
-            fi
-          done
+          # Compare the ZIP directly with the extracted MSI using the same Python
+          # runtime that created it. Both paths stay relative to this checkout.
+          python3 -I scripts/release/check-windows-licenses.py "$extracted" dist/trstctl-agent-windows-licenses.zip
 
       - name: Compute SLSA subjects (Windows agent assets)
         id: slsa_subjects
