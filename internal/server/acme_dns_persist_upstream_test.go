@@ -5,6 +5,8 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net"
 	"strings"
 	"sync"
 	"testing"
@@ -22,12 +24,67 @@ import (
 type persistTXT struct {
 	mu  sync.Mutex
 	txt map[string][]string
+	err error
 }
 
 func (r *persistTXT) LookupTXT(_ context.Context, name string) ([]string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return append([]string(nil), r.txt[name]...), nil
+	return append([]string(nil), r.txt[name]...), r.err
+}
+
+func TestUpstreamDNSPersistRequiresACompletedLookupBeforePublishing(t *testing.T) {
+	ctx := t.Context()
+	h := newServedHarness(t, config.Protocols{})
+	seedDNS01Config(t, ctx, h, store.ACMEDNS01ProviderConfig{
+		Name: "persist-lookup", Provider: "manual", Zone: "persist.test",
+		AllowedMethods: []string{"dns-01"}, AllowUpstreamDV: true,
+	})
+	h.srv.acmeDNS01.caaResolver = &countingCAAResolver{}
+	h.srv.acmeDNS01.zones = nil
+	holder := &upstreamDVHolder{}
+	holder.set(h.srv.acmeDNS01, h.log)
+	binding := holder.bind("ca.example.test", "persist-lookup").withPersist(true)
+	req := acmekey.ChallengeRequest{
+		TenantID: h.tenant, Type: acmekey.ChallengeDNSPersist01, Identifier: "lookup.persist.test",
+		IssuerDomainNames: []string{"ca.example.test"}, AccountURI: "https://ca.example.test/acme/acct/7",
+	}
+	const name = "_validation-persist.lookup.persist.test"
+	value := acme.DNSPersistRecordValue("ca.example.test", req.AccountURI, false)
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"SERVFAIL", &net.DNSError{Name: name, Err: "SERVFAIL", IsTemporary: true}},
+		{"REFUSED", &net.DNSError{Name: name, Err: "REFUSED"}},
+		{"timeout", context.DeadlineExceeded},
+		{"unavailable", errors.New("resolver unavailable")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// A partial reply with an error cannot prove either presence or absence.
+			h.srv.acmeDNS01.txtResolvers = []acme.Resolver{&persistTXT{txt: map[string][]string{name: {value}}, err: tc.err}}
+			before := countUpstreamPresentRows(t, ctx, h)
+			attempt, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			retract, err := binding.Solve(attempt, req)
+			if retract != nil || attempt.Err() != nil || !errors.Is(err, tc.err) {
+				t.Errorf("failed lookup returned retract=%v err=%v, want the resolver error", retract != nil, err)
+			}
+			if writes := countUpstreamPresentRows(t, ctx, h) - before; writes != 0 {
+				t.Fatalf("standing TXT writes after failed lookup = %d, want zero", writes)
+			}
+		})
+	}
+
+	// A confirmed missing name permits a write. No worker drains this outbox.
+	h.srv.acmeDNS01.txtResolvers = []acme.Resolver{&persistTXT{err: &net.DNSError{Name: name, Err: "NXDOMAIN", IsNotFound: true}}}
+	before := countUpstreamPresentRows(t, ctx, h)
+	attempt, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	retract, _ := binding.Solve(attempt, req)
+	cancel()
+	if writes := countUpstreamPresentRows(t, ctx, h) - before; retract != nil || writes != 1 {
+		t.Fatalf("NXDOMAIN returned retract=%v and queued %d writes, want one standing TXT write", retract != nil, writes)
+	}
 }
 
 // P1: with upstream_dns_persist on, the upstream client prefers

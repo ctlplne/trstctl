@@ -225,6 +225,12 @@ func (v DNSPersistValidator) ValidatePersist(ctx context.Context, domain, accoun
 	return v.ValidatePersistAccount(ctx, domain, DNSPersistAccount{URL: accountURI}, issuers)
 }
 
+// DNSPersistNoMatchError means DNS answered but no record authorized this
+// account. An upstream solver may publish its own record only in this case.
+type DNSPersistNoMatchError struct{ reason string }
+
+func (e *DNSPersistNoMatchError) Error() string { return "acme: dns-persist-01: " + e.reason }
+
 // ValidatePersistAccount is ValidatePersist for an account named by its URL
 // and key thumbprints, as the hashed accounturi needs.
 func (v DNSPersistValidator) ValidatePersistAccount(ctx context.Context, domain string, acct DNSPersistAccount, issuers []string) error {
@@ -310,17 +316,17 @@ func (v DNSPersistValidator) ValidatePersistAccount(ctx context.Context, domain 
 		}
 	}
 	if len(refusals) == 0 {
+		detail := "no TXT record at " + exact + " names this CA"
 		if len(names) > 1 {
-			return fmt.Errorf("acme: dns-persist-01: no TXT record at %s names this CA, nor at a parent domain up to %s",
-				exact, names[len(names)-1])
+			detail += ", nor at a parent domain up to " + names[len(names)-1]
 		}
-		return fmt.Errorf("acme: dns-persist-01: no TXT record at %s names this CA", exact)
+		return &DNSPersistNoMatchError{reason: detail}
 	}
 	parts := make([]string, 0, len(refusals))
 	for _, r := range refusals {
 		parts = append(parts, "the record at "+r.name+" names this CA, but "+strings.Join(r.reasons, "; "))
 	}
-	return errors.New("acme: dns-persist-01: " + strings.Join(parts, "; "))
+	return &DNSPersistNoMatchError{reason: strings.Join(parts, "; ")}
 }
 
 // dnsPersistConfig is this server's dns-persist-01 offer.

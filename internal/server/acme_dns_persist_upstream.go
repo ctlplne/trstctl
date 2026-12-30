@@ -149,8 +149,14 @@ func (s *upstreamACMEDNS01Solver) solvePersist(ctx context.Context, req acmekey.
 		who.KeyThumbprints = []string{req.AccountKeyThumbprint}
 		accountRef = hashed
 	}
-	if validator.ValidatePersistAccount(ctx, identifier, who, standing) == nil {
+	err = validator.ValidatePersistAccount(ctx, identifier, who, standing)
+	if err == nil {
 		return nil, nil
+	}
+	// A failed lookup tells us nothing about what is already published.
+	var noMatch *acme.DNSPersistNoMatchError
+	if !errors.As(err, &noMatch) {
+		return nil, err
 	}
 	value := acme.DNSPersistRecordValue(issuer, accountRef, wildcard)
 	// The record is meant to stand. Removing it is the operator's act, and the

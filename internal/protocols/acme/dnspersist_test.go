@@ -51,7 +51,8 @@ func TestDNSPersistValidatorChecksIssuerAccountPolicyAndExpiry(t *testing.T) {
 		"malformed until":   {"app.example.test", []string{"ca.example.test; accounturi=" + account + "; persistUntil=soon"}, "not a Unix time"},
 	} {
 		err := validate(tc.domain, tc.records...)
-		if err == nil || !strings.Contains(err.Error(), tc.want) {
+		var noMatch *acmesrv.DNSPersistNoMatchError
+		if !errors.As(err, &noMatch) || !strings.Contains(err.Error(), tc.want) {
 			t.Fatalf("%s: err = %v, want %q", name, err, tc.want)
 		}
 	}
@@ -63,7 +64,8 @@ func TestDNSPersistValidatorChecksIssuerAccountPolicyAndExpiry(t *testing.T) {
 	}
 	lookupErr := acmesrv.DNSPersistValidator{Resolver: fakeResolver{err: errors.New("SERVFAIL")}}.
 		ValidatePersist(context.Background(), "app.example.test", account, issuers)
-	if lookupErr == nil || !strings.Contains(lookupErr.Error(), "SERVFAIL") {
+	var noMatch *acmesrv.DNSPersistNoMatchError
+	if lookupErr == nil || errors.As(lookupErr, &noMatch) || !strings.Contains(lookupErr.Error(), "SERVFAIL") {
 		t.Fatalf("a lookup failure must refuse: %v", lookupErr)
 	}
 	if err := (acmesrv.DNSPersistValidator{Resolver: fakeResolver{}}).ValidatePersist(context.Background(), "app.example.test", account, nil); err == nil {
