@@ -19,8 +19,10 @@ import (
 	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/connector"
+	"trstctl.com/trstctl/internal/connector/envoy"
 	"trstctl.com/trstctl/internal/connector/native"
 	"trstctl.com/trstctl/internal/connector/paloalto"
+	"trstctl.com/trstctl/internal/credref"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/inputtext"
@@ -1691,6 +1693,9 @@ func (a *API) endpointBindingPreviewTarget(ctx context.Context, tenantID string,
 		if err := requireDeploymentTargetEnabled(target); err != nil {
 			return endpointBindingTargetSummary{}, err
 		}
+		if err := envoyManagementError(target.Type, target.Config); err != nil {
+			return endpointBindingTargetSummary{}, err
+		}
 		return endpointBindingTargetSummary{
 			ID: target.ID, Name: target.Name, Connector: target.Type, Config: target.Config,
 			Enabled: target.Enabled, Revision: target.RevisionID,
@@ -1970,6 +1975,9 @@ func parseDeploymentTargetRequestIn(ctx context.Context, raw json.RawMessage) (d
 	if _, ok := cfg.(map[string]any); !ok {
 		return deploymentTargetRequest{}, errStatus(http.StatusBadRequest, "config must be a JSON object")
 	}
+	if err := envoyManagementError(req.Connector, req.Config); err != nil {
+		return deploymentTargetRequest{}, err
+	}
 	if err := unknownTargetFieldError(req.Connector, cfg.(map[string]any)); err != nil {
 		return deploymentTargetRequest{}, err
 	}
@@ -2103,6 +2111,9 @@ func validateDeploymentTargetRequest(req deploymentTargetRequest) (deploymentTar
 	if !ok {
 		return deploymentTargetRequest{}, errStatus(http.StatusBadRequest, "config must be a JSON object")
 	}
+	if err := envoyManagementError(req.Connector, req.Config); err != nil {
+		return deploymentTargetRequest{}, err
+	}
 	if err := applianceEndpointSchemeError(req.Connector, cfgObject); err != nil {
 		return deploymentTargetRequest{}, err
 	}
@@ -2134,6 +2145,43 @@ func unknownTargetFieldError(connectorName string, cfg map[string]any) error {
 	return errStatus(http.StatusUnprocessableEntity, fmt.Sprintf(
 		"%s does not read config field %q; it takes %s, and any target takes verify_address and verify_server_name",
 		connectorName, field, strings.Join(accepted, ", ")))
+}
+
+// Reject an unusable management address before issuing a certificate. A host
+// agent can reach only its own Envoy. Network relays can reach a remote SDS
+// management service with HTTPS and a stored bearer reference.
+func envoyManagementError(family string, config json.RawMessage) error {
+	if family != "envoy" {
+		return nil
+	}
+	vantage, _, err := connector.TargetVantageOverride(family, config)
+	if err != nil {
+		return errWithStatus(http.StatusUnprocessableEntity, err)
+	}
+	var target struct {
+		Endpoint string `json:"endpoint"`
+		TokenRef string `json:"token_ref"`
+	}
+	if json.Unmarshal(config, &target) != nil {
+		return errStatus(http.StatusUnprocessableEntity, "Envoy endpoint and token_ref must be strings")
+	}
+	if err := envoy.ValidateEndpointScheme(target.Endpoint); err != nil {
+		return errWithStatus(http.StatusUnprocessableEntity, err)
+	}
+	u, err := url.Parse(target.Endpoint)
+	if err != nil || u.Hostname() == "" {
+		return errStatus(http.StatusUnprocessableEntity, "Envoy endpoint must be an absolute HTTP(S) URL with a host")
+	}
+	local := envoy.IsLoopbackHost(u.Hostname())
+	if !local && vantage != connector.VantageNetworkRelay {
+		return errStatus(http.StatusUnprocessableEntity, "a host Envoy endpoint must be loopback; for a remote endpoint set vantage to network and use HTTPS with token_ref")
+	}
+	if !local || target.TokenRef != "" {
+		if _, err := credref.Parse(target.TokenRef); err != nil {
+			return errStatus(http.StatusUnprocessableEntity, "Envoy token_ref must name a canonical secret:// reference for a bearer token")
+		}
+	}
+	return nil
 }
 
 // applianceConnectorFamilies are the connectors that send an admin credential

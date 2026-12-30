@@ -60,11 +60,11 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4561 annotated sites across 38 rules. Each row is
+4562 annotated sites across 38 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
-### G101 — CWE-798 Use of hardcoded credentials (1070 sites)
+### G101 — CWE-798 Use of hardcoded credentials (1071 sites)
 
 | Location | Reason |
 |---|---|
@@ -791,6 +791,7 @@ not this file.
 | `internal/server/dynamic_secret_tailscale_served_test.go:48` | fabricated stand-in API token (CWE-798) |
 | `internal/server/dynamic_secret_totp_lab_test.go:38` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/server/endpoint_replacement_served_test.go:29` | fabricated test-only credential (CWE-798) |
+| `internal/server/envoy_endpoint_admission_served_test.go:104` | canonical reference in a denied-request fixture; no credential value (CWE-798) |
 | `internal/server/envref_best_effort_cr008_served_test.go:26` | reference names only (CWE-798) |
 | `internal/server/envref_best_effort_cr008_served_test.go:27` | reference names only (CWE-798) |
 | `internal/server/envref_best_effort_cr008_served_test.go:28` | reference names only (CWE-798) |
