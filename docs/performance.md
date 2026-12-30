@@ -153,7 +153,11 @@ The gate exits non-zero on a leak slope or an SLO breach and emits a JSON trend
 report. The scheduled CI soak job captures a real local eval-stack series with
 `scripts/perf/capture-soak-series.sh`, feeds that series into
 `scripts/perf/soak.sh --in`, uploads the trend report, and separately proves an
-induced leak substitute fails the gate.
+induced leak substitute fails the gate. Both CI and `make soak` use
+`--selftest-fail --verify-leak --out <report.json>` for this check.
+The analyzer must reject the synthetic series and report the induced leak
+slopes, saturated database pool, queue rejections and signer restarts.
+A startup error or a missing report fails the check.
 
 In a current capture, `samples` measures the database and JetStream used by
 the eight served operations. Pool utilization uses acquired request connections

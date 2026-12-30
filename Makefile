@@ -273,6 +273,7 @@ test-selftests: ## The test lanes' own self-tests (server slices, package shards
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/verify_web_vitest_blobs_test.py
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/verify_go_passes_test.py
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/perf/live-baseline_selftest.py
+	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/perf/verify-soak-leak_test.py
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/go-test-units_selftest.py
 	@bash scripts/ci/go-package-parallelism_selftest.sh
 	@set -euo pipefail; $(TEST_PACKAGE_LIST) | \
@@ -564,11 +565,7 @@ usability-release-check: ## Fail release notes that claim NPS/operator satisfact
 soak: ## Run the endurance/soak gate self-test: fail on an induced leak, pass on a healthy series (PERF-004)
 	@set -e; out="$${SOAK_OUT:-$${TMPDIR:-/tmp}/trstctl-soak.json}"; \
 	echo ">> soak: self-test (induced leak must fail, healthy series must pass) -> $$out"; \
-	if scripts/perf/soak.sh --selftest-fail --out "$$out.fail" >/dev/null 2>&1; then \
-		echo "FAIL: soak gate passed an induced leak series" >&2; exit 1; \
-	else \
-		echo ">> soak: induced leak correctly failed the gate"; \
-	fi; \
+	scripts/perf/soak.sh --selftest-fail --verify-leak --out "$$out.fail"; \
 	scripts/perf/soak.sh --selftest-ok --out "$$out"; \
 	echo ">> soak: healthy series passed; trend report at $$out"
 

@@ -19,6 +19,7 @@ set -euo pipefail
 mode=""          # selftest-ok | selftest-fail | in
 in_path=""
 require_serving=false
+verify_leak=false
 expect_shape=()
 out=""
 profile="soak"
@@ -27,7 +28,7 @@ step_seconds="${SOAK_STEP_SECONDS:-60}"
 
 usage() {
 	cat >&2 <<'EOF'
-usage: scripts/perf/soak.sh [--selftest-ok | --selftest-fail | --in <series.json>]
+usage: scripts/perf/soak.sh [--selftest-ok | --selftest-fail [--verify-leak] | --in <series.json>]
                             [--out <report.json>] [--profile NAME]
                             [--samples N] [--step-seconds S] [--require-serving-stack]
                             [--expect-windows N --expect-load-samples N]
@@ -39,6 +40,7 @@ while [[ $# -gt 0 ]]; do
 	case "$1" in
 		--expect-windows|--expect-load-samples) expect_shape+=("$1" "${2:?expected a count}"); shift 2 ;;
 		--require-serving-stack) require_serving=true; shift ;;
+		--verify-leak)   verify_leak=true; shift ;;
 		--selftest-ok)   mode="selftest-ok"; shift ;;
 		--selftest-fail) mode="selftest-fail"; shift ;;
 		--in)            mode="in"; in_path="${2:?--in requires a path}"; shift 2 ;;
@@ -68,6 +70,25 @@ case "$mode" in
 	selftest-fail) args+=(--selftest-fail) ;;
 	in)            args+=(--in "$in_path") ;;
 esac
+if "$verify_leak"; then
+	[[ "$mode" == selftest-fail && -n "$out" ]] || usage
+	# go run collapses analyzer exit codes. Build separately so a failed
+	# build, a panic and the expected exit 1 stay distinguishable.
+	bin_dir=$(mktemp -d "${TMPDIR:-/tmp}/trstctl-soak-check.XXXXXXXX")
+	trap 'rm -f "$bin_dir/soakgate"; rmdir "$bin_dir"' EXIT
+	go build -o "$bin_dir/soakgate" "${args[0]}"
+	# Read this invocation's stdout. A stale report must never mask a failed run.
+	status=0
+	report=$("$bin_dir/soakgate" "${args[@]:1}") || status=$?
+	if ((status != 1)); then
+		echo "expected the leak analyzer to exit 1, got $status" >&2
+		exit 1
+	fi
+	python3 scripts/perf/verify-soak-leak.py "$profile" "$samples" "$step_seconds" <<< "$report"
+	mkdir -p "$(dirname "$out")"
+	printf '%s\n' "$report" > "$out"
+	exit 0
+fi
 if [[ -n "$out" ]]; then
 	args+=(--out "$out")
 fi
