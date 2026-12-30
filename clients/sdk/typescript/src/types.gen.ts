@@ -31036,7 +31036,16 @@ export interface components {
         };
         ManagedKeyOperation: {
             action?: string;
+            /** @description Tenant audit events filtered by this operation ID, for callers with audit:read. */
+            audit_url?: string;
+            /**
+             * @description Failure category on a failed operation. The response never includes a raw provider error.
+             * @enum {string}
+             */
+            failure_code?: "signer_capacity" | "deletion_pending" | "operation_failed";
             key_id?: string;
+            /** @description Recovery guidance for a failed operation. Replaying the accepted request returns its original receipt. */
+            next_action?: string;
             operation_id: string;
             provider?: string;
             result_key_id?: string;

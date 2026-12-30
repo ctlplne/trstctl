@@ -221,7 +221,11 @@ func (a *API) operationChain(r *http.Request, tenantID string, row store.Operati
 	}
 	updated := row.UpdatedAt
 	receipt := operationLink{Step: "receipt", At: &updated, Detail: row.Source + " " + row.Status}
-	if strings.TrimSpace(row.Detail) != "" {
+	if row.Source == "managed_key_operation" {
+		if item.State == opStateFailed {
+			receipt.Detail += ": " + item.StateReason
+		}
+	} else if strings.TrimSpace(row.Detail) != "" {
 		receipt.Detail += ": " + row.Detail
 	}
 	switch item.State {

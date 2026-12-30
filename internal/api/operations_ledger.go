@@ -234,7 +234,7 @@ func normalizeOperation(r store.OperationLedgerRow, adoption string) (string, st
 			}
 			return opStateDelivered, "the provider completed the " + action + "; nothing has read the key back"
 		default:
-			return opStateFailed, or(r.Detail, "the provider refused the "+action)
+			return opStateFailed, managedKeyRecovery(r.Detail)
 		}
 	}
 	return opStateUncertain, "unknown source"

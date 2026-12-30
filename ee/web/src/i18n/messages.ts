@@ -2861,8 +2861,24 @@ export const messages = {
     description: "A provider operation completed and inventory will refresh.",
   },
   "caHierarchy.custody.operation.failed": {
-    defaultMessage: "Provider failed. Check audit, restore, retry.",
-    description: "A provider operation exhausted its retries.",
+    defaultMessage: "Managed key operation failed. Confirm provider state before requesting another change.",
+    description: "Recovery guidance when the operation has no specific failure category.",
+  },
+  "caHierarchy.custody.operation.signerCapacity": {
+    defaultMessage: "The signer reached this tenant’s key limit. Ask an administrator to compare managed_keys.tenant_key_limits on the signer and control plane before requesting another key.",
+    description: "The isolated signer refused a key allocation at its tenant limit.",
+  },
+  "caHierarchy.custody.operation.deletionPending": {
+    defaultMessage: "Key proof failed. Purge is unconfirmed and the key still counts toward the limit. Ask the vault administrator to check provider inventory and confirm purge against this operation ID. Capacity is not released automatically.",
+    description: "A failed managed-key proof left a provider allocation with no confirmed purge.",
+  },
+  "caHierarchy.custody.operation.audit": {
+    defaultMessage: "View this operation in audit",
+    description: "Open audit filtered to this exact managed-key operation ID.",
+  },
+  "caHierarchy.custody.operation.auditHandoff": {
+    defaultMessage: "Ask an audit reader to check this operation ID.",
+    description: "How to investigate a failed operation without permission to read the audit log.",
   },
   "caHierarchy.custody.approvalPendingTitle": {
     defaultMessage: "Approval needed",

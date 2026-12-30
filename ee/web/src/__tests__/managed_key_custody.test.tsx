@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
+import { RbacProvider } from "@/components/rbac";
 import { ToastProvider } from "@/components/ToastProvider";
 import { ApiError } from "@/lib/api";
 import { AppQueryProvider } from "@/lib/query";
@@ -37,12 +38,14 @@ vi.mock("@/lib/api", async (orig) => {
   return { ...actual, api: { ...actual.api, ...apiMock } };
 });
 
-function renderCustody() {
+function renderCustody(permissions: readonly string[] | null = null) {
   return render(
     <MemoryRouter>
       <AppQueryProvider>
         <ToastProvider>
-          <ManagedKeyCustodyWorkspace />
+          <RbacProvider permissions={permissions}>
+            <ManagedKeyCustodyWorkspace />
+          </RbacProvider>
         </ToastProvider>
       </AppQueryProvider>
     </MemoryRouter>,
@@ -437,9 +440,45 @@ describe("managed key custody", { timeout: 15_000 }, () => {
     await waitFor(() => expect(apiMock.getManagedKeyOperation).toHaveBeenCalledWith(id));
     const operationPanel = screen.getByText("Accepted. Checking provider.").closest<HTMLElement>('[role="status"]');
     await user.click(within(operationPanel!).getByRole("button", { name: "Refresh status" }));
-    expect(await screen.findByText(/Provider failed. Check audit/)).toBeInTheDocument();
+    expect(await screen.findByText(/Managed key operation failed\. Confirm provider state before requesting another change/)).toBeInTheDocument();
     expect(within(detail!).getByText(/Could not verify/)).toBeInTheDocument();
     expect(screen.getByText("Version 1")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["signer_capacity", /managed_keys\.tenant_key_limits/, true],
+    ["deletion_pending", /purge is unconfirmed.*check provider inventory and confirm purge/i, true],
+    ["signer_capacity", /managed_keys\.tenant_key_limits/, false],
+    ["unrecognized", /Managed key operation failed\. Confirm provider state before requesting another change/, true],
+  ] as const)("explains a failed generation (%s) and scopes the audit link, case %#", async (code, guidance, audit) => {
+    const user = userEvent.setup();
+    const id = "managedkey:" + "b".repeat(64);
+    const receipt = { operation_id: id, status: "queued", status_url: `/api/v1/managed-keys/operations/${id}` };
+    apiMock.generateManagedKey.mockResolvedValueOnce(receipt);
+    apiMock.getManagedKeyOperation.mockResolvedValue({
+      ...receipt,
+      status: "failed",
+      failure_code: code,
+      next_action: "untrusted provider text",
+      audit_url: "https://unrelated.invalid/audit",
+    });
+    renderCustody(audit ? ["keys:write", "keys:read", "audit:read"] : ["keys:write", "keys:read"]);
+    await user.click(await screen.findByRole("button", { name: "Review generation plan" }));
+    await user.click(await screen.findByRole("button", { name: "Continue to generation" }));
+    await user.click(screen.getByRole("button", { name: "Generate managed key" }));
+    expect(await screen.findByText(guidance)).toBeInTheDocument();
+    expect(screen.queryByText("untrusted provider text")).not.toBeInTheDocument();
+    const link = screen.queryByRole("link", { name: "View this operation in audit" });
+    const handoff = screen.queryByText("Ask an audit reader to check this operation ID.");
+    if (audit) {
+      expect(link).toHaveAttribute("href", `/audit?q=${encodeURIComponent(id)}`);
+      expect(handoff).not.toBeInTheDocument();
+    } else {
+      expect(link).not.toBeInTheDocument();
+      expect(handoff).toBeInTheDocument();
+    }
+    expect(apiMock.getManagedKey).not.toHaveBeenCalled();
+    expect(apiMock.generateManagedKey).toHaveBeenCalledTimes(1);
   });
 
   it("shows a genuine pending managed-key approval as a waiting state with the exact request", async () => {

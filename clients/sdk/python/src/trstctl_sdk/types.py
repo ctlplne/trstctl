@@ -13605,7 +13605,10 @@ ManagedKeyOperation = TypedDict(
     'ManagedKeyOperation',
     {
         'action': str,
+        'audit_url': str,
+        'failure_code': str,
         'key_id': str,
+        'next_action': str,
         'operation_id': str,
         'provider': str,
         'result_key_id': str,

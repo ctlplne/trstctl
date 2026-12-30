@@ -681,10 +681,24 @@ function CustodyPreview({ preview, error }: { preview: ManagedKeyGenerationPrevi
 
 function ManagedKeyOperationPanel({ operation, error, onRefresh }: { operation: ManagedKeyOperation; error: string | null; onRefresh: () => void }) {
   const { t } = useTranslation();
+  const canReadAudit = useCan("audit:read");
+  const failed = operation.status === "failed";
+  const message =
+    failed && operation.failure_code === "signer_capacity"
+      ? t("caHierarchy.custody.operation.signerCapacity")
+      : failed && operation.failure_code === "deletion_pending"
+        ? t("caHierarchy.custody.operation.deletionPending")
+        : t(`caHierarchy.custody.operation.${operation.status}`);
   return (
     <div role="status" aria-live="polite" className="grid gap-2 rounded-control border border-border p-4 text-sm">
-      <p>{t(`caHierarchy.custody.operation.${operation.status}`)}</p>
+      <p>{message}</p>
       <CredentialChip value={operation.operation_id} label={t("apiExplorer.operationId")} />
+      {failed && canReadAudit ? (
+        <Link className="w-fit text-brand-accent underline" to={`/audit?q=${encodeURIComponent(operation.operation_id)}`}>
+          {t("caHierarchy.custody.operation.audit")}
+        </Link>
+      ) : null}
+      {failed && !canReadAudit ? <p>{t("caHierarchy.custody.operation.auditHandoff")}</p> : null}
       {error ? <p>{error}</p> : null}
       {operation.status === "queued" ? (
         <Button type="button" size="sm" variant="outline" onClick={onRefresh}>

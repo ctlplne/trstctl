@@ -2019,6 +2019,15 @@ trstctl-cli --idempotency-key kms-key-1 managed-keys generate -f managed-key.jso
 # If generation returns 202, use its operation_id until status is completed or
 # failed. The same idempotency key replays the original receipt without a new key.
 trstctl-cli managed-keys operation <operation-id>
+# For status failed, read failure_code and next_action. With audit:read,
+# GET the returned audit_url on this control plane to see the same operation.
+# signer_capacity means compare managed_keys.tenant_key_limits on the signer
+# and control plane. Check pending keys before considering a new request.
+# deletion_pending means key proof failed and purge is unconfirmed. Check
+# provider inventory with the vault administrator. Confirm purge against this
+# operation ID. The key counts toward the limit until capacity is reconciled.
+# Without audit:read, ask an audit reader to check this operation ID.
+# For operation_failed, confirm provider state before asking for another change.
 trstctl-cli managed-keys list --limit 20
 trstctl-cli managed-keys get aws-kms <key-id> # provider comes from the list result
 # A saved active record is historical. Prove the provider still holds this exact

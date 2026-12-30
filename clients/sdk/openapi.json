@@ -50621,7 +50621,24 @@
           "action": {
             "type": "string"
           },
+          "audit_url": {
+            "description": "Tenant audit events filtered by this operation ID, for callers with audit:read.",
+            "type": "string"
+          },
+          "failure_code": {
+            "description": "Failure category on a failed operation. The response never includes a raw provider error.",
+            "enum": [
+              "signer_capacity",
+              "deletion_pending",
+              "operation_failed"
+            ],
+            "type": "string"
+          },
           "key_id": {
+            "type": "string"
+          },
+          "next_action": {
+            "description": "Recovery guidance for a failed operation. Replaying the accepted request returns its original receipt.",
             "type": "string"
           },
           "operation_id": {

@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"trstctl.com/trstctl/internal/managedkeystate"
 )
 
 // The operations ledger (A245) reads every rotation, delivery, secret
@@ -197,7 +199,11 @@ func (s *Store) operationLedgerRows(ctx context.Context, tenantID string, after 
 			  -- the action asked for.
 			  (SELECT 'managed_key_operation', k.operation_id, 'managed_key', coalesce(nullif(k.result_key_id, ''), k.key_id),
 			          k.provider || ':' || coalesce(nullif(coalesce(nullif(k.result_key_id, ''), k.key_id), ''), k.algorithm),
-			          k.status, coalesce(k.last_error, ''), 'requested ' || k.action, k.provider, '', '',
+			          k.status, CASE WHEN k.status <> 'failed' THEN ''
+                        WHEN k.result_state = $8 THEN 'deletion_pending'
+                        WHEN k.last_error = $7 THEN 'signer_capacity'
+                        ELSE 'operation_failed' END,
+                      'requested ' || k.action, k.provider, '', '',
 			          NULL::uuid, k.outbox_id, k.created_at, k.updated_at
 			     FROM managed_key_operations k
 			    WHERE k.tenant_id = $1 AND $5 IN ('', 'managed_key_operation') AND (nullif($6, '') IS NULL OR k.operation_id = $6)
@@ -253,7 +259,7 @@ func (s *Store) operationLedgerRows(ctx context.Context, tenantID string, after 
 			     ORDER BY ev.last_checked_at DESC, ev.vantage LIMIT 1
 			  ) observation ON true
 			 ORDER BY p.updated_at DESC, p.source || ':' || p.id DESC
-			 LIMIT $4`, tenantID, afterAt, afterKey, limit, source, id)
+			 LIMIT $4`, tenantID, afterAt, afterKey, limit, source, id, managedkeystate.SignerCapacityFailure, managedkeystate.DeletionPending)
 		if err != nil {
 			return err
 		}

@@ -9837,7 +9837,10 @@ export interface ManagedKeyGenerationPreviewRequest {
 
 export interface ManagedKeyOperation {
   action?: string;
+  audit_url?: string;
+  failure_code?: "signer_capacity" | "deletion_pending" | "operation_failed";
   key_id?: string;
+  next_action?: string;
   operation_id: string;
   provider?: string;
   result_key_id?: string;

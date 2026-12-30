@@ -923,8 +923,17 @@ remain UTC.
   given its ID; a completed ceremony keeps showing that its quorum was met),
   existing-CA-chain import,
   offline-root import/intermediate-CSR workflow, and HSM/KMS managed-key custody
-  (generate, list, inspect, rotate, revoke, zeroize), guarded by RBAC. The
-  Imports workspace also re-keys an active offline root from one public
+  (generate, list, inspect, rotate, revoke, zeroize), guarded by RBAC. Keep the
+  operation ID when a request is accepted. **Refresh status** checks the result
+  without resubmitting. On failure, **View this operation in audit** opens the
+  matching events for readers with `audit:read`. Without that permission, give
+  the operation ID to an audit reader. After leaving this page, use
+  `trstctl-cli managed-keys operation <operation-id>` with `keys:read`.
+  A signer limit calls for checking the same tenant's limit on both processes.
+  A failed proof can leave purge unconfirmed. Have the vault administrator
+  check provider inventory, match the operation ID to the vault audit record
+  and confirm purge separately. The slot stays reserved.
+  The Imports workspace also re-keys an active offline root from one public
   successor certificate and both public cross-certificates. Its effect-free
   review binds the predecessor, reason, exact CA profile and all three
   certificates to a two-custodian ceremony. Editing a reviewed field disables

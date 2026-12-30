@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -75,6 +76,9 @@ type managedKeyOperationResponse struct {
 	KeyID       string     `json:"key_id,omitempty"`
 	ResultKeyID string     `json:"result_key_id,omitempty"`
 	UpdatedAt   *time.Time `json:"updated_at,omitempty"`
+	FailureCode string     `json:"failure_code,omitempty"`
+	NextAction  string     `json:"next_action,omitempty"`
+	AuditURL    string     `json:"audit_url,omitempty"`
 }
 
 func validManagedKeyOperationID(id string) bool {
@@ -691,12 +695,49 @@ func (a *API) getManagedKeyOperation(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errStatus(http.StatusInternalServerError, "managed-key operation has an unknown status"))
 		return
 	}
-	a.writeJSON(w, http.StatusOK, managedKeyOperationResponse{
-		OperationID: id, Status: op.Status,
-		StatusURL: "/api/v1/managed-keys/operations/" + id,
+	principal, _ := r.Context().Value(principalCtxKey).(authz.Principal)
+	canAudit := principal.Can(authz.AuditRead, authz.Scope{TenantID: tenantID})
+	a.writeJSON(w, http.StatusOK, managedKeyStatus(op, canAudit))
+}
+
+// A provider error can contain request details. Return only known outcomes
+// from the operation projection and locally defined recovery instructions.
+func managedKeyStatus(op store.ManagedKeyOperation, canAudit bool) managedKeyOperationResponse {
+	res := managedKeyOperationResponse{
+		OperationID: op.OperationID, Status: op.Status,
+		StatusURL: "/api/v1/managed-keys/operations/" + op.OperationID,
 		Provider:  op.Provider, Action: op.Action, KeyID: op.KeyID,
 		ResultKeyID: op.ResultKeyID, UpdatedAt: &op.UpdatedAt,
-	})
+	}
+	if canAudit {
+		res.AuditURL = "/api/v1/audit/events?q=" + url.QueryEscape(op.OperationID)
+	}
+	if op.Status == "failed" {
+		switch {
+		case op.ResultState == managedkeystate.DeletionPending:
+			res.FailureCode = "deletion_pending"
+		case op.LastError == managedkeystate.SignerCapacityFailure:
+			res.FailureCode = "signer_capacity"
+		default:
+			res.FailureCode = "operation_failed"
+		}
+		res.NextAction = managedKeyRecovery(res.FailureCode)
+		if !canAudit {
+			res.NextAction += " Ask an audit reader to check this operation ID."
+		}
+	}
+	return res
+}
+
+func managedKeyRecovery(code string) string {
+	switch code {
+	case "deletion_pending":
+		return "Key proof failed. Purge is unconfirmed and the key still counts toward the limit. Ask the vault administrator to check provider inventory and confirm purge against this operation ID. Capacity is not released automatically."
+	case "signer_capacity":
+		return managedkeystate.SignerCapacityFailure
+	default:
+		return "The managed-key operation failed. Confirm provider state for this operation ID before requesting another change."
+	}
 }
 
 // requesterFor returns the authenticated principal's subject, which the dual-control
