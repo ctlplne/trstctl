@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/secret"
 )
 
 // approvalMemoryLife is how long the CLI keeps the key of a command that waits for
@@ -53,9 +55,7 @@ func openApprovalMemory(env Env, server, tenant, method, path string, query url.
 		}
 		dir = filepath.Join(base, "trstctl")
 	}
-	h := crypto.SHA256Hex([]byte(strings.Join([]string{
-		"trstctl.cli.approval-memory.v1", server, tenant, method, path, query.Encode(), contentType, string(body),
-	}, "\x00")))
+	h := approvalMemoryID(server, tenant, method, path, query.Encode(), contentType, body)
 	return &approvalMemory{path: filepath.Join(dir, approvalMemoryFile), id: h, now: time.Now}
 }
 
@@ -66,6 +66,24 @@ func (m *approvalMemory) read() map[string]approvalMemoryEntry {
 		_ = json.Unmarshal(raw, &entries)
 	}
 	return entries
+}
+
+// approvalMemoryID keeps the v1 NUL separator after each metadata field.
+// The caller still needs the original body to send the request. Feed those
+// bytes straight to the hash so credentials never enter an immutable string.
+func approvalMemoryID(server, tenant, method, path, query, contentType string, body []byte) string {
+	h := crypto.NewSHA256()
+	defer h.Reset()
+	for _, field := range []string{"trstctl.cli.approval-memory.v1", server, tenant, method, path, query, contentType} {
+		framed := make([]byte, len(field)+1)
+		copy(framed, field)
+		_, _ = h.Write(framed)
+		secret.Wipe(framed)
+	}
+	_, _ = h.Write(body)
+	sum := h.Sum(nil)
+	defer secret.Wipe(sum)
+	return hex.EncodeToString(sum)
 }
 
 // recall returns the remembered key of this command while the entry is young enough.
