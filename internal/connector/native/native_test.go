@@ -15,6 +15,8 @@ import (
 	"trstctl.com/trstctl/internal/connector/native"
 	"trstctl.com/trstctl/internal/connector/nginx"
 	"trstctl.com/trstctl/internal/connector/nginx/nginxtest"
+	"trstctl.com/trstctl/internal/crypto/certtest"
+	"trstctl.com/trstctl/internal/crypto/secret"
 )
 
 func TestDecodeTargetRejectsUnknownAndInlineSecretFields(t *testing.T) {
@@ -100,7 +102,11 @@ func TestBuildEveryShippedFamily(t *testing.T) {
 // re-executes nginx instead of reloading it; without it, nginx reloads; and a
 // tenant's nginx target_config cannot name a reload_action.
 func TestNginxTargetReexecutesOnlyWhenTheAgentAsksTPMO1L3(t *testing.T) {
-	cert := []byte("-----BEGIN CERTIFICATE-----\nMIIB-leaf\n-----END CERTIFICATE-----\n")
+	_, cert, key, err := certtest.PrivateCAServer("nginx.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer secret.Wipe(key)
 	for _, tc := range []struct {
 		action           string
 		reexecs, reloads int
@@ -109,8 +115,9 @@ func TestNginxTargetReexecutesOnlyWhenTheAgentAsksTPMO1L3(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		srv := nginxtest.New("/c")
-		if _, err := connector.Run(context.Background(), built, srv, connector.NewDeployment("web-1", cert, []byte("key"))); err != nil {
+		srv := nginxtest.New("/c", "/k")
+		t.Cleanup(srv.Close)
+		if _, err := connector.Run(context.Background(), built, srv, connector.NewDeployment("web-1", cert, key)); err != nil {
 			t.Fatal(err)
 		}
 		if srv.Reexecs() != tc.reexecs || srv.Reloads() != tc.reloads {

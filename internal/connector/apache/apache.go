@@ -4,9 +4,9 @@
 // the connector SDK (S5.5). It installs a renewed certificate the way an
 // operator would: write the certificate and key to the paths the
 // SSLCertificateFile / SSLCertificateKeyFile directives reference, validate the
-// configuration with `apachectl configtest`, then `apachectl graceful`. Because
-// apache keeps serving the running certificate until a successful graceful
-// reload, a certificate that fails the config test never takes effect.
+// configuration with `apachectl configtest`, then request `apachectl graceful`.
+// A syntax check can pass before mod_ssl loads the pair. The host checks
+// deployment material before writing and verifies the served leaf separately.
 package apache
 
 import (

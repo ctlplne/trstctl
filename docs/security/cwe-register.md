@@ -3446,7 +3446,7 @@ not this file.
 | `internal/api/mcp_results_test.go:80` | this package's own source files (CWE-22) |
 | `internal/api/paid_operations_test.go:31` | the package's own source (CWE-22) |
 | `internal/api/public_route_abuse_guard_test.go:91` | reads this package's own sources in a test (CWE-22) |
-| `internal/api/request_body_readers_test.go:113` | this repository's own sources |
+| `internal/api/request_body_readers_test.go:114` | this repository's own sources |
 | `internal/api/rogue_certificates_weak_key_test.go:18` | a fixed test fixture directory, named by the test itself (CWE-22) |
 | `internal/api/sdk_spec_pinned_test.go:49` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/api/sealed_arguments_test.go:60` | this repository's own sources |

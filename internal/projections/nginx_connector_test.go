@@ -12,12 +12,9 @@ import (
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/connector/nginx"
 	"trstctl.com/trstctl/internal/connector/nginx/nginxtest"
+	"trstctl.com/trstctl/internal/crypto/certtest"
+	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/orchestrator"
-)
-
-var (
-	ngxCert = []byte("-----BEGIN CERTIFICATE-----\nrenewed-leaf\n-----END CERTIFICATE-----\n")
-	ngxKey  = []byte("-----BEGIN PRIVATE KEY-----\nkey\n-----END PRIVATE KEY-----\n")
 )
 
 // TestNginxDeploysRenewedCertViaOutbox is the S5.6 AN-6 acceptance: a renewed
@@ -29,14 +26,22 @@ func TestNginxDeploysRenewedCertViaOutbox(t *testing.T) {
 	ob := orchestrator.NewOutbox(s)
 
 	const certPath = "/etc/nginx/tls/site.crt"
-	srv := nginxtest.New(certPath)
+	const keyPath = "/etc/nginx/tls/site.key"
+	_, ngxCert, ngxKey, err := certtest.PrivateCAServer("nginx.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer secret.Wipe(ngxKey)
+	srv := nginxtest.New(certPath, keyPath)
+	defer srv.Close()
 	reg := connector.NewRegistry(func(string) connector.Ops { return srv })
-	reg.Register(nginx.New(certPath, "/etc/nginx/tls/site.key"))
+	reg.Register(nginx.New(certPath, keyPath))
 
 	payload, err := connector.EncodeDeploy("nginx", connector.NewDeployment("web-1", ngxCert, ngxKey))
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer secret.Wipe(payload)
 	if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
 		_, e := ob.Enqueue(ctx, tx, orchestrator.Entry{
 			TenantID: tenantA, Destination: "connector.deploy", IdempotencyKey: "nginx-1", Payload: payload,
