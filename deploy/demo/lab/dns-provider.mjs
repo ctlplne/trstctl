@@ -11,7 +11,7 @@ export async function ensureDNSProvider(api) {
     name: "Local Pebble DNS validation",
     provider: "webhook",
     zone: "partner-lab.example.com",
-    config: { endpoint: "http://10.254.235.2:8056" },
+    config: { endpoint: "http://10.254.235.2:8056", propagation_timeout_seconds: 10 },
     allow_private_endpoint: true,
     private_egress_cidrs: ["10.254.235.2/32"],
     credential_refs: {},
@@ -19,5 +19,5 @@ export async function ensureDNSProvider(api) {
     allowed_methods: ["dns-01"],
     allow_wildcards: false,
     allow_upstream_dv: true,
-  }, "partner-lab-dns-provider-v1-dedicated-webhook");
+  }, "partner-lab-dns-provider-v2-local-propagation");
 }

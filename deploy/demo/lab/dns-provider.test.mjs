@@ -13,7 +13,8 @@ test("registers the private fixture once and reuses the tenant's saved provider"
     }
     assert.equal(method, "POST");
     assert.equal(path, "/api/v1/acme/dns-01/provider-configs");
-    assert.ok(key);
+    assert.equal(body.config.propagation_timeout_seconds, 10);
+    assert.equal(key, "partner-lab-dns-provider-v2-local-propagation");
     assert.equal(body.config.endpoint, "http://10.254.235.2:8056");
     assert.deepEqual(body.private_egress_cidrs, ["10.254.235.2/32"]);
     assert.equal(body.allow_private_endpoint, true);
@@ -22,7 +23,10 @@ test("registers the private fixture once and reuses the tenant's saved provider"
   }
   const fresh = await ensureDNSProvider(api);
   assert.equal(fresh.id, "saved-provider");
+  // A retained provider belongs to the operator, even with a different wait.
+  fresh.config.propagation_timeout_seconds = 45;
   assert.equal(await ensureDNSProvider(api), fresh);
+  assert.equal(fresh.config.propagation_timeout_seconds, 45);
   assert.deepEqual(calls, ["GET", "POST", "GET"]);
 });
 

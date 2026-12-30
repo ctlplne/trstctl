@@ -286,8 +286,8 @@ func TestPartnerLabDNSProviderHasAnIsolatedAddress(t *testing.T) {
 		t.Fatalf("DNS operator ceiling = %v, want only the fixture address", cfg.Protocols.ACMEDNS01PrivateEgressCIDRs)
 	}
 	provider := read(t, "lab", "dns-provider.mjs")
-	for _, want := range []string{"/api/v1/acme/dns-01/provider-configs", "partner-lab-dns-provider-v1", "allow_upstream_dv: true",
-		`config: { endpoint: "http://` + address + `:8056" }`, "allow_private_endpoint: true", `private_egress_cidrs: ["` + address + `/32"]`} {
+	for _, want := range []string{"/api/v1/acme/dns-01/provider-configs", "partner-lab-dns-provider-v2-local-propagation", "allow_upstream_dv: true",
+		`config: { endpoint: "http://` + address + `:8056", propagation_timeout_seconds: 10 }`, "allow_private_endpoint: true", `private_egress_cidrs: ["` + address + `/32"]`} {
 		if !strings.Contains(provider, want) {
 			t.Errorf("lab DNS provider is missing %s", want)
 		}
