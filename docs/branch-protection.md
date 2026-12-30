@@ -158,7 +158,11 @@ to `.github/branch-protection.json` is then the repository owner's decision.
 
 `license states on the release archive and package` runs on every push. It builds
 both files as a release builds them, with a license key of the run, and takes
-them through every state of a license. It is exempt from the required set until
+them through every state of a license. WebKit checks first sign-in, certificate
+issuance, import and report scheduling in two clean installations of that archive.
+One has no license and the other has a temporary Enterprise license. Pushes and
+manual runs also check the published v0.7.8 standalone and Compose installers.
+The job is exempt from the required set until
 it has run green; adding it to `.github/branch-protection.json` is then the
 repository owner's decision.
 

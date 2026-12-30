@@ -2381,7 +2381,7 @@ jobs:
     name: license states on the release archive and package
     if: ${{ !inputs.release_gates_only && !inputs.windows_agent_only }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -2396,11 +2396,37 @@ jobs:
       - name: Prefetch dependencies (retries a transient module-proxy failure)
         run: scripts/ci/go-mod-download.sh
 
+      - name: Restore the pinned embedded PostgreSQL archive
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.embedded-postgres-go
+            /tmp/trstctl-pg-archives
+          key: embedded-postgres-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('internal/server/bundled_pg_pins.go', 'third_party/embedded-postgres/version_strategy.go') }}
+      - name: Offer the restored PostgreSQL archive to the bundled server
+        run: scripts/ci/seed-bundled-pg-archive.sh
+
+      - name: Set up Node for the first administrator browser
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Prepare WebKit checks and test the installer verifier
+        run: |
+          set -euo pipefail
+          npm ci --prefix web --ignore-scripts --no-audit --no-fund
+          python3 -I scripts/release/check-public-installers_selftest.py
+
       - name: Take the finished archive and package through every license state
+        env:
+          TRSTCTL_FIRST_ADMIN_BROWSER: "1"
         run: |
           set -euo pipefail
           TRSTCTL_NFPM_INSTALL_DIR="${RUNNER_TEMP}/nfpm" scripts/release/install-nfpm.sh
           TRSTCTL_NFPM="${RUNNER_TEMP}/nfpm/nfpm" scripts/ci/license-release-rehearsal.sh
+
+      - name: Recheck both published v0.7.8 installers in WebKit
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        run: python3 -I scripts/ci/first-admin-browser.py --public-baseline
 
   # OPS-RESTORE-001: the full DR loop must work every PR — backup from a
   # populated instance, restore through the shipped binary's flags into a

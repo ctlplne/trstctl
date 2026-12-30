@@ -25,3 +25,10 @@ TRSTCTL_PKG_ARCHES="$(go env GOHOSTARCH)" TRSTCTL_PKG_PRODUCTS=server \
 scripts/ci/license-rehearsal.py --test-key "$work/test.key" \
 	--archive "$work/archive/trstctl_0.0.0_${platform}.tar.gz" \
 	--package "$work/packages/trstctl_0.0.0_$(go env GOHOSTARCH).deb"
+
+# Use the same unpublishable build and key. No test entitlement reaches
+# the public installer or a release artifact.
+if [[ "${TRSTCTL_FIRST_ADMIN_BROWSER:-0}" == 1 ]]; then
+	python3 -I scripts/ci/first-admin-browser.py \
+		--archive "$work/archive/trstctl_0.0.0_${platform}.tar.gz" --test-key "$work/test.key"
+fi

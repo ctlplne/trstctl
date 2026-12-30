@@ -24,11 +24,27 @@ def run(args, env, cwd, *, data=None, timeout=90):
     # Capture both streams. A setup link, password or browser diagnostic may be private.
     result = subprocess.run(args, cwd=cwd, env=env, input=data, capture_output=True, timeout=timeout)
     if result.returncode:
-        raise RuntimeError(f"{args[0]} failed during {cwd.name} verification (exit {result.returncode})")
+        message = f"{args[0]} failed during {cwd.name} verification (exit {result.returncode})"
+        if args[:2] == ["docker", "run"]:
+            # Never forward Playwright's raw diagnostics, which can include
+            # setup or sign-in fields. Only report known milestones and lines.
+            stage = "before first issuance"
+            for marker, name in ((b"Verified first certificate ", "first issuance"),
+                                 (b"Verified imported certificate ", "import"),
+                                 (b"Verified report scheduling ", "schedule review")):
+                if marker in result.stdout:
+                    stage = "after " + name
+            lines = re.findall(rb"first-admin\.journey\.ts:(\d{1,5}):\d+", result.stdout + result.stderr)
+            message += f" {stage}"
+            if lines:
+                message += ", journey lines " + ", ".join(str(i) for i in sorted(set(map(int, lines)))[:8])
+        raise RuntimeError(message)
     return result.stdout
 
 
-def first_certificate(env, home, link, trust, issuer, modules):
+def first_certificate(env, home, link, trust, issuer, modules, *, schedule_mode="off"):
+    if schedule_mode not in ("off", "enabled"):
+        raise ValueError("expected off or enabled for compliance report scheduling")
     if not re.fullmatch(rb"https://(?:localhost|127\.0\.0\.1):8443/setup#code=[^\s]+", link):
         raise ValueError("expected a fresh local setup link")
     if any(not pem.startswith(b"-----BEGIN CERTIFICATE-----") or b"PRIVATE KEY" in pem for pem in (trust, issuer)):
@@ -49,6 +65,7 @@ def first_certificate(env, home, link, trust, issuer, modules):
 
     output = run([
         "docker", "run", "--rm", "--init", "-i", "--log-driver=none", "--network=host",
+        "--env", f"TRSTCTL_E2E_REPORT_SCHEDULE_MODE={schedule_mode}",
         "--user=pwuser", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--read-only",
         "--tmpfs=/tmp:rw,nosuid,nodev,exec,mode=1777,size=768m",
         "--tmpfs=/home/pwuser:uid=1001,gid=1001,mode=700",
@@ -67,15 +84,19 @@ def first_certificate(env, home, link, trust, issuer, modules):
     if (not re.search(rb"(?m)^\s*1 passed\b", output) or b"skipped" in output
             or b"Verified first certificate " not in output or b"Verified imported certificate " not in output):
         raise RuntimeError("missing first-certificate or import evidence from the browser")
+    if re.findall(rb"(?m)^Verified report scheduling (\S+)\s*$", output) != [schedule_mode.encode()]:
+        raise RuntimeError("missing or conflicting report scheduling evidence from the browser")
 
 
 @contextmanager
-def standalone(command, env, home, tag, commit):
+def standalone(command, env, home, tag, commit, *, staged=False):
     root = home / ".local/share/trstctl"
     evaluation = root / "evaluation"
     binary = root / "bin/trstctl"
     service = evaluation / "data/tls/internal-server.crt"
-    with subprocess.Popen(command, env=env, cwd=home, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
+    # In CI the standalone files have already been extracted from this checkout's archive.
+    cwd = evaluation if staged else home
+    with subprocess.Popen(command, env=env, cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
         try:
             deadline = time.monotonic() + 300
             while process.poll() is None and time.monotonic() < deadline:
@@ -109,7 +130,17 @@ def standalone(command, env, home, tag, commit):
 @contextmanager
 def compose(command, env, home, tag, commit):
     stack = home / ".local/share/trstctl/compose"
-    client = ["docker", "compose", "--env-file", ".env", "-f", "compose.yaml"]
+    # The installer also supports a standalone Compose CLI. In a fresh home
+    # Docker Desktop may have no plugin. Use the same CLI through cleanup.
+    for cli in (["docker", "compose"], ["docker-compose"]):
+        try:
+            if b"--wait-timeout" in run([*cli, "up", "--help"], env, home):
+                break
+        except (FileNotFoundError, RuntimeError):
+            continue
+    else:
+        raise RuntimeError("Compose with --wait-timeout is required")
+    client = [*cli, "--env-file", ".env", "-f", "compose.yaml"]
     try:
         run(command, env, home, timeout=600)
         control = [*client, "exec", "-T", "trstctl", "/usr/local/bin/trstctl"]

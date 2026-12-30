@@ -12,17 +12,18 @@ from unittest.mock import MagicMock, patch
 
 
 script = Path(__file__).with_name("check-public-installers.py")
-verify = runpy.run_path(str(script))["verify"]
+checks = runpy.run_path(str(script))
+verify = checks["verify"]
 root = script.parents[2]
 source = (root / "scripts/install-standalone.sh").read_bytes()
 commit = "abcdef0123" * 4
 tag = "v1.2.3"
 certificate = b"-----BEGIN CERTIFICATE-----\nfixture\n-----END CERTIFICATE-----"
 link = b"https://localhost:8443/setup#code=synthetic-only"
-passed = b"Verified first certificate {}\nVerified imported certificate {}\n  1 passed (10s)\n"
+passed = b"Verified first certificate {}\nVerified imported certificate {}\nVerified report scheduling off\n  1 passed (10s)\n"
 
 
-def trial(work, defect):
+def trial(work, defect, *, standalone_cli=False):
     calls, cleaned = [], []
     process = MagicMock()
     process.__enter__.return_value = process
@@ -62,6 +63,10 @@ def trial(work, defect):
         elif args[0] == "curl":
             assert "--cacert" in args
             body = b'{"status":"ok"}'
+        elif args[-2:] == ["up", "--help"]:
+            if args[0] == "docker" and standalone_cli:
+                return subprocess.CompletedProcess(args, 125, stdout=b"", stderr=b"unknown command")
+            body = b"  --wait-timeout"
         elif args[-1] == "--version":
             revision = commit if cwd.name == "evaluation" else commit[:12]
             if defect == "revision-" + cwd.name:
@@ -76,6 +81,7 @@ def trial(work, defect):
         elif args[:2] == ["docker", "run"]:
             assert "--user=pwuser" in args and "--log-driver=none" in args and "--read-only" in args
             assert link.decode() not in str(args) and "ignoreHTTPSErrors" not in str(args)
+            assert "TRSTCTL_E2E_REPORT_SCHEDULE_MODE=off" in args
             with tarfile.open(fileobj=io.BytesIO(kwargs["input"])) as archive:
                 assert archive.getmember("setup").mode == 0o600
                 assert archive.extractfile("setup").read() == link
@@ -88,8 +94,13 @@ def trial(work, defect):
                 body = passed.replace(b"Verified first certificate", b"")
             if defect == "no-import":
                 body = passed.replace(b"Verified imported certificate", b"")
+            if defect == "wrong-edition":
+                body = passed.replace(b"scheduling off", b"scheduling enabled")
+            if defect == "no-schedule":
+                body = passed.replace(b"Verified report scheduling off", b"")
         elif args[-2:] == ["down", "--volumes"]:
             assert cwd == work / "compose/.local/share/trstctl/compose"
+            assert args[0] == ("docker-compose" if standalone_cli else "docker")
             cleaned.append(cwd)
         else:
             assert args[:2] == ["docker", "pull"] and "@sha256:" in args[-1]
@@ -114,9 +125,51 @@ def trial(work, defect):
 
 
 for defect in (None, "installer", "revision-evaluation", "revision-compose", "link", "key", "skip-start",
-               "skip-compose", "no-issuance", "no-import"):
+               "skip-compose", "no-issuance", "no-import", "no-schedule", "wrong-edition"):
     with tempfile.TemporaryDirectory() as directory:
         trial(Path(directory), defect)
+with tempfile.TemporaryDirectory() as directory:
+    trial(Path(directory), None, standalone_cli=True)
+
+# A synthetic Enterprise run must prove the form was tested. A passing
+# Community test, a mixed receipt and an unrecognized mode must all fail.
+with tempfile.TemporaryDirectory() as directory:
+    work = Path(directory)
+    for package in ("playwright", "playwright-core", "@playwright/test"):
+        (work / package).mkdir(parents=True)
+    enabled = passed.replace(b"scheduling off", b"scheduling enabled")
+    for mode, output, success in [
+        ("enabled", enabled, True),
+        ("enabled", passed, False),
+        ("enabled", enabled + passed, False),
+        ("unexpected", enabled, False),
+    ]:
+        with patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, stdout=output)) as command:
+            try:
+                checks["first_certificate"]({}, work, link, certificate, certificate, work, schedule_mode=mode)
+            except (ValueError, RuntimeError):
+                assert not success
+            else:
+                assert success
+            if mode == "unexpected":
+                command.assert_not_called()
+            else:
+                command.assert_called_once()
+                assert "TRSTCTL_E2E_REPORT_SCHEDULE_MODE=enabled" in command.call_args.args[0]
+
+# Keep the browser's private stdout and stderr out of a failed step, but
+# tell the operator where it stopped. Never print arbitrary browser strings.
+failure = subprocess.CompletedProcess([], 1, stdout=b"Verified first certificate {}\n" + link,
+                                      stderr=b"first-admin.journey.ts:117:5 " + link)
+with patch("subprocess.run", return_value=failure):
+    try:
+        checks["run"](["docker", "run"], {}, root)
+    except RuntimeError as error:
+        assert link.decode() not in str(error)
+        assert "after first issuance" in str(error) and "journey lines 117" in str(error)
+    else:
+        raise AssertionError("a browser failure passed")
+
 # Check both commands in the three real documents. A pin mismatch must
 # stop the release before anything is executed from the downloaded file.
 check_guides = runpy.run_path(str(script))["verify_guides"]

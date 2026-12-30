@@ -111,6 +111,84 @@ async function reviewReportDeliveryOnCleanInstall(page: Page) {
   await page.goto("/policy");
   await page.getByText("Framework evidence and reports", { exact: true }).click();
   const draft = page.getByRole("textbox", { name: "Schedule", exact: true });
+  // The public installer has no Enterprise license. Check the server's decision
+  // and the UI independently. A licensed rehearsal must request the paid path.
+  const expectedMode = process.env.TRSTCTL_E2E_REPORT_SCHEDULE_MODE ?? "off";
+  expect(["off", "enabled"]).toContain(expectedMode);
+  const edition = await page.evaluate(async () => {
+    const response = await fetch("/api/v1/editions");
+    if (!response.ok) throw new Error("Could not read the installed edition");
+    const { tier, features } = await response.json();
+    return { tier, mode: features.find((feature: { name: string }) => feature.name === "audit_compliance")?.mode };
+  });
+  expect(edition.mode).toBe(expectedMode);
+  const licenseMessage = "Scheduled compliance reports need an Enterprise license.";
+  const notice = page.getByRole("note").filter({ hasText: licenseMessage });
+  if (expectedMode === "off") {
+    expect(edition.tier).toBe("community");
+    await expect(notice).toBeVisible();
+    await expect(draft).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Review exact schedule" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Create schedule" })).toHaveCount(0);
+    // Preview is a read. It must still report both blockers even when
+    // the UI cannot offer the licensed scheduling form.
+    const { preview, status, reason, schedules } = await page.evaluate(async () => {
+      const channels = await fetch("/api/v1/notification-channels");
+      if (!channels.ok) throw new Error("Could not read available delivery channels");
+      const { items } = await channels.json();
+      if (items.some((item: { configured: boolean; enabled: boolean }) => item.configured && item.enabled)) {
+        throw new Error("Fresh install unexpectedly has a configured delivery channel");
+      }
+      const csrf = document.cookie.split("; ").find((pair) => pair.startsWith("trstctl_csrf="));
+      if (!csrf) throw new Error("Missing CSRF cookie");
+      const path = "/api/v1/compliance/report-schedules";
+      const headers = { "Content-Type": "application/json", "X-CSRF-Token": decodeURIComponent(csrf.slice("trstctl_csrf=".length)) };
+      const request = {
+        name: "First certificate audit",
+        framework: "soc2",
+        report_type: "inventory_snapshot",
+        interval_seconds: 90 * 86400,
+        enabled: true,
+        delivery: "audit_export",
+      };
+      const response = await fetch(path + "/preview", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ ...request, dispatch: { channels: ["webhook"] } }),
+      });
+      if (response.status !== 200) throw new Error("Unexpected schedule preview status " + response.status);
+      const preview: ComplianceReportSchedulePreview = await response.json();
+
+      // Remove the unavailable channel. Even a valid request directly to
+      // the API must fail the license check and leave no schedule behind.
+      const create = await fetch(path, {
+        method: "POST",
+        headers: { ...headers, "Idempotency-Key": crypto.randomUUID() },
+        body: JSON.stringify(request),
+      });
+      const list = await fetch(path);
+      if (!list.ok) throw new Error("Could not check saved schedules");
+      return { preview, status: create.status, reason: (await create.json()).detail, schedules: (await list.json()).items.length };
+    });
+    expect(status).toBe(503);
+    expect(reason).toContain(licenseMessage);
+    expect(schedules).toBe(0);
+    expect(preview.ready).toBe(false);
+    expect(preview.blockers).toEqual(expect.arrayContaining([licenseMessage, expect.stringMatching(/webhook/i)]));
+    const alerts = await page.context().newPage();
+    try {
+      await alerts.goto("/notifications");
+      await expect(alerts).toHaveURL(/\/notifications(?:[?#]|$)/);
+      await expect(alerts.getByRole("heading", { name: "Alerts and delivery", exact: true })).toBeVisible();
+    } finally {
+      await alerts.close();
+    }
+    await expect(notice).toBeVisible();
+    process.stdout.write("Verified report scheduling off\n");
+    return;
+  }
+  expect(edition.tier).toBe("enterprise");
+  await expect(notice).toHaveCount(0);
   const name = "First certificate audit";
   await draft.fill(name);
   const channels = page.getByRole("group", { name: "Available delivery channels" });
@@ -133,10 +211,13 @@ async function reviewReportDeliveryOnCleanInstall(page: Page) {
   const preview: ComplianceReportSchedulePreview = await reviewed.json();
   expect(preview.ready).toBe(false);
   expect(preview.blockers).toEqual(expect.arrayContaining([expect.stringMatching(/webhook/i)]));
+  expect(preview.blockers).not.toContain(licenseMessage);
   await expect(page.getByRole("heading", { name: "Exact schedule review" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Create schedule" })).toBeDisabled();
   await page.getByLabel("Announce on notification channels (optional)").fill("");
   await expect(page.getByRole("heading", { name: "Exact schedule review" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Create schedule" })).toBeDisabled();
+  process.stdout.write("Verified report scheduling enabled\n");
 }
 
 async function importExistingCertificate(page: Page, work: string) {
@@ -308,7 +389,13 @@ test("a new administrator claims the installation, issues a CSR-backed certifica
     await page.getByRole("button", { name: /skip integration proof/i }).click();
     await page.getByRole("button", { name: "Next: optional agent" }).click();
     await page.getByRole("button", { name: "Skip agent for now" }).click();
-    await page.getByRole("button", { name: "Next: review setup" }).click();
+    await page.getByRole("button", { name: "Next: warnings", exact: true }).click();
+    const review = page.getByRole("button", { name: "Next: review setup", exact: true });
+    await expect(review).toBeDisabled();
+    await page.getByRole("button", { name: "Later", exact: true }).click();
+    await expect(page.getByText("Later. Home reminds you once.", { exact: true })).toBeVisible();
+    await expect(review).toBeEnabled();
+    await review.click();
     await page.getByRole("button", { name: "Complete setup" }).click();
     await expect(page.getByRole("button", { name: "Reopen setup guide" })).toBeVisible();
     await page.reload();

@@ -488,6 +488,22 @@ func TestScheduledCIRunsHaveTheirOwnConcurrencyGroup(t *testing.T) {
 	}
 }
 
+func TestFirstAdministratorUsesTheReleaseRehearsal(t *testing.T) {
+	job := readCIWorkflow(t).Jobs["license-release-rehearsal"]
+	var staged, published bool
+	for _, step := range job.Steps {
+		if strings.Contains(step.Run, "scripts/ci/license-release-rehearsal.sh") {
+			staged = step.If == "" && step.Env["TRSTCTL_FIRST_ADMIN_BROWSER"] == "1"
+		}
+		if strings.TrimSpace(step.Run) == "python3 -I scripts/ci/first-admin-browser.py --public-baseline" {
+			published = step.If == "github.event_name == 'push' || github.event_name == 'workflow_dispatch'"
+		}
+	}
+	if !staged || !published || !strings.Contains(ciJobRuns(job), "python3 -I scripts/release/check-public-installers_selftest.py") {
+		t.Fatal("first admin checks need both staged editions, the public installers and the verifier self-test")
+	}
+}
+
 func TestTrustAuditSeparatesScheduledAndManualRuns(t *testing.T) {
 	var wf struct {
 		Concurrency struct {
