@@ -15,6 +15,14 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 chmod 700 "$work"
 
+# The rehearsal gives each database a private runtime cache. Keep the CI-seeded
+# public archive as its separate source; the server still verifies its pin.
+# Preserve an explicit source and leave a genuinely cold install online.
+archive_source="${TMPDIR:-/tmp}/trstctl-pg-bin"
+if [[ -z "${TRSTCTL_BUNDLED_PG_ARCHIVE_DIR:-}" && -d "$archive_source" && ! -L "$archive_source" ]]; then
+  export TRSTCTL_BUNDLED_PG_ARCHIVE_DIR="$archive_source"
+fi
+
 go run ./cmd/trstctl-license gen-key --private-key "$work/test.key" --public-key "$work/test.pub" >/dev/null
 LICENSE_KEYS_B64="$(base64 <"$work/test.pub" | tr -d '\n')"
 export LICENSE_KEYS_B64
