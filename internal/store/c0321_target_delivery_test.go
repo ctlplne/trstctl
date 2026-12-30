@@ -86,4 +86,27 @@ func TestC0321TargetDeliveryProofForRebind(t *testing.T) {
 			t.Errorf("%s: got %v err %v, want %v", tc.name, got, err, tc.want)
 		}
 	}
+	// The application inventory uses the private target ID where retained.
+	// Neither a matching display name nor an unbound legacy record proves
+	// this installation to the currently bound destination.
+	mine.Attributes = []byte(`{"deployment_target_id":"` + targetID + `"}`)
+	if err := s.UpsertIdentity(ctx, mine); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		fp   string
+		want bool
+	}{
+		{"fp-bound-here", true},
+		{"fp-bound-other", false},
+		{"fp-delivered", false},
+		{"fp-other-identity", false},
+		{"fp-failed", false},
+		{"fp-other-target", false},
+	} {
+		installed, err := s.IdentityCertificatePreviouslyServed(ctx, tenantA, mine.ID, tc.fp)
+		if err != nil || installed != tc.want {
+			t.Errorf("%s: installation=%v error=%v want=%v", tc.fp, installed, err, tc.want)
+		}
+	}
 }

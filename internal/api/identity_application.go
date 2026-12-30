@@ -541,6 +541,17 @@ func (a *API) identityApplicationCore(ctx context.Context, tenantID, id string) 
 			view.Served = &applicationServed{Fingerprint: e.Fingerprint, Vantage: "connector", At: &at, MatchesCurrent: current}
 		}
 	}
+	// A rollback can leave the active inventory leaf off the server. It
+	// was already installed, so a mismatch alone cannot show it is waiting.
+	if found && view.Certificate != nil && view.Served != nil && !view.Served.MatchesCurrent {
+		installed, err := a.store.IdentityCertificatePreviouslyServed(ctx, tenantID, id, view.Certificate.Fingerprint)
+		if err != nil {
+			return identityApplicationView{}, store.Identity{}, err
+		}
+		if installed {
+			return view, identity, nil
+		}
+	}
 	view.placeCertificate(open[id] == store.DeliveryFailed)
 	return view, identity, nil
 }

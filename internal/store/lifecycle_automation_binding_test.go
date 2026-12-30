@@ -175,6 +175,10 @@ func TestLifecycleAutomationUsesIdentityBoundServedCertificate(t *testing.T) {
 		if err != nil || !found || fingerprint != certs[step.want].Fingerprint {
 			t.Fatalf("after %s/%s scheduler selected %q found=%v error=%v; want %q", step.destination, step.status, fingerprint, found, err, certs[step.want].Fingerprint)
 		}
+		current, served, err := s.RenewalCertificateInService(ctx, tenantA, identities[1].ID)
+		if err != nil || !served || current.Fingerprint != certs[step.want].Fingerprint {
+			t.Fatalf("after %s/%s renewal selected %q found=%v error=%v; want %q", step.destination, step.status, current.Fingerprint, served, err, certs[step.want].Fingerprint)
+		}
 		rows, err := s.ListLifecycleAutomationInventory(ctx, tenantA, 100)
 		// Identity 0 retains a failed delivery to show as blocked, even
 		// though its older certificate is superseded. Identity 1 stays bound
@@ -198,6 +202,12 @@ func TestLifecycleAutomationUsesIdentityBoundServedCertificate(t *testing.T) {
 		if !seenBound {
 			t.Fatal("identity-bound served leaf disappeared")
 		}
+	}
+	if _, found, err := s.RenewalCertificateInService(ctx, tenantB, identities[1].ID); err != nil || found {
+		t.Fatalf("foreign tenant resolved a renewal predecessor: found=%v error=%v", found, err)
+	}
+	if installed, err := s.IdentityCertificatePreviouslyServed(ctx, tenantB, identities[1].ID, certs[1].Fingerprint); err != nil || installed {
+		t.Fatalf("foreign tenant resolved a previous installation: installed=%v error=%v", installed, err)
 	}
 	if fingerprint, found, err := s.LatestDeployedCertificateFingerprintForIdentity(ctx, tenantB, identities[1].ID); err != nil || found || fingerprint != "" {
 		t.Fatalf("foreign tenant resolved certificate=%q found=%v error=%v", fingerprint, found, err)
@@ -303,6 +313,9 @@ func TestLifecycleAutomationOrdersSameTimestampReceiptsByEventSequence(t *testin
 			t.Fatal(err)
 		}
 	}
+	if installed, err := s.IdentityCertificatePreviouslyServed(ctx, tenantA, identity.ID, successor.Fingerprint); err != nil || installed {
+		t.Fatalf("failed verification counted as previous installation: installed=%v err=%v", installed, err)
+	}
 	blocked, err := s.HasUnverifiedConnectorDeliveryAfterConfirmedServe(ctx, tenantA, identity.ID)
 	if err != nil || !blocked {
 		t.Fatalf("later failed event must block unattended renewal: blocked=%v err=%v", blocked, err)
@@ -324,6 +337,12 @@ func TestLifecycleAutomationOrdersSameTimestampReceiptsByEventSequence(t *testin
 	blocked, err = s.HasUnverifiedConnectorDeliveryAfterConfirmedServe(ctx, tenantA, identity.ID)
 	if err != nil || blocked {
 		t.Fatalf("later verified event must clear hold: blocked=%v err=%v", blocked, err)
+	}
+	if current, found, err := s.RenewalCertificateInService(ctx, tenantA, identity.ID); err != nil || !found || current.ID != successor.ID {
+		t.Fatalf("same-time recovery selected %q found=%v error=%v; want %q", current.ID, found, err, successor.ID)
+	}
+	if installed, err := s.IdentityCertificatePreviouslyServed(ctx, tenantA, identity.ID, successor.Fingerprint); err != nil || !installed {
+		t.Fatalf("verified recovery not counted: installed=%v err=%v", installed, err)
 	}
 	rows, err = s.ListLifecycleAutomationInventory(ctx, tenantA, 100)
 	if err != nil || len(rows) != 1 || rows[0].DeliveryUnverified || rows[0].CertificateID != successor.ID {

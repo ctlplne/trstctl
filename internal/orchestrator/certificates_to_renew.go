@@ -76,21 +76,15 @@ func CertificatesToRenew(ctx context.Context, st *store.Store, tenantID string, 
 	if isWaiting {
 		return one("waiting", waiting.Fingerprint)
 	}
-	deployed, isDeployed, err := st.LatestDeployedCertificateFingerprintForIdentity(ctx, tenantID, ident.ID)
+	deployed, isDeployed, err := st.RenewalCertificateInService(ctx, tenantID, ident.ID)
 	if err != nil {
 		return nil, fmt.Errorf("orchestrator: resolve the deployed certificate of identity %s: %w", ident.ID, err)
 	}
 	if isDeployed {
-		return one("deployed", deployed)
-	}
-	// A revoked certificate that the endpoint still serves is the one to replace:
-	// it says which host, issuer and names the next one is for.
-	revoked, isServed, err := st.RevokedButServedCertificate(ctx, tenantID, ident.ID)
-	if err != nil {
-		return nil, fmt.Errorf("orchestrator: resolve the revoked certificate in service for identity %s: %w", ident.ID, err)
-	}
-	if isServed {
-		return []store.Certificate{revoked}, nil
+		if deployed.Status == "revoked" && !store.ReplacedWhenRevoked(deployed.RevocationReason) {
+			return nil, nil
+		}
+		return []store.Certificate{deployed}, nil
 	}
 	issued, err := st.ListActiveIssuedCertificatesForIdentity(ctx, tenantID, ident.OwnerID, ident.Name)
 	if err != nil {

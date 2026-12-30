@@ -28,21 +28,40 @@ const lastServedFingerprintSQL = `(SELECT r.fingerprint FROM connector_delivery_
 // certificate that somebody withdrew. So its replacement is due at once.
 const revokedButServedSQL = `(` + replacedWhenRevokedSQL + ` AND c.fingerprint = ` + lastServedFingerprintSQL + `)`
 
-// RevokedButServedCertificate returns the revoked certificate that the identity's
-// endpoint still serves and that has to be replaced.
-func (s *Store) RevokedButServedCertificate(ctx context.Context, tenantID, identityID string) (Certificate, bool, error) {
+// latestRenewalServiceSQL binds the plan, scheduler and worker to the same
+// confirmed service for identity i. Choose the receipt before deciding whether
+// its certificate can be renewed. Otherwise a revocation can resurrect an older
+// delivery or rollback.
+const latestRenewalServiceSQL = `
+       SELECT r.fingerprint, r.updated_at, r.status, served.status AS certificate_status,
+              coalesce(r.latest_event_sequence, 0) AS sequence
+         FROM connector_delivery_receipts r
+         JOIN certificates served
+           ON served.tenant_id = $1 AND served.tenant_id = r.tenant_id
+          AND served.fingerprint = r.fingerprint
+          AND (served.source = 'issued' OR served.issuance_idempotency_key <> '')
+        WHERE r.tenant_id = $1 AND r.tenant_id = i.tenant_id
+          AND r.identity_id = i.id AND ` + confirmedServeSQL + `
+          -- A rollback cannot restore revoked material. A confirmed
+          -- deployment can instead need replacement after revocation.
+          AND (r.destination = 'connector.deploy' OR served.status IN ('active', 'superseded'))
+        ORDER BY coalesce(r.latest_event_sequence, 0) DESC, r.updated_at DESC, r.id DESC LIMIT 1
+`
+
+// RenewalCertificateInService returns the confirmed predecessor, including a
+// revoked deployment. A hold or cessation must stop renewal there, even when an
+// older certificate remains active. A superseded deployment without a rollback
+// belongs to the separate signed-but-uninstalled recovery path.
+func (s *Store) RenewalCertificateInService(ctx context.Context, tenantID, identityID string) (Certificate, bool, error) {
 	var out Certificate
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		var id string
-		if err := tx.QueryRow(ctx, `SELECT c.id::text
-			   FROM identities i
-			   JOIN certificates c ON c.tenant_id = i.tenant_id
-			  WHERE i.tenant_id = $1 AND i.id = $2 AND `+revokedButServedSQL+`
-			  LIMIT 1`, tenantID, identityID).Scan(&id); err != nil {
-			return err
-		}
 		return scanCertificate(tx.QueryRow(ctx, `SELECT `+certificateColumns+` FROM certificates
-			  WHERE tenant_id = $1 AND id = $2`, tenantID, id), &out)
+			  WHERE tenant_id = $1 AND fingerprint = (
+			    SELECT deployed.fingerprint
+			      FROM identities i CROSS JOIN LATERAL (`+latestRenewalServiceSQL+`) AS deployed
+			     WHERE i.tenant_id = $1 AND i.id = $2
+			       AND (deployed.certificate_status IN ('active', 'revoked') OR deployed.status = 'rolled_back')
+			  )`, tenantID, identityID), &out)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Certificate{}, false, nil

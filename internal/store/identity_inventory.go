@@ -73,6 +73,25 @@ func (e InventoryEvidence) ConnectorVerified() bool {
 	return !e.VerificationFailed() && (e.ReceiptStatus == "verified" || (e.ReceiptStatus == "rolled_back" && e.ReceiptReason == "rolled_back_and_reverified"))
 }
 
+// IdentityCertificatePreviouslyServed answers a placement question only. A
+// successful delivery to a former binding cannot prove installation here.
+func (s *Store) IdentityCertificatePreviouslyServed(ctx context.Context, tenantID, identityID, fingerprint string) (bool, error) {
+	var installed bool
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT EXISTS (
+			  SELECT 1
+			    FROM connector_delivery_receipts r
+			    JOIN identities i ON i.tenant_id = r.tenant_id AND i.id = r.identity_id
+			    LEFT JOIN outbox job ON job.tenant_id = r.tenant_id AND job.id = r.outbox_id
+			   WHERE r.tenant_id = $1 AND r.identity_id = $2 AND r.fingerprint = $3
+			     AND (nullif(i.attributes->>'deployment_target_id', '') IS NULL
+			       OR i.attributes->>'deployment_target_id' = `+deliveryReceiptTargetID+`)
+			     AND (`+confirmedServeSQL+` OR (r.destination = 'endpoint.renew' AND r.status = 'verified'))
+			)`, tenantID, identityID, fingerprint).Scan(&installed)
+	})
+	return installed, err
+}
+
 // IdentityInventoryEvidence returns the delivery evidence for each identity in
 // ids that has a completed delivery.
 func (s *Store) IdentityInventoryEvidence(ctx context.Context, tenantID string, ids []string) (map[string]InventoryEvidence, error) {

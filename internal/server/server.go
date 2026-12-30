@@ -5613,10 +5613,6 @@ func (s *Server) queueLifecycleRenewal(ctx context.Context, tenant string, candi
 func (s *Server) lifecycleServedRenewalCertificate(ctx context.Context, tenant string, candidate store.RenewalIdentityCandidate) (served store.Certificate, predecessor string, eligible bool, err error) {
 	none := store.Certificate{}
 	identityID := candidate.Identity.ID
-	fingerprint, deployed, err := s.store.LatestDeployedCertificateFingerprintForIdentity(ctx, tenant, identityID)
-	if err != nil {
-		return none, "", false, err
-	}
 	// What was installed last and never confirmed is what runs out on that host,
 	// so it is what the next renewal replaces.
 	site, unconfirmed, err := s.unconfirmedInstallation(ctx, tenant, identityID)
@@ -5627,8 +5623,6 @@ func (s *Server) lifecycleServedRenewalCertificate(ctx context.Context, tenant s
 		eligible = candidate.Certificate.Fingerprint == site.Fingerprint
 		return candidate.Certificate, site.Fingerprint, eligible, nil
 	}
-	// The query selects a revoked certificate only while its endpoint serves it.
-	revoked := candidate.Certificate.Status == "revoked"
 	// A certificate that waits to be delivered is the one wanted at the target: it is renewed at
 	// its own time, so an outage does not stop renewal and does not renew at every check.
 	waiting, isWaiting, err := s.store.IdentityWaitingDelivery(ctx, tenant, identityID)
@@ -5638,8 +5632,18 @@ func (s *Server) lifecycleServedRenewalCertificate(ctx context.Context, tenant s
 	if isWaiting {
 		return candidate.Certificate, waiting.Fingerprint, candidate.Certificate.Fingerprint == waiting.Fingerprint, nil
 	}
+	// A candidate only says that the identity needs a check. An earlier
+	// rollback can expire before the revoked leaf now on the listener.
+	current, deployed, err := s.store.RenewalCertificateInService(ctx, tenant, identityID)
+	if err != nil {
+		return none, "", false, err
+	}
+	if deployed && (store.CertificateExpectedEphemeralExpiry(current) || current.NotAfter == nil ||
+		(current.Status == "revoked" && !store.ReplacedWhenRevoked(current.RevocationReason))) {
+		return none, "", false, nil
+	}
 	uninstalled, found := store.UninstalledRenewal{}, false
-	if !deployed && !revoked {
+	if !deployed {
 		hasHistory, err := s.store.HasConnectorDeliveryHistoryForIdentity(ctx, tenant, identityID)
 		if err != nil {
 			return none, "", false, err
@@ -5654,20 +5658,13 @@ func (s *Server) lifecycleServedRenewalCertificate(ctx context.Context, tenant s
 	if err != nil || unverified {
 		return none, "", false, err
 	}
-	if revoked {
-		return candidate.Certificate, candidate.Certificate.Fingerprint, true, nil
-	}
 	if found {
 		return uninstalled.Served, uninstalled.Signed.Fingerprint, true, nil
 	}
-	if !deployed || fingerprint == candidate.Certificate.Fingerprint {
-		return candidate.Certificate, candidate.Certificate.Fingerprint, true, nil
+	if deployed {
+		return current, current.Fingerprint, true, nil
 	}
-	certificate, err := s.store.GetCertificateByFingerprint(ctx, tenant, fingerprint)
-	if err != nil {
-		return none, "", false, err
-	}
-	return certificate, certificate.Fingerprint, true, nil
+	return candidate.Certificate, candidate.Certificate.Fingerprint, true, nil
 }
 
 // runOwnershipReattestationOnce is bounded twice: tenant discovery selects only

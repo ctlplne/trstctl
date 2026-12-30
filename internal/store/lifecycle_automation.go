@@ -140,21 +140,7 @@ SELECT i.id::text, i.name, i.status, i.owner_id::text, o.name,
   -- Choose the last confirmed service first, then check its eligibility
   -- below. Issuance can supersede a leaf before a host installs its
   -- successor. Filtering first could resurrect an older revoked leaf.
-  LEFT JOIN LATERAL (
-       SELECT r.fingerprint, r.updated_at, r.status,
-              coalesce(r.latest_event_sequence, 0) AS sequence
-         FROM connector_delivery_receipts r
-         JOIN certificates served
-           ON served.tenant_id = $1 AND served.tenant_id = r.tenant_id
-          AND served.fingerprint = r.fingerprint
-          AND (served.source = 'issued' OR served.issuance_idempotency_key <> '')
-        WHERE r.tenant_id = $1 AND r.tenant_id = i.tenant_id
-          AND r.identity_id = i.id AND ` + confirmedServeSQL + `
-          -- A rollback cannot restore revoked material. A confirmed
-          -- deployment can instead need replacement after revocation.
-          AND (r.destination = 'connector.deploy' OR served.status IN ('active', 'superseded'))
-        ORDER BY coalesce(r.latest_event_sequence, 0) DESC, r.updated_at DESC, r.id DESC LIMIT 1
-  ) AS deployed ON true
+  LEFT JOIN LATERAL (` + latestRenewalServiceSQL + `) AS deployed ON true
   LEFT JOIN LATERAL (
        SELECT receipt.fingerprint
          FROM connector_delivery_receipts receipt

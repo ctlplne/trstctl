@@ -205,7 +205,10 @@ three signals, tenant-isolated at the database layer:
   clients to refuse it and changes nothing on its endpoint. The next lifecycle check
   therefore starts its replacement, however long it was still valid, and **Lifecycle
   automation** shows the identity as due with the reason. The answer to the revocation
-  names the identities that still serve the certificate. Two reasons start no
+  names the identities that still serve the certificate. After a rollback, resume
+  automatic renewal on the target when it is safe to do so. Once a later deployment
+  is confirmed, its certificate is the predecessor for replacement even if the
+  restored certificate expires sooner. Two reasons start no
   replacement: `cessationOfOperation`, because the service has ended, and
   `certificateHold`, because the same certificate may come back. Take such an endpoint
   out of service, or authorize a new certificate for it with an endpoint binding that
@@ -1819,10 +1822,13 @@ everything one certificate's application depends on in one answer:
   configuration revision), the latest completed delivery and its fingerprint, and
   whether anything saw an endpoint present that certificate — the delivering
   connector reading it back, the serving host's agent (`local`) or a network agent
-  (`relay`) — with `matches_current` false when the sighting is of an earlier
-  certificate. A verified rollback identifies the restored certificate even before
-  the next scheduled probe. A restore without a clean listener readback supplies
-  no such observation;
+  (`relay`). Compare `served.fingerprint` with the active inventory certificate.
+  When they differ, `matches_current` is false. A verified rollback identifies the
+  restored certificate even before the next scheduled probe. The certificate it
+  displaced can remain active in inventory. If it was already installed there,
+  the view omits `placement` and `waiting_reason` for that certificate. A new
+  certificate still awaiting installation shows `waiting` beside the one in
+  service. A restore without a clean listener readback supplies no observation.
 - **approvals**, newest first, each naming what changed since it was asked
   (profile, destination or issuer); a changed one no longer covers the issuance;
 - **the next automated action** (renew now, renew before expiry, retry, blocked,
