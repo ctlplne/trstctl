@@ -55,7 +55,10 @@ RUN npm --prefix web ci
 # this stage needs the complete Docker-filtered repository context. The final
 # image still receives only the built dist directory from this stage.
 COPY . .
+# Use the report from this build, never a report copied from the checkout.
+ENV TRSTCTL_CONSOLE_REPORT=/tmp/console-build.json
 RUN npm --prefix web run build
+RUN node -p 'require("/tmp/console-build.json").edition' > /tmp/console-edition
 
 # ---- build stage ----------------------------------------------------------
 # The package database of the runtime base, which has no shell to read it in.
@@ -76,6 +79,7 @@ COPY . .
 # Vite writes the verified production bundle here; assets.go embeds this exact
 # directory when each Go binary is compiled.
 COPY --from=web-build /src/internal/webui/dist ./internal/webui/dist
+COPY --from=web-build /tmp/console-edition ./console-edition
 
 ARG VERSION=dev
 ARG COMMIT=none
@@ -95,7 +99,23 @@ ENV CGO_ENABLED=0 \
     GOOS=${TARGETOS} \
     GOARCH=${TARGETARCH} \
     GOFIPS140=${GOFIPS140} \
-    GOFLAGS=-mod=readonly
+    GOENV=/tmp/trstctl-build.env
+
+# The source tree decides the edition. EDITION=core or EDITION=official
+# requires that exact distribution. Core needs a context without ee/.
+# Give every build the same read-only module policy and edition, including
+# the signer, agent and FIPS variants. Only fixed flags reach Go.
+ARG EDITION=auto
+RUN set -eu; edition="$(cat console-edition)"; \
+    case "$edition" in \
+      core) if [ -e ee ] || [ -L ee ]; then echo 'Core console requires a context without ee/' >&2; exit 1; fi; \
+            flags='-mod=readonly -tags=trstctl_core' ;; \
+      official) test -f ee/LICENSE; test -f ee/web/src/index.ts; flags=-mod=readonly ;; \
+      *) echo 'Unknown console edition' >&2; exit 1 ;; \
+    esac; \
+    case "$EDITION" in auto|"$edition") ;; *) echo "EDITION must be auto or match the $edition console" >&2; exit 1 ;; esac; \
+    printf 'GOFLAGS=%s\n' "$flags" > "$GOENV"; \
+    test "$(go env GOFLAGS)" = "$flags"
 
 # The shipped reproducible flags. Build the control plane and the signer with
 # identical flags so a rebuild of the same commit yields identical binaries.
@@ -164,6 +184,7 @@ RUN install -d -m 0750 -o 65532 -g 65532 /mnt-skel/public-trust
 # key, license, or baked ID: a release installation mints its own ID in its
 # database at the first start.
 FROM build AS demo-build
+RUN test "$(cat console-edition)" = official || { echo 'The Provider demo requires ee/' >&2; exit 1; }
 ARG DEMO_INSTALL_ID
 ARG DEMO_LICENSE_EXPIRES_AT=2036-01-01T00:00:00Z
 RUN set -eu; \

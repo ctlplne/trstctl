@@ -48,13 +48,39 @@ if [ -e "$scratch/export/context/.sandbox-build" ]; then
 fi
 bash "$root/scripts/ci/docker-context-canary.sh" "$scratch/export" "$canary"
 
+# Only a source distribution without ee/ can omit commercial witnesses.
+# Filtering the commercial tree out of a mixed build must never select Core.
+context="$scratch/export/context"
+core=false
+if [[ ! -e "$root/ee" && ! -L "$root/ee" ]]; then
+  if [[ -e "$context/ee" || -L "$context/ee" ]]; then
+    echo "docker-context-audit: unexpected ee/ in the Core context" >&2
+    exit 1
+  fi
+  core=true
+else
+  for tree in "$root" "$context"; do
+    if [[ -L "$tree/ee" || ! -f "$tree/ee/LICENSE" || ! -f "$tree/ee/web/src/index.ts" ]]; then
+      echo "docker-context-audit: incomplete ee/ in source or filtered context" >&2
+      exit 1
+    fi
+  done
+fi
+
 # The console's capability-contract build checks existence of cited tests.
 # Keep precisely those test witnesses while excluding all other Go tests from
 # the production build context; a new citation must update .dockerignore.
 jq -r '.. | strings | select(endswith("_test.go"))' \
   "$root/internal/featureparity/feature-map-backlog.json" | sort -u >"$scratch/feature-test-evidence.txt"
 while IFS= read -r evidence; do
-  if [[ "$evidence" == /* || "$evidence" == *".."* || ! -f "$scratch/export/context/$evidence" ]]; then
+  if [[ "$evidence" == /* || "$evidence" == *".."* ]]; then
+    echo "docker-context-audit: invalid capability test path: $evidence" >&2
+    exit 1
+  fi
+  if [[ "$core" == true && "$evidence" == ee/* ]]; then
+    continue
+  fi
+  if [[ ! -f "$root/$evidence" || ! -f "$context/$evidence" ]]; then
     echo "docker-context-audit: capability test evidence missing from filtered context: $evidence" >&2
     exit 1
   fi

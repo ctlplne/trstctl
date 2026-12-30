@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4561 annotated sites across 38 rules. Each row is
+4563 annotated sites across 38 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -2273,7 +2273,7 @@ not this file.
 | `ee/whitelabel/email.go:126` | raster image data URI with a decodable base64 payload (CWE-79) |
 | `internal/assurance/customer_render.go:200` | the logo matched logoDataURI: a base64 PNG, JPEG, GIF or WebP data URI, never script-capable SVG or another scheme (CWE-79). |
 
-### G204 — CWE-78 OS command injection (551 sites)
+### G204 — CWE-78 OS command injection (553 sites)
 
 | Location | Reason |
 |---|---|
@@ -2314,6 +2314,8 @@ not this file.
 | `deploy/docker/dist_test.go:989` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `deploy/docker/dist_test.go:1321` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `deploy/docker/dist_test.go:1387` | test executes a fixed local tool or fixture it built itself (CWE-78) |
+| `deploy/docker/edition_test.go:75` | repository Dockerfile, no external input |
+| `deploy/docker/edition_test.go:103` | fixed build step with a test-only tag |
 | `deploy/docker/reproducible_test.go:64` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `deploy/docker/reproducible_test.go:97` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `deploy/helm/agentchannel_test.go:429` | fixed test arguments (CWE-78) |
@@ -2780,7 +2782,7 @@ not this file.
 | `internal/server/thirdparty_collect_served_test.go:154` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/token_exchange_lab_m4_test.go:36` | the runner's own lab cluster (CWE-78) |
 | `internal/server/token_exchange_lab_m4_test.go:70` | the runner's own lab cluster (CWE-78) |
-| `internal/server/validation_dns_stock_test.go:47` | fixed Docker test-harness operations bounded by a context deadline (CWE-78) |
+| `internal/server/validation_dns_stock_test.go:50` | fixed Docker test-harness operations bounded by a context deadline (CWE-78) |
 | `internal/server/vault_compat_served_test.go:178` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/vault_compat_served_test.go:212` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/server/vault_dynamic_credentials_cloud_test.go:38` | test executes a fixed local tool or fixture it built itself (CWE-78) |
@@ -2847,7 +2849,7 @@ not this file.
 | `internal/agent/sshdiscovery/sshdiscovery_test.go:26` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/agent/sshkrl/install_test.go:117` | intentionally unsafe rollback-directory fixture must be rejected |
 | `internal/agent/upgradeguard/consent.go:134` | the agent's own account reads it (CWE-276) |
-| `internal/agent/upgradeguard/guard.go:471` | the agent reads the result (CWE-276) |
+| `internal/agent/upgradeguard/guard.go:477` | the agent reads the result (CWE-276) |
 | `internal/agent/workloadapi/c0274_prepare_test.go:36` | the test sets a loose mode to prove the refusal (CWE-276) |
 | `internal/agent/workloadapi/c0274_prepare_test.go:85` | the test sets a loose mode to prove the refusal (CWE-276) |
 | `internal/api/machine_sessions_served_test.go:58` | fixture tree in a test tempdir; the mode is part of the fixture (CWE-276) |
@@ -3954,7 +3956,7 @@ not this file.
 | `internal/server/tenant_key_domain_kms_served_test.go:164` | the fixture adapter's log in the test tempdir (CWE-22) |
 | `internal/server/tsa_certificates_served_test.go:91` | the test's own temp file (CWE-22) |
 | `internal/server/upgrade_preflight_json_test.go:48` | the package's own golden file (CWE-22) |
-| `internal/server/validation_dns_stock_test.go:145` | Pebble's own test root, copied from its image (CWE-22) |
+| `internal/server/validation_dns_stock_test.go:148` | Pebble's own test root, copied from its image (CWE-22) |
 | `internal/server/vault_dynamic_credentials_cloud_test.go:156` | test reads the cluster CA its runner wrote (CWE-22) |
 | `internal/signing/ceremony_test.go:129` | the test's own temporary journal directory (CWE-22) |
 | `internal/signing/design_test.go:32` | test reads its own fixture/tempdir path (CWE-22) |
@@ -4301,7 +4303,7 @@ not this file.
 | `internal/server/tenant_approval_command_test.go:60` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/server/tenant_approval_command_test.go:67` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/server/tenant_key_domain_kms_served_test.go:156` | fixture script in a test tempdir; the mode is part of the fixture (CWE-276) |
-| `internal/server/validation_dns_stock_test.go:121` | a throwaway lab zone the container's own user reads |
+| `internal/server/validation_dns_stock_test.go:124` | a throwaway lab zone the container's own user reads |
 | `internal/signing/keystore_test.go:274` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/signing/signauth_secret_test.go:47` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `internal/signing/supervisor_test.go:181` | the test runs this script (CWE-276) |
@@ -4430,7 +4432,7 @@ not this file.
 | `internal/discovery/cloudsecret/generic_entropy_test.go:18` | a seeded fixture generator: reproducible test data, not a secret (CWE-338) |
 | `internal/events/events.go:822` | retry backoff jitter, not a security decision (CWE-338) |
 | `internal/events/tenant_metadata_view_test.go:120` | a fixed sequence of fixture events, not a secret |
-| `internal/orchestrator/outbox.go:783` | retry backoff jitter, not a security decision (CWE-338) |
+| `internal/orchestrator/outbox.go:785` | retry backoff jitter, not a security decision (CWE-338) |
 | `internal/protocols/acme/property_test.go:90` | deterministic property-test stream, not security randomness (CWE-338) |
 | `internal/protocols/acme/property_test.go:144` | deterministic property-test stream, not security randomness (CWE-338) |
 | `internal/protocols/ari/ari.go:94` | deterministic per-certificate renewal jitter (int64 seed reinterpreted for the PCG); scheduling spread, not a security decision (CWE-338, CWE-190) |

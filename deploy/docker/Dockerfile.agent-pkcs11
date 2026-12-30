@@ -38,6 +38,10 @@ ARG LDFLAGS="-s -w -buildid= -X trstctl.com/trstctl/internal/buildinfo.version=$
 # control plane checks the license. A copy of the source without ee/ sets
 # EDITION_TAGS=trstctl_core and gets the Core agent with token inventory.
 ARG EDITION_TAGS=trstctl_agent_hsm
+RUN case "$EDITION_TAGS" in \
+      trstctl_agent_hsm|trstctl_core) ;; \
+      *) echo 'EDITION_TAGS must be trstctl_agent_hsm or trstctl_core' >&2; exit 1 ;; \
+    esac
 # The public key of the official agent release publisher, as in Dockerfile.
 ARG AGENT_RELEASE_PUBLIC_KEY_B64=""
 RUN go build -trimpath -buildvcs=false -tags="${EDITION_TAGS}" -ldflags "${LDFLAGS} -X trstctl.com/trstctl/internal/agentupgrade.officialPublisherKeysB64=${AGENT_RELEASE_PUBLIC_KEY_B64}" -o /out/trstctl-agent ./cmd/trstctl-agent
