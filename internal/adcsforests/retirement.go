@@ -145,7 +145,7 @@ func (s *Service) authority(ctx context.Context, moves Moves, tenantID string, s
 	add("forest_known", "The forest was read and its relay is connected.", strings.TrimSpace("The forest is unknown. "+state.view.Reach.Why),
 		"Restore the relay or the CA in "+forest.DNSName+", then choose Read now on the forest.", state.view.Reach.Known)
 
-	moved := map[string]bool{}
+	moved := map[SiteRef]bool{}
 	unsettled := 0
 	for _, move := range state.record.Moves {
 		if move.RolledBack {
@@ -156,6 +156,7 @@ func (s *Service) authority(ctx context.Context, moves Moves, tenantID string, s
 			return out, 0, err
 		}
 		if !started {
+			unsettled++
 			continue
 		}
 		fingerprints := map[string]string{}
@@ -163,22 +164,29 @@ func (s *Service) authority(ctx context.Context, moves Moves, tenantID string, s
 			fingerprints[site.Key] = strings.ToLower(site.Fingerprint)
 		}
 		for _, site := range status.Sites {
-			if site.State == "served" {
-				moved[fingerprints[site.Key]] = true
+			fp := fingerprints[site.Key]
+			if site.State == "served" && site.Key != "" && fp != "" {
+				moved[SiteRef{Key: site.Key, Fingerprint: fp}] = true
 			} else {
 				unsettled++
 			}
+			delete(fingerprints, site.Key)
 		}
+		unsettled += len(fingerprints) // no status is not proof of service
 	}
 	waiting, unplaced, lastID := 0, 0, 0
 	for _, c := range state.certificates {
 		lastID = max(lastID, c.RequestID)
-		if c.Fingerprint != "" && moved[strings.ToLower(c.Fingerprint)] {
-			continue
-		}
 		places := []string{}
-		for _, site := range c.placed() {
+		installed := c.placed()
+		for _, site := range installed {
+			if site.Kind == siteMoved && moved[SiteRef{Key: site.Key, Fingerprint: strings.ToLower(c.Fingerprint)}] {
+				continue
+			}
 			places = append(places, site.Name+" at "+site.Place)
+		}
+		if len(installed) != 0 && len(places) == 0 {
+			continue
 		}
 		item := Remaining{Serial: c.Serial, CommonName: c.CommonName, Requester: c.Requester, NotAfter: c.NotAfter, Places: places}
 		if x, ok := exceptions[g.ForestID+"\x00"+g.CAConfig+"\x00"+c.Serial]; ok {
@@ -199,31 +207,33 @@ func (s *Service) authority(ctx context.Context, moves Moves, tenantID string, s
 		"Scan the hosts of "+forest.DNSName+" with an agent so that they are found, revoke them at "+name+", or accept each one with a reason.",
 		unplaced == 0)
 
-	seen, err := s.postureOf(ctx, tenantID, forest.SourceID)
-	if err != nil {
-		return out, 0, err
-	}
-	published, observed := seen.published(g.CAConfig)
-	templates := strings.Join(published, ", ")
-	unmet := name + " still publishes: " + templates + "."
-	step := "On the server of " + name + ", open certsrv.msc, choose Certificate Templates and delete each of: " + templates +
-		". This removes them from the CA only. Then run the forest's AD CS discovery source again."
-	if !observed {
-		unmet = "Discovery has not observed " + name + ", so what it publishes is unknown."
-		step = "Run the forest's AD CS discovery source, then read this page again."
-	}
-	add("no_templates_published", name+" publishes no certificate template.", unmet, step, observed && len(published) == 0)
-
+	var seen publications
 	var pending int
 	var valid bool
 	err = s.Store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		var err error
-		pending, valid, err = pendingForForest(ctx, tx, tenantID, forest, g.CAConfig, s.now())
+		now := s.now()
+		seen, err = publicationsFor(ctx, tx, tenantID, forest, now)
+		if err != nil {
+			return err
+		}
+		pending, valid, err = pendingForForest(ctx, tx, tenantID, forest, g.CAConfig, now)
 		return err
 	})
 	if err != nil {
 		return out, 0, err
 	}
+	published, observed := seen.published(g.CAConfig, forest.DNSName)
+	templates := strings.Join(published, ", ")
+	unmet := name + " still publishes: " + templates + "."
+	step := "On the server of " + name + ", open certsrv.msc, choose Certificate Templates and delete each of: " + templates +
+		". This removes them from the CA only. Then run the forest's AD CS discovery source again."
+	if !observed {
+		unmet = "Discovery has no current, complete publication list for " + g.CAConfig + "."
+		step = "Check the CA host, relay and directory read access. Run the forest's AD CS discovery source again."
+	}
+	add("no_templates_published", name+" publishes no certificate template.", unmet, step, observed && len(published) == 0)
+
 	unmet = plural(pending, "request waits", "requests wait") + " for a decision at " + name + "."
 	step = "Approve or deny each pending request on the Posture page, or in certsrv.msc under Pending Requests, then read the CA database again."
 	if !valid {
@@ -361,27 +371,44 @@ func (s *Service) Retire(ctx context.Context, moves Moves, tenantID, programID s
 			}
 			return refuse(caName(a.Authority) + " cannot be retired yet. " + strings.Join(unmet, " "))
 		}
-		// Keep a newly arrived pending list or an interrupted refresh from
-		// invalidating the decision between preview and event publication.
-		check := checkForest(tenantID, a.ForestID, func(tx pgx.Tx, current Forest) error {
-			if err := checkSource(ctx, tx, tenantID, current, nil); err != nil {
-				return err
-			}
-			if current.OKAt == nil || a.Reach.AsOf == nil || !current.OKAt.Equal(*a.Reach.AsOf) || current.ReadID != "" ||
-				current.readPage != 0 || current.LastError != "" || current.Rejected != 0 || s.now().Sub(*current.OKAt) > readFresh {
-				return refuse("The forest read changed. Check retirement again.")
-			}
-			count, valid, err := pendingForForest(ctx, tx, tenantID, current, a.Authority, s.now())
-			if err != nil {
-				return err
-			}
-			if !valid || count != 0 {
-				return refuse("The pending request list changed. Check retirement again.")
-			}
-			return nil
-		})
+		check := s.checkRetirement(ctx, tenantID, a)
 		return recordChecked(ctx, s.Store, s.Log, tenantID, programID+":"+a.ForestID+":"+a.Authority, EventAuthorityRetired,
 			AuthorityRetired{ProgramID: programID, ForestID: a.ForestID, CAConfig: a.Authority, LastRequestID: last[i], Criteria: a.Criteria}, check, nil)
 	}
 	return ErrNotFound
+}
+
+// Keep a newly arrived template or pending list, or an interrupted refresh,
+// from invalidating the decision between preview and event publication.
+func (s *Service) checkRetirement(ctx context.Context, tenantID string, a AuthorityRetirement) func(context.Context, pgx.Tx) error {
+	return checkForest(tenantID, a.ForestID, func(tx pgx.Tx, current Forest) error {
+		if err := checkSource(ctx, tx, tenantID, current, nil); err != nil {
+			return err
+		}
+		// Serialize this final read with the source snapshot replacement
+		// in ApplyADCSPostureObservedForSourceTx, including insertions.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))`, "adcs-posture\x1f"+tenantID); err != nil {
+			return err
+		}
+		now := s.now()
+		if current.OKAt == nil || a.Reach.AsOf == nil || !current.OKAt.Equal(*a.Reach.AsOf) || current.ReadID != "" ||
+			current.readPage != 0 || current.LastError != "" || current.Rejected != 0 || current.OKAt.After(now) || now.Sub(*current.OKAt) > readFresh {
+			return refuse("The forest read changed. Check retirement again.")
+		}
+		seen, err := publicationsFor(ctx, tx, tenantID, current, now)
+		if err != nil {
+			return err
+		}
+		if names, ok := seen.published(a.Authority, current.DNSName); !ok || len(names) > 0 {
+			return refuse("The published template list changed. Check retirement again.")
+		}
+		count, valid, err := pendingForForest(ctx, tx, tenantID, current, a.Authority, now)
+		if err != nil {
+			return err
+		}
+		if !valid || count != 0 {
+			return refuse("The pending request list changed. Check retirement again.")
+		}
+		return nil
+	})
 }

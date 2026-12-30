@@ -1435,8 +1435,8 @@ not this file.
 | `internal/agent/observe/wire_test.go:18` | test vectors are under 256 bytes (CWE-190) |
 | `internal/agent/observe/wire_test.go:140` | bounded test fixture length (CWE-190) |
 | `internal/agent/observe/wire_test.go:147` | bounded test fixture length (CWE-190) |
-| `internal/agent/relay/adcsscan_wire_test.go:246` | this fixed fixture is 40 bytes, below MaxUint16 (CWE-190). |
-| `internal/agent/relay/adcsscan_wire_test.go:258` | this fixed fixture is below MaxUint16 (CWE-190). |
+| `internal/agent/relay/adcsscan_wire_test.go:271` | this fixed fixture is 40 bytes, below MaxUint16 (CWE-190). |
+| `internal/agent/relay/adcsscan_wire_test.go:283` | this fixed fixture is below MaxUint16 (CWE-190). |
 | `internal/agent/relay/keycopy_device_test.go:56` | a user id is not negative |
 | `internal/agent/relay/keycopy_device_test.go:124` | a user id is not negative |
 | `internal/agent/relay/keycopy_wire_test.go:89` | a user id is not negative |
@@ -1603,7 +1603,7 @@ not this file.
 | `internal/decommission/store/projection.go:202` | rejected values above MaxInt64 immediately above. |
 | `internal/decommission/store/projection.go:288` | rejected above MaxInt64 immediately above (CWE-190) |
 | `internal/discovery/adcs/acl.go:114` | the offset is uint32-derived and bounded against len(raw) above (CWE-190). |
-| `internal/discovery/adcs/adcs.go:409` | the attribute is a signed interval in two's complement (CWE-190) |
+| `internal/discovery/adcs/adcs.go:438` | the attribute is a signed interval in two's complement (CWE-190) |
 | `internal/discovery/adcs/adcs_test.go:205` | the fixed malformed fixture is below MaxUint16 (CWE-190). |
 | `internal/discovery/adcs/adcs_test.go:232` | test SID inputs have at most 255 sub-authorities (CWE-190). |
 | `internal/discovery/adcs/adcs_test.go:234` | ParseUint limits authority to 48 bits and this loop emits one byte at a time (CWE-190). |

@@ -174,13 +174,13 @@ const (
 	siteRolledBack = "rolled_back"
 )
 
-// movedSites maps each certificate that a program's move took to where it is.
-func (s *Service) movedSites(ctx context.Context, moves Moves, tenantID string) (map[string]api.MoveSite, error) {
+// A move describes one site. Other sites can share its certificate.
+func (s *Service) movedSites(ctx context.Context, moves Moves, tenantID string) (map[string]map[string]api.MoveSite, error) {
 	programs, err := s.Programs(ctx, tenantID)
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]api.MoveSite{}
+	out := map[string]map[string]api.MoveSite{}
 	for _, p := range programs {
 		records, err := s.groups(ctx, tenantID, p.ID)
 		if err != nil {
@@ -208,8 +208,11 @@ func (s *Service) movedSites(ctx context.Context, moves Moves, tenantID string) 
 						kind = siteRolledBack
 					}
 					// A later move of the same certificate says more than one that was taken back.
-					if fingerprint := taken[site.Key]; fingerprint != "" && (kind != siteRolledBack || out[fingerprint].Kind == "") {
-						out[fingerprint] = api.MoveSite{Key: site.Key, Kind: kind, Name: site.Name, Place: site.Place, Fingerprint: fingerprint}
+					if fingerprint := taken[site.Key]; fingerprint != "" && (kind != siteRolledBack || out[fingerprint][site.Key].Kind == "") {
+						if out[fingerprint] == nil {
+							out[fingerprint] = map[string]api.MoveSite{}
+						}
+						out[fingerprint][site.Key] = api.MoveSite{Key: site.Key, Kind: kind, Name: site.Name, Place: site.Place, Fingerprint: fingerprint}
 					}
 				}
 			}
@@ -255,11 +258,21 @@ func (s *Service) place(ctx context.Context, moves Moves, tenantID, forestID, ca
 	for _, r := range ledger {
 		f := found{ledgerRow: r, inventory: held[keyOf(r.Serial, caName(r.CAConfig))]}
 		if f.Fingerprint != "" {
-			f.Sites = sites[strings.ToLower(f.Fingerprint)]
-			// Once the hosts serve a taken-back certificate again, the free list names its
-			// sites; the move's own record stands in only until then.
-			if site, ok := moved[strings.ToLower(f.Fingerprint)]; ok && (site.Kind != siteRolledBack || len(f.placed()) == 0) {
-				f.Sites = []api.MoveSite{site}
+			fp := strings.ToLower(f.Fingerprint)
+			f.Sites = sites[fp]
+			// Replace only the location the move covered. A returned
+			// installation takes precedence over its rollback record.
+			for key, site := range moved[fp] {
+				i := slices.IndexFunc(f.Sites, func(s api.MoveSite) bool { return s.Key == key })
+				switch {
+				case i < 0:
+					f.Sites = append(f.Sites, site)
+				case site.Kind != siteRolledBack:
+					f.Sites[i] = site
+				}
+			}
+			if len(moved[fp]) > 0 {
+				sort.Slice(f.Sites, func(i, j int) bool { return f.Sites[i].Key < f.Sites[j].Key })
 			}
 		}
 		out = append(out, f)
@@ -278,8 +291,11 @@ func (f found) placed() []api.MoveSite {
 	return out
 }
 
-// gone says whether the certificate's site serves the new issuer's certificate.
-func (f found) gone() bool { return len(f.Sites) == 1 && f.Sites[0].Kind == siteMoved }
+// gone requires the replacement at every known installation.
+func (f found) gone() bool {
+	places := f.placed()
+	return len(places) > 0 && !slices.ContainsFunc(places, func(site api.MoveSite) bool { return site.Kind != siteMoved })
+}
 
 // Certificate is one certificate of a forest.
 type Certificate struct {
@@ -432,50 +448,79 @@ func (s *Service) trusts(ctx context.Context, tenantID, forestID string) ([]Trus
 	return out, err
 }
 
-// posture is what the free AD CS discovery recorded for the forest's source.
-type posture struct {
-	services  []store.ADCSEnrollmentServicePosture
-	templates []store.ADCSTemplatePosture
+// The generic posture listing is capped tenant-wide. Read this source in
+// full so a second matching CA cannot hide past the end of a page.
+type publication struct {
+	name, host string
+	raw        json.RawMessage
+	current    bool
 }
 
-func (s *Service) postureOf(ctx context.Context, tenantID, sourceID string) (posture, error) {
-	var out posture
-	services, err := s.Store.ListADCSEnrollmentServicePosture(ctx, tenantID, 10000)
+type publications []publication
+
+func publicationsFor(ctx context.Context, tx pgx.Tx, tenantID string, f Forest, now time.Time) (publications, error) {
+	// A failed or incomplete scan leaves the old posture visible. Only a
+	// successful read by the bound relay under the current source counts.
+	// Domain is a display label, sometimes "unattributed", not a DNS name.
+	rows, err := tx.Query(ctx, `WITH latest AS (
+		SELECT tenant_id,source_id,execution,required_agent_id,executed_by_agent_id,
+			status,rejected,failed,blocked,error,created_at,started_at,completed_at
+		FROM discovery_runs
+		WHERE tenant_id=$1 AND source_id=$2::text::uuid AND NOT dry_run
+		ORDER BY created_at DESC,id DESC LIMIT 1 FOR SHARE
+	)
+	SELECT p.service,p.dns_name,p.observed_service,
+		p.observed_by=a.name AND p.observed_at BETWEEN r.started_at AND r.completed_at
+	FROM adcs_enrollment_service_posture p
+	JOIN discovery_sources s ON s.tenant_id=$1 AND s.id=$2::text::uuid
+	JOIN agents a ON a.tenant_id=$1 AND a.id=$3
+	JOIN latest r ON r.tenant_id=$1 AND r.source_id=s.id
+	WHERE p.tenant_id=$1 AND p.source_id=$2
+		AND s.deleted_at IS NULL AND s.kind='adcs'
+		AND r.execution='relay' AND r.required_agent_id=a.id AND r.executed_by_agent_id=a.id
+		AND r.status='succeeded' AND r.rejected=0 AND r.failed=0 AND r.blocked=0 AND r.error=''
+		AND r.created_at >= greatest(s.updated_at,$4::timestamptz,$5::timestamptz)
+		AND r.started_at>=r.created_at AND r.completed_at<=$6
+	ORDER BY p.domain,p.service LIMIT $7 FOR SHARE OF p`, tenantID, f.SourceID, f.RelayID, f.CreatedAt, now.Add(-readFresh), now, adcsdiscovery.MaxEnrollmentServices+1)
 	if err != nil {
-		return out, err
+		return nil, err
 	}
-	for _, service := range services {
-		if service.SourceID == sourceID {
-			out.services = append(out.services, service)
+	defer rows.Close()
+	var out publications
+	for rows.Next() {
+		var row publication
+		if err := rows.Scan(&row.name, &row.host, &row.raw, &row.current); err != nil {
+			return nil, err
 		}
+		out = append(out, row)
 	}
-	templates, err := s.Store.ListADCSTemplatePosture(ctx, tenantID, 10000)
-	if err != nil {
-		return out, err
-	}
-	for _, t := range templates {
-		if t.SourceID == sourceID {
-			out.templates = append(out.templates, t)
-		}
-	}
-	return out, nil
+	return out, rows.Err()
 }
 
-// published are the templates the authority offers, and whether discovery has
-// observed the authority at all.
-func (p posture) published(config string) (names []string, observed bool) {
-	name := caName(config)
-	for _, service := range p.services {
-		if !strings.EqualFold(service.Service, name) {
+// published requires one matching CA and explicit evidence of its complete
+// template list. Old observations with an omitted list cannot establish zero.
+func (p publications) published(config, forestDNS string) ([]string, bool) {
+	host, name, ok := relay.SplitCAConfig(config)
+	if !ok || len(p) > adcsdiscovery.MaxEnrollmentServices {
+		return nil, false
+	}
+	if !strings.Contains(host, ".") {
+		host += "." + forestDNS
+	}
+	var names []string
+	for _, row := range p {
+		if !strings.EqualFold(row.name, name) {
 			continue
 		}
 		var seen adcsdiscovery.EnrollmentService
-		if json.Unmarshal(service.ObservedService, &seen) != nil {
-			continue
+		if names != nil || !row.current || !strings.EqualFold(row.host, host) ||
+			json.Unmarshal(row.raw, &seen) != nil || !strings.EqualFold(seen.Name, name) ||
+			!strings.EqualFold(seen.DNSName, host) || seen.Templates == nil {
+			return nil, false
 		}
-		return seen.Templates, true
+		names = seen.Templates
 	}
-	return nil, false
+	return names, names != nil
 }
 
 // matches says whether a certificate's template column names this template:
@@ -519,7 +564,30 @@ func (s *Service) Dependencies(ctx context.Context, moves Moves, tenantID, fores
 	if out.Trusts, err = s.trusts(ctx, tenantID, forestID); err != nil {
 		return out, err
 	}
-	seen, err := s.postureOf(ctx, tenantID, f.SourceID)
+	var seen publications
+	var templates []store.ADCSTemplatePosture
+	err = s.Store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		var err error
+		seen, err = publicationsFor(ctx, tx, tenantID, f, s.now())
+		if err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `SELECT template,display_name,observed_template,observed_at
+			FROM adcs_template_posture WHERE tenant_id=$1 AND source_id=$2
+			ORDER BY template LIMIT $3`, tenantID, f.SourceID, adcsdiscovery.MaxTemplates)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var row store.ADCSTemplatePosture
+			if err := rows.Scan(&row.Template, &row.DisplayName, &row.ObservedTemplate, &row.ObservedAt); err != nil {
+				return err
+			}
+			templates = append(templates, row)
+		}
+		return rows.Err()
+	})
 	if err != nil {
 		return out, err
 	}
@@ -546,6 +614,9 @@ func (s *Service) Dependencies(ctx context.Context, moves Moves, tenantID, fores
 			} else if places := c.placed(); len(places) > 0 {
 				d.Placed++
 				for _, p := range places {
+					if p.Kind == siteMoved {
+						continue
+					}
 					if !slices.Contains(d.Hosts, p.Name+" at "+p.Place) {
 						d.Hosts = append(d.Hosts, p.Name+" at "+p.Place)
 					}
@@ -560,10 +631,10 @@ func (s *Service) Dependencies(ctx context.Context, moves Moves, tenantID, fores
 		}
 		d.Unplaced = d.Certificates - d.Placed - d.Moved
 		d.Accounts, d.Applications = counts(accounts), counts(apps)
-		published, observed := seen.published(config)
+		published, observed := seen.published(config, f.DNSName)
 		for _, name := range published {
 			t := Template{Name: name, Enrollers: []string{}}
-			for _, row := range seen.templates {
+			for _, row := range templates {
 				var observedTemplate adcsdiscovery.Template
 				if row.Template != name || json.Unmarshal(row.ObservedTemplate, &observedTemplate) != nil {
 					continue
@@ -609,7 +680,7 @@ func ifEnded(d Dependency, observed bool, f Forest, trusts []Trust) []string {
 	}
 	switch {
 	case !observed:
-		out = append(out, "Discovery has not observed "+name+", so its templates and enrollment rights are unknown. Run the forest's AD CS source.")
+		out = append(out, "Discovery needs a current, complete template list for "+d.Authority+". Check the CA host and relay, then run the forest's AD CS source.")
 	case len(d.Templates) > 0:
 		out = append(out, plural(len(d.Templates), "template", "templates")+" would stop enrolling: an account or computer that enrolls through "+name+" gets no new certificate.")
 	}

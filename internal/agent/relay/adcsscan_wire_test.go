@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -55,23 +56,13 @@ func TestADCSMembershipWirePreservesSIDBytes(t *testing.T) {
 // mutating operation. A Windows lab remains necessary for domain policy and
 // interoperability, but byte-order/control/attribute behavior is closed here.
 func TestADCSCollectsEnrollmentACLOverReadOnlyLDAPWireAUD35(t *testing.T) {
-	clientSide, serverSide := net.Pipe()
-	conn := ldap.NewConn(clientSide, false)
-	conn.SetTimeout(5 * time.Second)
-	conn.Start()
-
-	serverErr := make(chan error, 1)
-	go func() {
-		serverErr <- serveReadOnlyADCSLDAPFixture(serverSide)
-	}()
-
-	inventory, err := adcs.Collect(context.Background(), ldapSearcher{conn: conn}, "CN=Configuration,DC=corp,DC=example")
-	_ = conn.Close()
+	inventory, err := collectADCSWire(t, map[string][][]byte{
+		"cn":                   {[]byte("CORP-CA")},
+		"dNSHostName":          {[]byte("ca01.corp.example")},
+		"certificateTemplates": {[]byte("UserAuth")},
+	})
 	if err != nil {
 		t.Fatalf("collect AD CS over LDAP wire: %v", err)
-	}
-	if err := <-serverErr; err != nil {
-		t.Fatalf("read-only LDAP fixture: %v", err)
 	}
 	if len(inventory.Templates) != 1 || inventory.Templates[0].Name != "UserAuth" ||
 		!slices.Equal(inventory.Templates[0].EnrollmentPrincipals, []string{"S-1-5-11"}) ||
@@ -80,7 +71,45 @@ func TestADCSCollectsEnrollmentACLOverReadOnlyLDAPWireAUD35(t *testing.T) {
 	}
 }
 
-func serveReadOnlyADCSLDAPFixture(conn net.Conn) error {
+// The LDAP client preserves both attribute descriptions. An empty bare
+// attribute next to a range of values must never count as zero publications.
+func TestADCSRangedPublicationOverLDAPWire(t *testing.T) {
+	page := make([][]byte, 1500)
+	for i := range page {
+		page[i] = []byte(fmt.Sprintf("UserAuth%04d", i))
+	}
+	_, err := collectADCSWire(t, map[string][][]byte{
+		"cn":                                {[]byte("CORP-CA")},
+		"dNSHostName":                       {[]byte("ca01.corp.example")},
+		"certificateTemplates":              {},
+		"certificateTemplates;range=0-1499": page,
+	})
+	if err == nil || !strings.Contains(err.Error(), "incomplete or repeated enrollment service attribute") {
+		t.Fatalf("expected an incomplete publication error, got %v", err)
+	}
+}
+
+func collectADCSWire(t *testing.T, service map[string][][]byte) (adcs.Inventory, error) {
+	t.Helper()
+	clientSide, serverSide := net.Pipe()
+	conn := ldap.NewConn(clientSide, false)
+	conn.SetTimeout(5 * time.Second)
+	conn.Start()
+
+	serverErr := make(chan error, 1)
+	go func() {
+		serverErr <- serveReadOnlyADCSLDAPFixture(serverSide, service)
+	}()
+
+	inventory, err := adcs.Collect(context.Background(), ldapSearcher{conn: conn}, "CN=Configuration,DC=corp,DC=example")
+	_ = conn.Close()
+	if err := <-serverErr; err != nil {
+		t.Fatalf("read-only LDAP fixture: %v", err)
+	}
+	return inventory, err
+}
+
+func serveReadOnlyADCSLDAPFixture(conn net.Conn, service map[string][][]byte) error {
 	defer func() { _ = conn.Close() }()
 	if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		return err
@@ -134,11 +163,7 @@ func serveReadOnlyADCSLDAPFixture(conn net.Conn) error {
 		}
 		if err := writeLDAPSearchResult(conn, request.Children[0].Value,
 			"CN=CORP-CA,CN=Enrollment Services,CN=Public Key Services,CN=Services,CN=Configuration,DC=corp,DC=example",
-			map[string][][]byte{
-				"cn":                   {[]byte("CORP-CA")},
-				"dNSHostName":          {[]byte("ca01.corp.example")},
-				"certificateTemplates": {[]byte("UserAuth")},
-			}); err != nil {
+			service); err != nil {
 			return err
 		}
 	}

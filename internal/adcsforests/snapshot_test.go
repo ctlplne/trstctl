@@ -72,9 +72,8 @@ func TestRetirementRequiresUniqueAndCurrentPendingEvidence(t *testing.T) {
 	a := w.forest("alpha", "a.example", short)
 	w.read(a.ID, relay.ADCSForestReport{Done: true})
 	pid, _ := w.onePlan(Group{ForestID: a.ID, CAConfig: short, IssuerID: "new-ca"})
-	w.exec(`INSERT INTO adcs_enrollment_service_posture (tenant_id,source_id,domain,service,agent_restriction_state,agent_restriction_source,observed_service,observed_by,observed_at)
-        VALUES ($1,$2,'a.example','Corp Issuing CA','unobserved','test','{"name":"Corp Issuing CA"}','relay',now())`, w.tenant, a.SourceID)
 	w.clock = w.clock.Add(time.Minute)
+	w.publication(a, "ca01.a.example", `{"name":"Corp Issuing CA","dns_name":"ca01.a.example","templates":[]}`, w.clock)
 	check := func(label string, want bool) {
 		t.Helper()
 		got, err := w.s.Retirement(w.ctx, w.moves, w.tenant, pid)
@@ -345,4 +344,82 @@ func TestReadMustCoverEachConfiguredAuthority(t *testing.T) {
 	if err != nil || len(rows) != 2 || rows[0].CAConfig != configA || rows[1].CAConfig != configB {
 		t.Fatalf("incomplete inventory: %+v %v", rows, err)
 	}
+}
+
+func (w *world) publication(f Forest, host, raw string, observed time.Time) {
+	w.t.Helper()
+	w.exec(`INSERT INTO discovery_runs (tenant_id,id,source_id,status,execution,required_agent_id,executed_by_agent_id,created_at,started_at,completed_at)
+		VALUES ($1,$2,$3,'succeeded','relay',$4,$4,$5,$5,$5)`, w.tenant, uuid.NewString(), f.SourceID, f.RelayID, observed)
+	w.exec(`INSERT INTO adcs_enrollment_service_posture (tenant_id,source_id,domain,service,dns_name,agent_restriction_state,agent_restriction_source,observed_service,observed_by,observed_at)
+        VALUES ($1,$2,'unattributed','Corp Issuing CA',$3,'unobserved','test',$4,$5,$6)`, w.tenant, f.SourceID, host, raw, "relay-"+f.Name, observed)
+}
+
+func TestRetirementRequiresCurrentPublicationAtConfiguredCA(t *testing.T) {
+	w := newWorld(t)
+	f := w.forest("alpha", "a.example", configA)
+	w.clock = w.clock.Add(time.Minute)
+	w.read(f.ID, relay.ADCSForestReport{Done: true})
+	pid, _ := w.onePlan(Group{ForestID: f.ID, CAConfig: configA, IssuerID: "new-ca"})
+	w.databaseRead(f, w.clock, 1, true, false, 0)
+	const empty = `{"name":"Corp Issuing CA","dns_name":"ca.a.example","templates":[]}`
+	const host = "ca.a.example"
+	w.publication(f, host, empty, w.clock)
+	preview, err := w.s.Retirement(w.ctx, w.moves, w.tenant, pid)
+	if err != nil || len(preview.Authorities) != 1 || !preview.Authorities[0].Ready {
+		t.Fatalf("eligible preview: %+v %v", preview, err)
+	}
+	// After preview, another scan discovers a published template. The guard
+	// used in the event transaction must check the replacement snapshot.
+	w.exec(`UPDATE adcs_enrollment_service_posture SET observed_service=jsonb_set(observed_service,'{templates}','["WebServer"]')
+		WHERE tenant_id=$1 AND source_id=$2`, w.tenant, f.SourceID)
+	check := w.s.checkRetirement(w.ctx, w.tenant, preview.Authorities[0])
+	err = w.st.WithTenant(w.ctx, w.tenant, func(tx pgx.Tx) error { return check(w.ctx, tx) })
+	refusedWith(t, err, "published template list changed")
+	deps, err := w.s.Dependencies(w.ctx, w.moves, w.tenant, f.ID, false)
+	if err != nil || len(deps.Authorities) != 1 || len(deps.Authorities[0].Templates) != 1 || deps.Authorities[0].Templates[0].Name != "WebServer" {
+		t.Fatalf("published template missing: %+v %v", deps, err)
+	}
+	for _, tc := range []struct {
+		name, host, raw string
+		at              time.Time
+		alter           string
+	}{
+		{"old observation without a host or list", "", `{"name":"Corp Issuing CA"}`, w.clock, ""},
+		{"missing", host, `{"name":"Corp Issuing CA","dns_name":"ca.a.example"}`, w.clock, ""},
+		{"null", host, `{"name":"Corp Issuing CA","dns_name":"ca.a.example","templates":null}`, w.clock, ""},
+		{"wrong CA", host, `{"name":"Other CA","dns_name":"ca.a.example","templates":[]}`, w.clock, ""},
+		{"other host", "ca.b.example", `{"name":"Corp Issuing CA","dns_name":"ca.b.example","templates":[]}`, w.clock, ""},
+		{"inconsistent host", host, `{"name":"Corp Issuing CA","dns_name":"ca.b.example","templates":[]}`, w.clock, ""},
+		{"prior registration", host, empty, f.CreatedAt.Add(-time.Minute), ""},
+		{"stale", host, empty, w.clock.Add(-readFresh - time.Minute), ""},
+		{"future", host, empty, w.clock.Add(time.Minute), ""},
+		{"failed refresh", host, empty, w.clock, `INSERT INTO discovery_runs (id,tenant_id,source_id,status,created_at)
+			SELECT gen_random_uuid(),tenant_id,source_id,'failed',created_at+interval '1 second' FROM discovery_runs WHERE tenant_id=$1 AND source_id=$2`},
+		{"another relay", host, empty, w.clock, `UPDATE adcs_enrollment_service_posture SET observed_by='relay-different' WHERE tenant_id=$1 AND source_id=$2`},
+		{"ambiguous", host, empty, w.clock, `INSERT INTO adcs_enrollment_service_posture (tenant_id,source_id,domain,service,dns_name,agent_restriction_state,agent_restriction_source,observed_service,observed_by,observed_at)
+			SELECT tenant_id,source_id,domain,upper(service),dns_name,agent_restriction_state,agent_restriction_source,observed_service,observed_by,observed_at FROM adcs_enrollment_service_posture WHERE tenant_id=$1 AND source_id=$2`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w.exec(`DELETE FROM adcs_enrollment_service_posture WHERE tenant_id=$1 AND source_id=$2`, w.tenant, f.SourceID)
+			w.exec(`DELETE FROM discovery_runs WHERE tenant_id=$1 AND source_id=$2`, w.tenant, f.SourceID)
+			w.publication(f, tc.host, tc.raw, tc.at)
+			if tc.alter != "" {
+				w.exec(tc.alter, w.tenant, f.SourceID)
+			}
+			got, err := w.s.Retirement(w.ctx, w.moves, w.tenant, pid)
+			if err != nil || len(got.Authorities) != 1 {
+				t.Fatalf("preview: %+v %v", got, err)
+			}
+			for _, c := range got.Authorities[0].Criteria {
+				if c.Name == "no_templates_published" {
+					if c.Met || c.Step == "" || got.Authorities[0].Ready {
+						t.Errorf("incomplete observation passed: %+v", c)
+					}
+					return
+				}
+			}
+			t.Fatal("missing template publication criterion")
+		})
+	}
+	refusedWith(t, w.s.Retire(as(w.ctx, "operator"), w.moves, w.tenant, pid, RetireRequest{ForestID: f.ID, Authority: configA}), "cannot be retired yet")
 }

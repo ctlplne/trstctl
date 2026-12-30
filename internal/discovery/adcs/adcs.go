@@ -174,7 +174,9 @@ type EnrollmentService struct {
 	EndpointProbe *EndpointProbeServiceCoverage `json:"endpoint_probe,omitempty"`
 	Name          string                        `json:"name"`
 	DNSName       string                        `json:"dns_name,omitempty"`
-	Templates     []string                      `json:"templates,omitempty"`
+	// nil means the attribute was absent. Preserve an explicitly observed
+	// empty list across relay encoding and replay without changing old nils.
+	Templates []string `json:"templates,omitzero"`
 	// EnrollmentWebServices are the CES URIs published in the directory's
 	// msPKI-Enrollment-Servers attribute. They are not legacy /certsrv or NDES
 	// endpoints; keeping the three concepts separate prevents a CES record from
@@ -272,6 +274,29 @@ var enrollmentServiceAttributes = []string{
 	"msPKI-Enrollment-Servers",
 }
 
+// LDAP attribute names are case-insensitive. AD may send the requested
+// attribute with zero values and a separate ";range=..." fragment. Neither
+// a fragment nor conflicting variants prove a complete publication list.
+func enrollmentAttributes(entry Entry) (map[string][]string, error) {
+	attrs := make(map[string][]string, len(entry.Attributes))
+	for raw, values := range entry.Attributes {
+		key, _, option := strings.Cut(strings.ToLower(raw), ";")
+		switch key {
+		case "cn", "dnshostname", "certificatetemplates", "mspki-enrollment-servers":
+		default:
+			continue
+		}
+		if _, duplicate := attrs[key]; duplicate || option {
+			return nil, fmt.Errorf("adcs: incomplete or repeated enrollment service attribute %s", key)
+		}
+		if (key == "cn" || key == "dnshostname") && len(values) > 1 {
+			return nil, fmt.Errorf("adcs: ambiguous enrollment service attribute %s", key)
+		}
+		attrs[key] = append([]string{}, values...)
+	}
+	return attrs, nil
+}
+
 // Collect reads the templates and enrollment services under the given
 // configuration naming context.
 //
@@ -311,11 +336,15 @@ func Collect(ctx context.Context, s Searcher, configurationDN string) (Inventory
 	inventory := Inventory{}
 	publishedBy := map[string][]string{}
 	for _, entry := range serviceEntries {
+		attrs, err := enrollmentAttributes(entry)
+		if err != nil {
+			return Inventory{}, err
+		}
 		service := EnrollmentService{
-			Name:                  first(entry.Attributes["cn"]),
-			DNSName:               first(entry.Attributes["dNSHostName"]),
-			Templates:             append([]string(nil), entry.Attributes["certificateTemplates"]...),
-			EnrollmentWebServices: enrollmentWebServiceURLs(entry.Attributes["msPKI-Enrollment-Servers"]),
+			Name:                  first(attrs["cn"]),
+			DNSName:               first(attrs["dnshostname"]),
+			Templates:             attrs["certificatetemplates"],
+			EnrollmentWebServices: enrollmentWebServiceURLs(attrs["mspki-enrollment-servers"]),
 			AgentRestrictions:     EnrollmentAgentRestrictions{State: EvidenceUnobserved, Source: "ca_policy_not_observed"},
 		}
 		sort.Strings(service.Templates)

@@ -419,10 +419,24 @@ func TestProgramAcrossTwoForests(t *testing.T) {
 	}
 	// The administrator removes the templates, discovery sees it, the CA database
 	// read finds nothing pending.
-	w.exec(`INSERT INTO adcs_enrollment_service_posture (tenant_id, source_id, domain, service, agent_restriction_state, agent_restriction_source,
-		observed_service, observed_by, observed_at) VALUES ($1, $2, 'a.example', 'Corp Issuing CA', 'unobserved', 'test', '{"name":"Corp Issuing CA"}', 'relay', now())`,
-		w.tenant, a.SourceID)
+	w.publication(a, "ca.a.example", `{"name":"Corp Issuing CA","dns_name":"ca.a.example","templates":[]}`, w.clock)
 	w.databaseRead(a, w.clock, 1, true, false, 0)
+	// The move covered web01. The same old certificate still runs on web02.
+	w.moves.sites[issuerA] = []api.MoveSite{{Key: "identity:a-web02", Kind: "managed", Name: "web02", Place: "host-a2", Fingerprint: "AAAA"}}
+	deps, err = w.s.Dependencies(w.ctx, w.moves, w.tenant, a.ID, false)
+	if err != nil || deps.Authorities[0].Placed != 1 || !slices.Contains(deps.Authorities[0].Hosts, "web02 at host-a2") {
+		t.Errorf("a second copy disappeared from dependencies: %+v %v", deps, err)
+	}
+	program, err = w.s.Program(w.ctx, w.moves, w.tenant, pid)
+	if err != nil || len(program.Groups) != 2 || len(program.Groups[0].Pending) != 1 || program.Groups[0].Pending[0].Key != "identity:a-web02" {
+		t.Errorf("the operator cannot move the remaining copy: %+v %v", program.Groups, err)
+	}
+	retirement, err = w.s.Retirement(w.ctx, w.moves, w.tenant, pid)
+	if err != nil || retirement.Authorities[0].Ready || len(retirement.Authorities[0].Remaining) != 1 || !slices.Contains(retirement.Authorities[0].Remaining[0].Places, "web02 at host-a2") {
+		t.Errorf("one moved site hid another live site: %+v %v", retirement, err)
+	}
+	refusedWith(t, w.s.Retire(operator, w.moves, w.tenant, pid, RetireRequest{ForestID: a.ID, Authority: configA}), "cannot be retired yet")
+	delete(w.moves.sites, issuerA)
 	if err := w.s.Retire(operator, w.moves, w.tenant, pid, RetireRequest{ForestID: a.ID, Authority: configA}); err != nil {
 		t.Fatal(err)
 	}

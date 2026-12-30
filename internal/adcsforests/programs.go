@@ -331,8 +331,8 @@ func (s *Service) state(ctx context.Context, moves Moves, tenantID string, g Gro
 	if out.view.Reach, err = s.reachOf(ctx, tenantID, f); err != nil {
 		return out, err
 	}
-	// What the group's moves did, and which certificates they took.
-	taken := map[string]bool{}
+	// A group takes one copy of a certificate at a time.
+	taken := map[SiteRef]bool{}
 	blocked := map[string]bool{}
 	rolledBack, restoring, unfinished, attention, active := 0, 0, 0, 0, 0
 	for _, move := range rec.Moves {
@@ -360,7 +360,7 @@ func (s *Service) state(ctx context.Context, moves Moves, tenantID string, g Gro
 				continue
 			}
 			if !move.RolledBack {
-				taken[fingerprints[site.Key]] = true
+				taken[SiteRef{Key: site.Key, Fingerprint: fingerprints[site.Key]}] = true
 				switch site.State {
 				case "served", "installed":
 				case "failed", "waiting_approval", "not_started":
@@ -382,14 +382,14 @@ func (s *Service) state(ctx context.Context, moves Moves, tenantID string, g Gro
 	out.certificates = certs
 	seen := map[string]bool{}
 	for _, c := range certs {
-		if c.Fingerprint != "" && taken[strings.ToLower(c.Fingerprint)] {
-			continue
-		}
 		if len(c.placed()) == 0 {
 			out.view.Unplaced++
 			continue
 		}
 		for _, site := range c.placed() {
+			if taken[SiteRef{Key: site.Key, Fingerprint: strings.ToLower(c.Fingerprint)}] {
+				continue
+			}
 			view := SiteView{Key: site.Key, Name: site.Name, Place: site.Place}
 			if site.Kind == siteRolledBack || site.Kind == "cannot_move" {
 				view.State, view.Detail = "cannot_move", site.Reason

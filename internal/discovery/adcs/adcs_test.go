@@ -781,3 +781,61 @@ func TestNewDangerousTemplateIsTheLoudestSignal(t *testing.T) {
 		}
 	}
 }
+
+// AD can return a bare empty attribute next to a ranged fragment. Never
+// certify an unpublished CA from a fragment or a missing attribute.
+func TestPublicationAttributeCompleteness(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		attrs  map[string][]string
+		want   []string
+		reject bool
+	}{
+		{"bare and partial", map[string][]string{"certificateTemplates": {}, "certificateTemplates;range=0-1499": {"WebServer"}}, nil, true},
+		{"partial only", map[string][]string{"CERTIFICATETEMPLATES;range=1500-*": {"WebServer"}}, nil, true},
+		{"conflicting spellings", map[string][]string{"certificateTemplates": {}, "CERTIFICATETEMPLATES": {"WebServer"}}, nil, true},
+		{"unknown", map[string][]string{}, nil, false},
+		{"explicitly empty", map[string][]string{"certificateTemplates": {}}, []string{}, false},
+		{"mixed case", map[string][]string{"CERTIFICATETEMPLATES": {"WebServer"}}, []string{"WebServer"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.attrs["CN"] = []string{"CORP-CA"}
+			tc.attrs["dnshostname"] = []string{"ca.corp.example"}
+			inv, err := adcs.Collect(context.Background(), directoryWith(nil, []adcs.Entry{{Attributes: tc.attrs}}), configDN)
+			if tc.reject {
+				if err == nil {
+					t.Errorf("accepted ambiguous or incomplete template publication: %+v", inv.EnrollmentServices)
+				}
+				return
+			}
+			if err != nil || len(inv.EnrollmentServices) != 1 {
+				t.Fatalf("collect: %+v %v", inv, err)
+			}
+			b, err := json.Marshal(inv.EnrollmentServices[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got adcs.EnrollmentService
+			if err := json.Unmarshal(b, &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.Name != "CORP-CA" || got.DNSName != "ca.corp.example" || !reflect.DeepEqual(got.Templates, tc.want) {
+				t.Errorf("service after relay encoding: %s, want template evidence %#v", b, tc.want)
+			}
+		})
+	}
+}
+
+func TestLegacyObservationCannotInventAnEmptyPublicationList(t *testing.T) {
+	for _, v := range []int{2, adcs.InventoryMembershipSchemaVersion, adcs.InventoryEventSchemaVersion} {
+		raw := []byte(`{"enrollment_services":[{"name":"CA","dns_name":"ca.example"},{"name":"CA2","templates":["WebServer"]}]}`)
+		obs, err := adcs.DecodeInventoryObservation(v, raw)
+		if err != nil || len(obs.EnrollmentServices) != 2 || obs.EnrollmentServices[0].Templates != nil || !reflect.DeepEqual(obs.EnrollmentServices[1].Templates, []string{"WebServer"}) {
+			t.Fatalf("v%d replay changed publication evidence: %+v %v", v, obs, err)
+		}
+		encoded, err := json.Marshal(obs.EnrollmentServices[0])
+		if err != nil || strings.Contains(string(encoded), `"templates"`) {
+			t.Errorf("v%d replay added publication evidence: %s %v", v, encoded, err)
+		}
+	}
+}

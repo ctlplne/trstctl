@@ -214,6 +214,17 @@ For each authority the page lists what is left to do:
 4. The CA publishes no template (remove them in `certsrv.msc`, then run discovery again).
 5. No request waits at the CA.
 
+Check each installation separately, even when several servers use the same
+certificate. Moving one copy leaves every other copy on the list.
+
+Run the forest's AD CS discovery source through its assigned relay within
+24 hours of the decision. It must identify one CA on the configured host
+and return an explicit empty list of published templates. A missing list
+can also mean the relay lacks access. If the directory omits the attribute
+or sends part of a large list, trstctl cannot confirm zero publications.
+Check the host, read access and the discovery result with the Windows
+administrator. Leave retirement open while the list remains unknown.
+
 On **Posture**, read the CA database with the relay for this forest. Confirm
 the pending list is complete and comes from the same read as the database
 summary. A newer summary without the list requires another full read.
