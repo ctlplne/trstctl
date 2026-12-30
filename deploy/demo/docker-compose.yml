@@ -57,6 +57,21 @@ services:
       SERVICES: kms,secretsmanager,acm
       LS_LOG: warn
       USE_SSL: "1"
+    # Keep this probe on the emulator's own loopback. In an isolated lab
+    # the image generates a certificate locally. Scope its trust to the probe.
+    extra_hosts:
+      - "localhost.localstack.cloud:127.0.0.1"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          .venv/bin/localstack status services --format=json ||
+          REQUESTS_CA_BUNDLE=/var/lib/localstack/cache/server.test.pem
+          .venv/bin/localstack status services --format=json
+      interval: 10s
+      timeout: 5s
+      start_period: 15s
+      retries: 5
     networks:
       default:
         ipv4_address: 10.254.234.10

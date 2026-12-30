@@ -41,6 +41,9 @@ type composeService struct {
 	Networks    map[string]struct {
 		IPv4Address string `yaml:"ipv4_address"`
 	} `yaml:"networks"`
+	Healthcheck struct {
+		Test []string `yaml:"test"`
+	} `yaml:"healthcheck"`
 	ExtraHosts []string `yaml:"extra_hosts"`
 	Volumes    []string `yaml:"volumes"`
 }
@@ -1730,6 +1733,20 @@ func withoutString(values []string, remove string) []string {
 		}
 	}
 	return out
+}
+
+func TestDemoLocalStackHealthStaysOnVerifiedLoopback(t *testing.T) {
+	emulator := parseCompose(t).Services["localstack"]
+	if !contains(emulator.ExtraHosts, "localhost.localstack.cloud:127.0.0.1") {
+		t.Fatal("the emulator's own HTTPS probe must resolve even on an internal network")
+	}
+	want := []string{"CMD-SHELL", ".venv/bin/localstack status services --format=json || REQUESTS_CA_BUNDLE=/var/lib/localstack/cache/server.test.pem .venv/bin/localstack status services --format=json"}
+	if !slices.Equal(emulator.Healthcheck.Test, want) {
+		t.Fatalf("health must try normal certificate verification and scope fallback trust to this emulator: %q", emulator.Healthcheck.Test)
+	}
+	if _, set := emulator.Environment["REQUESTS_CA_BUNDLE"]; set {
+		t.Fatal("the probe must not change trust for other requests")
+	}
 }
 
 // The seeded cloud discovery sources must have a real local target: LocalStack

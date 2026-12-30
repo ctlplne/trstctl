@@ -88,6 +88,12 @@ that address; the seeded source grants the same `/32` and binds its credential
 references to the exact HTTPS origin. The drift watch stays inside its mounted
 UUID-named tenant directory.
 
+Inside the LocalStack container, the health check resolves the same hostname
+to its own loopback. It verifies HTTPS with the normal trust store first.
+In an offline lab the emulator can generate its own certificate. Only the
+health check retries with that certificate as its trust bundle. The control
+plane and signer keep their own trust settings.
+
 The pinned LocalStack Community image keeps KMS keys in memory. Its named volume
 does not make those keys survive a container restart, and `PERSISTENCE=1` does
 not enable persistence in that edition. The demo can prove AWS KMS API contract

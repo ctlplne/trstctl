@@ -76,9 +76,9 @@ not this file.
 | `cmd/trstctl/reconcile_gcp_azure_kms_mapping_test.go:15` | credential file paths only, no credential value (CWE-798) |
 | `cmd/trstctl/reconcile_gcp_azure_kms_mapping_test.go:18` | credential file paths only, no credential value (CWE-798) |
 | `cmd/trstctl/source_preflight_test.go:109` | the example address of this test, for no real server (CWE-798) |
-| `deploy/demo/demo_test.go:331` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
-| `deploy/demo/demo_test.go:483` | fixture paths name files; no credential value is embedded. |
-| `deploy/demo/demo_test.go:2042` | env: reference names mapped to integration kinds; no credential value (CWE-798) |
+| `deploy/demo/demo_test.go:334` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `deploy/demo/demo_test.go:486` | fixture paths name files; no credential value is embedded. |
+| `deploy/demo/demo_test.go:2059` | env: reference names mapped to integration kinds; no credential value (CWE-798) |
 | `deploy/deploycheck_test.go:1603` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `deploy/deploycheck_test.go:1605` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `deploy/deploycheck_test.go:1625` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
@@ -3168,7 +3168,7 @@ not this file.
 | `cmd/trstctl/stack_test.go:199` | test-only path under t.TempDir |
 | `cmd/trstctl/stack_test.go:213` | test-only path under t.TempDir |
 | `deploy/demo/aud66_test.go:105` | fixed repository test path (CWE-22) |
-| `deploy/demo/demo_test.go:73` | test reads its own fixture/tempdir path (CWE-22) |
+| `deploy/demo/demo_test.go:76` | test reads its own fixture/tempdir path (CWE-22) |
 | `deploy/deploycheck_test.go:100` | test reads its own fixture/tempdir path (CWE-22) |
 | `deploy/deploycheck_test.go:215` | test reads its own fixture/tempdir path (CWE-22) |
 | `deploy/deploycheck_test.go:297` | test reads its own fixture/tempdir path (CWE-22) |
