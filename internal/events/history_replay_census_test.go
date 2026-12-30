@@ -61,6 +61,8 @@ var replayFromStart = func() map[string]string {
 			internal/orchestrator/tenant_registration.go:requireInitialTenantHistory
 			internal/projections/snapshot_protection.go:snapshotProtection
 			internal/server/ca_signed_intermediates.go:signedBeforeCertificatesWereKept`,
+		"Reads only this tenant's indexed Provider permission changes to check the grant at queue time and every later refusal.": `
+			ee/providerservices/delivery.go:customerAllows`,
 		"Reads one tenant's whole history of its own, which its answer is made of.": `
 			internal/api/privacy_person.go:personRecords
 			internal/api/compliance_scheduled.go:replayScheduledAuditSummary
