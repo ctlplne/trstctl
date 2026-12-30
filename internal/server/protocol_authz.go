@@ -10,10 +10,11 @@ import (
 const ProtocolFeatureAuthzTestRef = "internal/server/protocol_authz_test.go"
 
 // ProtocolAuthzEntry records the authorization contract for one non-/api/v1
-// protocol surface. Permission means the protocol checks a trstctl permission at
-// runtime. PublicRationale means the protocol is intentionally public because its
-// own wire credential proves the caller or because the endpoint returns public
-// trust material.
+// protocol surface. RoutePatterns includes mounted operations that refuse
+// requests by policy. Permission gives the primary issuance permission.
+// PrincipalMapping explains exceptions, including public bootstrap reads,
+// protocol credentials and operations that require a different permission.
+// PublicRationale explains protocols without a trstctl permission check.
 type ProtocolAuthzEntry struct {
 	Protocol            string
 	FeatureIDs          []string
@@ -36,27 +37,31 @@ func ProtocolAuthzManifest() []ProtocolAuthzEntry {
 			RoutePatterns:       protocolAuthzRoutePatterns("acme"),
 			PublicRationale:     "ACME is a public CA protocol: the ACME account key, JWS nonce, challenge validation, and certificate possession checks authenticate the action rather than a trstctl bearer token.",
 			TenantMapping:       "tenant is fixed by protocols.acme.tenant_id or the server default tenant before ACME state/log events are appended.",
-			PrincipalMapping:    "principal is the ACME account key thumbprint plus validated identifier/challenge state; no human principal is accepted from request headers.",
+			PrincipalMapping:    "The account key thumbprint identifies the caller. Account reads, updates and order listings require a signature from the account named in the URL. The orders list uses POST-as-GET. Issuance also checks identifier authorization.",
 			EnablementAuthority: "operator/admin configuration enables the mount; any future runtime toggle must require " + string(authz.CertsIssue) + ".",
 			DefaultDenyTest:     "internal/server/protocols_served_test.go",
 		},
 		{
-			Protocol:            "est",
-			FeatureIDs:          []string{"F22"},
-			RoutePatterns:       protocolAuthzRoutePatterns("est"),
-			Permission:          authz.CertsIssue,
-			TenantMapping:       "tenant is fixed by protocols.est.tenant_id and the bearer API token must belong to that same tenant.",
-			PrincipalMapping:    "principal is the trstctl API token subject; the token must grant certs:issue and passes the served ABAC, policy and profile approval gate before signing.",
+			Protocol:      "est",
+			FeatureIDs:    []string{"F22"},
+			RoutePatterns: protocolAuthzRoutePatterns("est"),
+			Permission:    authz.CertsIssue,
+			TenantMapping: "The EST mount binds protocols.est.tenant_id or the server default tenant. API tokens, device proofs and renewal certificates must belong to that tenant.",
+			PrincipalMapping: "The main listener serves cacerts and csrattrs publicly on both the default and factory paths. " +
+				"The default path checks bearer token authority (certs:issue), ABAC, policy and profile requirements before enrollment or renewal. " +
+				"Factory enrollment and renewal require CSR-bound proofs signed by the birth key and current operational key respectively. " +
+				"The separate mutual-TLS listener requires an eligible EST certificate for renewal and refuses initial enrollment. Server-side key generation is disabled.",
 			EnablementAuthority: "operator/admin configuration enables the mount; API tokens used for enrollment must carry " + string(authz.CertsIssue) + ".",
 			DefaultDenyTest:     "internal/server/protocols_served_enroll_test.go",
 		},
 		{
-			Protocol:            "scep",
-			FeatureIDs:          []string{"F23", "F56"},
-			RoutePatterns:       protocolAuthzRoutePatterns("scep"),
-			PublicRationale:     "SCEP is a device bootstrap protocol: CMS request protection, transaction id idempotency, optional challenge password policy, profile checks, and the sealed RA transport key are the protocol credential boundary.",
-			TenantMapping:       "tenant is fixed by protocols.scep.tenant_id or the server default tenant before the enroller records certificate events.",
-			PrincipalMapping:    "principal is the SCEP client certificate/request transaction plus optional challenge-password decision; request headers are not trusted as identity.",
+			Protocol:        "scep",
+			FeatureIDs:      []string{"F23", "F56"},
+			RoutePatterns:   protocolAuthzRoutePatterns("scep"),
+			PublicRationale: "GetCACaps and GetCACert are public bootstrap operations. PKIOperation checks CMS protection, transaction identity, the applicable challenge policy and the enrollment profile.",
+			TenantMapping:   "tenant is fixed by protocols.scep.tenant_id or the server default tenant before the enroller records certificate events.",
+			PrincipalMapping: "SCEP enrollment binds the client certificate and request transaction. " +
+				"The mscep_admin challenge page requires HTTP Basic credentials for an enabled hmac-dynamic policy in this tenant. The optional plain-HTTP publication listener omits that page.",
 			EnablementAuthority: "operator/admin configuration enables the mount; any future runtime toggle must require " + string(authz.CertsRequest) + ".",
 			DefaultDenyTest:     "internal/server/protocols_served_enroll_test.go",
 		},
@@ -74,18 +79,13 @@ func ProtocolAuthzManifest() []ProtocolAuthzEntry {
 			Protocol:      "ssh",
 			FeatureIDs:    []string{"F43", "F45"},
 			RoutePatterns: protocolAuthzRoutePatterns("ssh"),
-			// GET /ssh/ca and GET /ssh/krl remain public: they are the trust
-			// material a host must fetch before it can authenticate anything,
-			// exactly like a CRL distribution point. The three MUTATING routes
-			// run under the API mutation guard: the two issue routes require
-			// certs:issue and /ssh/revoke requires certs:write, as the product
-			// revoke route does. They were once public on the rationale that
-			// "principals are constrained by the served SSH profile", which was
-			// not true; direct user and host certificates are now limited to
-			// their separate operator-approved principal lists.
-			Permission:          authz.CertsIssue,
-			TenantMapping:       "tenant is fixed by protocols.ssh.tenant_id or the server default tenant when the signer-backed SSH CA is built; the authenticated caller must belong to that same tenant.",
-			PrincipalMapping:    "principal is the authenticated trstctl caller (API token or session), which must grant " + string(authz.CertsIssue) + " to issue and " + string(authz.CertsWrite) + " to revoke; ABAC deny rules and the per-tenant rate limit apply, direct user certificate principals must be listed in protocols.ssh_user_principals and host certificate principals in protocols.ssh_host_principals, and the ssh.cert.issued and ssh.cert.revoked events record the caller as actor with the principal names and validity.",
+			// Reading a signed reset is distinct from submitting one through the API.
+			Permission:    authz.CertsIssue,
+			TenantMapping: "tenant is fixed by protocols.ssh.tenant_id or the server default tenant when the signer-backed SSH CA is built; the authenticated caller must belong to that same tenant.",
+			PrincipalMapping: "The CA key, KRL, signed KRL and signed reset bundles are public trust material. Fetching a bundle cannot reset an adoption. " +
+				"The authenticated trstctl caller (API token or session) must hold " + string(authz.CertsIssue) + " to issue and " + string(authz.CertsWrite) + " to revoke. " +
+				"ABAC deny rules and the per-tenant rate limit apply. Direct user and host issuance check protocols.ssh_user_principals and protocols.ssh_host_principals respectively. " +
+				"The ssh.cert.issued and ssh.cert.revoked events record the caller as actor with the principal names and validity.",
 			EnablementAuthority: "operator/admin configuration enables the mount; issuance requires " + string(authz.CertsIssue) + " and revocation requires " + string(authz.CertsWrite) + ".",
 			DefaultDenyTest:     "internal/server/protocols_served_spiffe_ssh_test.go",
 		},
@@ -163,6 +163,8 @@ func protocolAuthzRoutePatterns(protocol string) []string {
 			"GET /acme/new-nonce",
 			"HEAD /acme/new-nonce",
 			"POST /acme/new-account",
+			"POST /acme/acct/{id}",
+			"POST /acme/acct/{id}/orders",
 			"POST /acme/new-order",
 			"POST /acme/authz/{id}",
 			"POST /acme/chal/{id}",
@@ -178,6 +180,11 @@ func protocolAuthzRoutePatterns(protocol string) []string {
 			"GET /.well-known/est/csrattrs",
 			"POST /.well-known/est/simpleenroll",
 			"POST /.well-known/est/simplereenroll",
+			"POST /.well-known/est/serverkeygen", // Mounted but disabled.
+			"GET /.well-known/est/factory/cacerts",
+			"GET /.well-known/est/factory/csrattrs",
+			"POST /.well-known/est/factory/simpleenroll",
+			"POST /.well-known/est/factory/simplereenroll",
 		}
 	case "scep":
 		return []string{
@@ -189,6 +196,7 @@ func protocolAuthzRoutePatterns(protocol string) []string {
 			"GET /scep/pkiclient.exe?operation=GetCACert",
 			"GET /scep/pkiclient.exe?operation=PKIOperation",
 			"POST /scep/pkiclient.exe?operation=PKIOperation",
+			"GET /scep/mscep_admin/{policy}",
 		}
 	case "cmp":
 		return []string{"POST /cmp"}
@@ -198,6 +206,8 @@ func protocolAuthzRoutePatterns(protocol string) []string {
 			"POST /ssh/issue/user",
 			"POST /ssh/issue/host",
 			"GET /ssh/krl",
+			"GET /ssh/krl/signed",
+			"GET /ssh/krl/resets",
 			"POST /ssh/revoke",
 		}
 	case "tsa":

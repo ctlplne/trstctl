@@ -132,9 +132,8 @@ self-signature, and honors an `Idempotency-Key` header (or one derived from the 
 so a retry never mints twice. The served tenant route accepts scoped API tokens and
 answers an unauthenticated enrollment with `WWW-Authenticate: Bearer realm="est",
 scope="certs:issue"`. Invalid tokens receive RFC 6750 `invalid_token`; recognized
-tokens without issuance scope receive `insufficient_scope`. A Basic-authenticator
-deployment still advertises Basic because the authenticator, not the EST handler,
-owns the challenge.
+tokens without issuance scope receive `insufficient_scope`. The main listener uses Bearer authentication for these requests.
+The EST package also has a Basic authenticator for other deployments.
 Before signing, served EST evaluates the selected profile and issuer against the
 same issuance permission, ABAC, and policy gate as API mutations. A profile or
 deployment requiring exact approval refuses EST enrollment because the protocol
@@ -143,9 +142,9 @@ derives issuance permission from the run's current grants. Removing a grant,
 narrowing or deleting its bundle,
 or revoking the run affects the next request, including a renewal.
 
-EST records enrollment, renewal, and server-side key generation decisions in the
-tenant event log before sending a certificate or an encrypted key. If the log
-cannot acknowledge the decision, the endpoint returns HTTP 503. Retry the same
+EST records enrollment and renewal decisions in the tenant event log
+before returning a certificate. If the log cannot acknowledge the decision,
+the endpoint returns HTTP 503. Retry the same
 CSR with the same idempotency key after the event log recovers.
 
 #### Device TLS floor
@@ -285,16 +284,26 @@ or signer configuration, and run the same check again. A real EST client still
 creates and protects its private key locally, sends its CSR with an access
 key scoped to `certs:issue`, and keeps the idempotency key for safe retries.
 
-EST also serves the C3 parity extensions: EST `/serverkeygen` (when a profile opts in)
-has the signer generate the key, returning the certificate plus encrypted private key
-material as CMS EnvelopedData, with the raw key never entering logs or audit events.
-RFC 9266 channel binding via `tls-server-end-point` binds a CSR to the server TLS
-certificate so a relayed enrollment fails closed. Profiles can split by per-profile
-PathID under `/.well-known/est/<PathID>/...`, plus per-IP and per-principal rate
-limits. The EST package also has an mTLS sibling route under
-`/.well-known/est-mtls/<PathID>/...`; the served control plane does not mount it
-(its mutual-TLS listener above answers the standard paths), and like that listener
-the sibling renews only, through the mount's client certificate check.
+#### Which EST options are available
+
+Generate the key on the device and send a CSR. The control plane leaves
+EST `/serverkeygen` disabled. The main listener returns `404` and the
+mutual-TLS renewal listener returns `403` after client authentication.
+Changing the issuance profile cannot enable server-generated keys.
+
+The main listener mounts the default EST paths and the fixed
+[`factory` path](#factory-first-boot-p12). Both allow a device to fetch
+`/cacerts` and `/csrattrs` before enrollment. Factory enrollment and
+renewal require the device's signed proof. The control plane does not expose
+arbitrary per-profile PathID routes or the EST package's mTLS sibling route.
+Use the standard paths on the separate renewal listener.
+
+The EST package includes optional checks for the
+[`tls-server-end-point` binding](https://www.rfc-editor.org/rfc/rfc5929.html#section-4).
+[RFC 9266](https://www.rfc-editor.org/rfc/rfc9266.html#section-2) defines
+`tls-exporter`. The control plane does not check either binding in EST
+requests. It also leaves the package's per-IP Basic authentication failure
+limit and per-principal enrollment limit disabled.
 
 ### SCEP (F23) — the one network and MDM gear still speaks
 
@@ -372,10 +381,12 @@ a forged block and a well-formed one do the same work. A source that sends 20
 messages that fail within a minute gets `429` until the minute passes, before the
 RA key is used again (`trstctl_scep_unverified_requests_total{stage="message_rate"}`).
 
-SCEP also has per-profile SCEP RA material (distinct RA certificates and keys per
-profile, same issuance path), a per-device rate limiter capping repeated attempts, and
-a challenge hook that can require an MDM-issued challenge before any CSR is signed.
-Routes `/scep`, `/scep/pkiclient.exe`.
+The control plane serves `/scep` and `/scep/pkiclient.exe` with one registration
+authority (RA) identity. A verified MDM challenge can select the issuance profile.
+That selection does not change the RA certificates or keys. The SCEP package
+supports per-profile SCEP RA material and a per-device rate limiter, but the
+control plane configures neither. It limits `PKIOperation` requests by tenant and
+source address. Those limits do not cap enrollments by device subject.
 
 #### SCEP over plain HTTP
 
@@ -997,9 +1008,9 @@ Be precise about what's mounted in the running server today:
 | Embedded bootstrap (`POST /enroll/bootstrap`, F54) | **Served** by the control plane |
 | Embedded renewal (`POST /enroll/renewal`, F54) | **Served** on the dedicated agent-CA mTLS HTTPS listener when `agent_channel.enabled`; requires the current verified client certificate and rejects missing or expired peers |
 | EST server (F22) | **Served** at `/.well-known/est/...` (`protocols.est.enabled` + `protocols.est.tenant_id`) — Bearer-token + TLS auth, orchestrator-backed, tenant-scoped |
-| EST serverkeygen / channel binding / profile routes | **Served when configured** — `/serverkeygen`, RFC 9266 `tls-server-end-point`, per-profile PathID, and the mTLS sibling route |
+| EST serverkeygen / channel binding / profile routes | Server-side key generation is disabled. The control plane uses default and factory paths without CSR channel binding. The optional mutual-TLS listener uses standard paths for renewal. |
 | SCEP server (F23) | **Served** at `/scep` (`protocols.scep.enabled` + `protocols.scep.tenant_id`) — CMS transport, orchestrator-backed, tenant-scoped |
-| SCEP per-profile RA and rate limits | **Served when configured** — per-profile SCEP RA cert/key plus per-device rate limiter |
+| SCEP per-profile RA and rate limits | **Package only** — the served routes share one RA identity. The control plane limits requests by tenant and source address, without a per-device enrollment cap. |
 | CMP server (F55) | **Served** at `/cmp` (`protocols.cmp.enabled` + `protocols.cmp.tenant_id`) — orchestrator-backed, tenant-scoped, client-anchor authenticated, subject-bound by default; safe qualification is served by API, CLI, and console |
 | MDM challenge (F56) | **Served** — policy management (API/CLI/UI), challenge rotation, Intune JWS validation, tenant/CSR binding, durable tenant-scoped single-use nonce fences, and live trust-anchor resolution via `trust_anchor_refs` from the served secret store |
 
@@ -1054,9 +1065,9 @@ with approval. Confirm client eligibility and perform an actual enrollment.
 ## Reference
 
 - **EST:** `GET /.well-known/est/cacerts`, `POST /.well-known/est/simpleenroll`,
-  `/simplereenroll`, `GET /.well-known/est/csrattrs`, `POST
-  /.well-known/est/serverkeygen` (RFC 7030); profile PathID variants mount under
-  `/.well-known/est/<PathID>/...`. With `TRSTCTL_PROTOCOLS_EST_MTLS_ADDR`, the
+  `/simplereenroll` and `GET /.well-known/est/csrattrs` (RFC 7030).
+  The factory profile uses the same four operations under
+  `/.well-known/est/factory/`. With `TRSTCTL_PROTOCOLS_EST_MTLS_ADDR`, the
   mutual-TLS listener answers `/simplereenroll`, `/cacerts` and `/csrattrs` on the
   same paths. The package's renew-only mTLS sibling route
   (`/.well-known/est-mtls/<PathID>/...`) is not mounted by the served control plane.

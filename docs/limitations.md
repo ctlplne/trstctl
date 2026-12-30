@@ -1850,12 +1850,16 @@ never live in the API process. What you can do end to end against the running bi
   limiting, backup/restore plus disaster recovery, and safe schema migrations.
 - Protocol parity hardening: served ACME supports the explicit
   ACME trust_authenticated profile mode for scoped EAB-bound internal issuance, plus
-  account-keyed order/hour and concurrent-order limits. Served EST includes
-  `/serverkeygen`, RFC 9266 `tls-server-end-point` binding, profile PathID dispatch,
-  and an mTLS sibling route when configured. Served SCEP includes the
+  account-keyed order/hour and concurrent-order limits. Served EST requires a client-generated key.
+  The main listener uses default and factory paths. The optional mutual-TLS
+  listener renews on the standard EST path. Neither listener offers
+  `/serverkeygen`, CSR channel binding, configurable path IDs, or the EST
+  package's per-IP and per-principal limits. Served SCEP includes the
   SCEP Intune JWS challenge gate with tenant/CSR binding and durable single-use
-  nonce rejection across control-plane restarts,
-  per-profile RA material, and per-device rate limiting. The MDM SCEP control
+  nonce rejection across control-plane restarts. The SCEP routes share one RA
+  identity. The control plane limits `PKIOperation` requests by tenant and source
+  address. It does not configure per-profile RA material or per-device
+  enrollment limits. The MDM SCEP control
   surface serves `/api/v1/mdm/scep/status`, policy CRUD, challenge-rotation
   evidence, CLI commands, and Protocols UI telemetry. Live SCEP validator trust
   anchors resolve enabled policy `secret://` references per decision;
