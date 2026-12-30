@@ -27,6 +27,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/editionseam"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/managedkeystate"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/server"
@@ -55,7 +56,7 @@ const failedProofKey = "unexposed-kms-key"
 const proofLeak = "provider-text-must-never-escape"
 
 func (p *proofKMS) Do(r *http.Request) (*http.Response, error) {
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 	p.Lock()
 	defer p.Unlock()
 	var in struct {
@@ -189,7 +190,11 @@ func checkAWSFailedProof(t *testing.T, loseDelete bool, scenario string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer os.RemoveAll(dir)
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Errorf("remove managed-key test directory: %v", err)
+		}
+	})
 	auth, err := crypto.NewSignAuthorizer(bytes.Repeat([]byte{3}, 32))
 	if err != nil {
 		t.Fatal(err)
@@ -269,11 +274,46 @@ func checkAWSFailedProof(t *testing.T, loseDelete bool, scenario string) {
 		if status.Code(again) != codes.Aborted {
 			t.Errorf("replay gave %v", status.Code(again))
 		}
+		var deferred error
 		for range 2 {
 			ok, err := h.DeliverLicensedTerminalFailure(ctx, message, again)
+			deferred = err
 			if !ok || !orchestrator.IsDeliveryDeferred(err) {
 				t.Errorf("ambiguous allocation was not deferred: %v", err)
 			}
+		}
+		// A new lease and an unrelated wait must not erase evidence
+		// of a cloud key the signer still cannot account for.
+		checkAllocation := func(ctx context.Context, want bool) {
+			t.Helper()
+			op, err := st.GetManagedKeyOperation(ctx, tenant, pending.OperationID)
+			if err != nil || op.AllocationUnconfirmed != want {
+				t.Errorf("key operation unconfirmed = %t, want %t: %v", op.AllocationUnconfirmed, want, err)
+			}
+			row, err := st.GetOperationLedgerRow(ctx, tenant, "managed_key_operation", pending.OperationID)
+			if err != nil || (row.Detail == managedkeystate.AllocationUnconfirmed) != want {
+				t.Errorf("ledger disagrees with signer evidence, want unconfirmed=%t: %v", want, err)
+			}
+		}
+		checkAllocation(ctx, false) // No dispatcher has recorded the answer yet.
+		for i := range 2 {
+			now := time.Now().Add(time.Duration(i) * time.Hour)
+			outbox := orchestrator.NewOutbox(st, orchestrator.WithNow(func() time.Time { return now }))
+			handler := orchestrator.HandlerFunc(func(ctx context.Context, m orchestrator.Message) error {
+				if m.ID != message.ID || m.TenantID != tenant || m.IdempotencyKey != pending.OperationID {
+					return errors.New("unexpected managed key command")
+				}
+				if i == 0 {
+					return deferred
+				}
+				checkAllocation(ctx, true)
+				return orchestrator.DeferDelivery(errors.New("unrelated pause"))
+			})
+			sent, err := outbox.DispatchOneScoped(ctx, handler, orchestrator.DestinationScope{IncludeDestinations: []string{message.Destination}})
+			if err != nil || !sent {
+				t.Fatalf("dispatch %d claimed=%t: %v", i, sent, err)
+			}
+			checkAllocation(ctx, true)
 		}
 		op, err := st.GetManagedKeyOperation(ctx, tenant, pending.OperationID)
 		if err != nil || op.Status != "queued" || op.ResultState != "" || op.ResultKeyID != "" || len(op.PublicDER) != 0 {
@@ -299,6 +339,7 @@ func checkAWSFailedProof(t *testing.T, loseDelete bool, scenario string) {
 				t.Errorf("cannot reconcile: %v", err)
 			}
 		}
+		checkAllocation(ctx, false)
 		op, err = st.GetManagedKeyOperation(ctx, tenant, pending.OperationID)
 		if err != nil || op.Status != "completed" || op.ResultKeyID != failedProofKey || !bytes.Equal(op.PublicDER, p.public) {
 			t.Errorf("exact first key not recovered, status=%s", op.Status)

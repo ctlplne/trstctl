@@ -208,7 +208,7 @@ func (a *API) operationChain(r *http.Request, tenantID string, row store.Operati
 	if row.OutboxID != nil {
 		link := operationLink{Step: "external_action", Detail: fmt.Sprintf("command %d: %s after %d attempts", tenantview.MaskID(tenantID, tenantview.OutboxID, *row.OutboxID), firstNonEmpty(row.OutboxStatus, "retired"), row.OutboxAttempts)}
 		switch {
-		case row.Quarantined || row.OutboxLeaseExpired:
+		case row.Quarantined || row.OutboxLeaseExpired || (row.Source == "managed_key_operation" && item.State == opStateUncertain):
 			link.State = linkUncertain
 		case row.OutboxStatus == "delivered" || row.OutboxStatus == "":
 			link.State = linkDone
@@ -222,7 +222,7 @@ func (a *API) operationChain(r *http.Request, tenantID string, row store.Operati
 	updated := row.UpdatedAt
 	receipt := operationLink{Step: "receipt", At: &updated, Detail: row.Source + " " + row.Status}
 	if row.Source == "managed_key_operation" {
-		if item.State == opStateFailed {
+		if item.State == opStateFailed || item.State == opStateUncertain {
 			receipt.Detail += ": " + item.StateReason
 		}
 	} else if strings.TrimSpace(row.Detail) != "" {

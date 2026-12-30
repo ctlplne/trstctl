@@ -106,6 +106,13 @@ function CustodyWorkspace({ lapsed }: { lapsed: boolean }) {
     live: { intervalMs: 2000 },
   });
 
+  // The immutable 202 receipt has no reconciliation evidence. A later GET
+  // can add it while still queued. Only show a read of this exact operation.
+  const currentOperation =
+    operation?.status === "queued" && operationRead.data?.status === "queued" && operationRead.data.operation_id === operation.operation_id
+      ? operationRead.data
+      : operation;
+
   const loadInventory = useCallback(async (cursor = "") => {
     setInventoryBusy(true);
     setInventoryError(null);
@@ -425,7 +432,7 @@ function CustodyWorkspace({ lapsed }: { lapsed: boolean }) {
           ) : null}
           {keyError && currentIndex !== 2 ? <ErrorState title={t("caHierarchy.custody.actionFailedTitle")}>{keyError}</ErrorState> : null}
           {pendingApproval && currentIndex !== 2 ? <ManagedKeyPendingApproval approval={pendingApproval} /> : null}
-          {operation ? <ManagedKeyOperationPanel operation={operation} error={operationRead.error} onRefresh={operationRead.refetch} /> : null}
+          {currentOperation ? <ManagedKeyOperationPanel operation={currentOperation} error={operationRead.error} onRefresh={operationRead.refetch} /> : null}
           {managedKey && currentIndex !== 2 ? (
             <ManagedKeyPanel
               managedKey={managedKey}
@@ -683,6 +690,14 @@ function ManagedKeyOperationPanel({ operation, error, onRefresh }: { operation: 
   const { t } = useTranslation();
   const canReadAudit = useCan("audit:read");
   const failed = operation.status === "failed";
+  const uncertain =
+    operation.status === "queued" &&
+    (operation.provider === "aws-kms" || operation.provider === "gcp-kms") &&
+    (operation.action === "generate" || operation.action === "rotate") &&
+    Boolean(operation.next_action) &&
+    /^managedkey:[0-9a-f]{64}$/.test(operation.operation_id);
+  const review = failed || uncertain;
+  const statusCommand = `trstctl-cli managed-keys operation ${operation.operation_id}`;
   const message =
     failed && operation.failure_code === "signer_capacity"
       ? t("caHierarchy.custody.operation.signerCapacity")
@@ -691,14 +706,15 @@ function ManagedKeyOperationPanel({ operation, error, onRefresh }: { operation: 
         : t(`caHierarchy.custody.operation.${operation.status}`);
   return (
     <div role="status" aria-live="polite" className="grid gap-2 rounded-control border border-border p-4 text-sm">
-      <p>{message}</p>
+      <p>{uncertain ? t("caHierarchy.custody.operation.unconfirmed") : message}</p>
+      {uncertain ? <code className="break-all">{statusCommand}</code> : null}
       <CredentialChip value={operation.operation_id} label={t("apiExplorer.operationId")} />
-      {failed && canReadAudit ? (
+      {review && canReadAudit ? (
         <Link className="w-fit text-brand-accent underline" to={`/audit?q=${encodeURIComponent(operation.operation_id)}`}>
           {t("caHierarchy.custody.operation.audit")}
         </Link>
       ) : null}
-      {failed && !canReadAudit ? <p>{t("caHierarchy.custody.operation.auditHandoff")}</p> : null}
+      {review && !canReadAudit ? <p>{t("caHierarchy.custody.operation.auditHandoff")}</p> : null}
       {error ? <p>{error}</p> : null}
       {operation.status === "queued" ? (
         <Button type="button" size="sm" variant="outline" onClick={onRefresh}>

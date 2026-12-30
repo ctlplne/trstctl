@@ -2856,6 +2856,11 @@ export const messages = {
     defaultMessage: "Accepted. Checking provider.",
     description: "A provider operation remains queued after its request returns.",
   },
+  "caHierarchy.custody.operation.unconfirmed": {
+    defaultMessage:
+      "Key creation is unconfirmed. The slot stays reserved. Keep this operation ID and the signer journal. Use the command below to find the expected provider tags or key name. Ask the provider administrator to check inventory and audit history before making another request.",
+    description: "An AWS or Google Cloud creation may have succeeded. Retain the original reservation and verify the exact provider object.",
+  },
   "caHierarchy.custody.operation.completed": {
     defaultMessage: "Action recorded. Key refreshed.",
     description: "A provider operation completed and inventory will refresh.",
@@ -2865,11 +2870,13 @@ export const messages = {
     description: "Recovery guidance when the operation has no specific failure category.",
   },
   "caHierarchy.custody.operation.signerCapacity": {
-    defaultMessage: "The signer reached this tenant’s key limit. Ask an administrator to compare managed_keys.tenant_key_limits on the signer and control plane before requesting another key.",
+    defaultMessage:
+      "The signer reached this tenant’s key limit. Ask an administrator to compare managed_keys.tenant_key_limits on the signer and control plane before requesting another key.",
     description: "The isolated signer refused a key allocation at its tenant limit.",
   },
   "caHierarchy.custody.operation.deletionPending": {
-    defaultMessage: "Key proof failed. Purge is unconfirmed and the key still counts toward the limit. Ask the vault administrator to check provider inventory and confirm purge against this operation ID. Capacity is not released automatically.",
+    defaultMessage:
+      "Key proof failed. Purge is unconfirmed and the key still counts toward the limit. Ask the vault administrator to check provider inventory and confirm purge against this operation ID. Capacity is not released automatically.",
     description: "A failed managed-key proof left a provider allocation with no confirmed purge.",
   },
   "caHierarchy.custody.operation.audit": {

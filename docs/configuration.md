@@ -6167,19 +6167,48 @@ cloud deletion still holds its slot after that hour.
 
 AWS KMS and Google Cloud KMS use a reservation in the signer journal before
 sending the create request. A lost response or an unreadable key keeps the
-operation queued and the slot reserved. Retry with the original idempotency
-key. Keep the journal, AWS account, region and endpoint or Google project,
+operation queued and the slot reserved. Read the operation's status URL.
+Replaying the original idempotency key returns the original receipt. Keep the journal, AWS account, region and endpoint or Google project,
 key ring and endpoint unchanged across restarts. The signer checks the
 configured location. It cannot infer the AWS account from a regional endpoint
 when credentials change.
 
-If a dispatched create cannot be confirmed, the signer only looks for that
-operation's key. It will not issue another create after an empty or incomplete
-lookup. Restore provider read permissions and inspect the provider audit
-history for the original operation and tenant. An inconclusive result can
-remain queued even if the provider never created a key. There is no automatic
-release for that case. Preserve the reservation and escalate with the
-operation ID and provider evidence. Do not edit the database or journal.
+#### Check an unconfirmed cloud key
+
+A lost reply can mean the provider created the key. Keep the operation ID
+from the accepted request. Do not submit a fresh request or change the
+signer journal. The original worker can look up the same object again.
+
+1. With `keys:read`, run `trstctl-cli managed-keys operation <operation-id>`
+   or GET the receipt's `status_url`. A normal wait shows `queued`. When
+   the signer cannot confirm creation after its retries, the status stays
+   `queued` and `next_action` gives search values. With `lifecycle:read` and
+   `keys:read`, open **Operations** or
+   `GET /api/v1/operations/ledger/managed_key_operation:<operation-id>`.
+   The outcome reads **Uncertain**. These search values do not prove a
+   key exists. During rotation, `key_id` names the original key.
+2. With `audit:read`, follow `audit_url` on this control plane. Otherwise,
+   give the operation ID to an audit reader. Match the tenant, operation,
+   action and algorithm in `managed_key.command.requested`. Expect no final
+   event until the outcome is known. An empty search cannot prove absence.
+3. Ask a provider administrator to check the original account and audit
+   history. For AWS KMS, search the original region for the exact
+   `trstctl-managed-key-operation` tag in `next_action`. Check `trstctl-tenant`
+   and the expected alias against the original creation record. Follow the
+   [AWS alias recovery procedure](features/issuance-and-cas.md#restore-an-aws-key-alias)
+   for a missing alias. For Google Cloud KMS, append the reported
+   `cryptoKeys/…/cryptoKeyVersions/1` path to the original project, location
+   and key ring. Check the parent key's `trstctl-tenant` label, the version,
+   its public key and algorithm. A matching name alone cannot establish ownership.
+4. Restore read access to that location and check the same operation again.
+   On `completed`, match `result_key_id` against provider inventory. On
+   `failed`, follow the returned recovery guidance. If records conflict or
+   no key can be found, preserve the reservation and escalate with the
+   operation ID and provider evidence. An inconclusive request can remain
+   queued indefinitely. The signer will not repeat a dispatched create.
+   Do not delete a suspected key or edit the database or journal.
+
+#### Check a rejected cloud key
 
 When AWS KMS or Google Cloud KMS returns a new key but the first signing
 challenge fails, the signer records the allocated key before requesting

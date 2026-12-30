@@ -31044,7 +31044,7 @@ export interface components {
              */
             failure_code?: "signer_capacity" | "deletion_pending" | "operation_failed";
             key_id?: string;
-            /** @description Recovery guidance for a failed operation. Replaying the accepted request returns its original receipt. */
+            /** @description Recovery guidance for a failed operation or queued cloud key creation awaiting confirmation. Search hints identify expected objects only. Replaying the accepted request returns its original receipt. */
             next_action?: string;
             operation_id: string;
             provider?: string;

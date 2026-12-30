@@ -1696,7 +1696,10 @@ the control plane exposes:
   provider command's durable `queued`, `completed`, or `failed` state. A mutation
   still running after its short synchronous wait returns `202` with this opaque
   ID and status URL, also when a read inside that wait runs out of its time;
-  replaying the same idempotency key returns the same receipt;
+  replaying the same idempotency key returns the same receipt. For queued
+  AWS or Google Cloud creation, check `next_action` for the expected object
+  and [reconcile the original operation](../configuration.md#check-an-unconfirmed-cloud-key)
+  before requesting another key;
 - `POST /api/v1/managed-keys/verify-custody` — ask the isolated signer to sign a
   fresh random challenge with the exact owned key, then verify the signature
   against the saved public key. The response and inventory show the last proof
@@ -1736,6 +1739,8 @@ same approval authority that authorizes signing with it. A signer with no
 authorizer configured refuses both, as it refuses to sign with such a key. Being
 the control plane on the signer's transport is not enough to end a key.
 
+#### Restore an AWS key alias
+
 On AWS KMS, the signer's credentials need `kms:CreateKey`, `kms:CreateAlias`,
 `kms:DescribeKey`, `kms:GetPublicKey`, `kms:Sign`, `kms:DisableKey`,
 `kms:ScheduleKeyDeletion` and `kms:ListResourceTags`. A generate or rotate tags the
@@ -1748,6 +1753,8 @@ A first request can still create a key in a larger account. After dispatch,
 a missing alias and an inconclusive scan leave the original command queued.
 The signer will not issue a second create.
 
+Use the exact operation tag and expected alias from the operation's
+`next_action`. The tag is a digest and differs from the operation ID.
 If an AWS key is outside that scan, have the account administrator locate the
 original `CreateKey` in the provider audit trail. Verify the account, region,
 `trstctl-tenant` and `trstctl-managed-key-operation` tags. For a single confirmed
@@ -1757,6 +1764,8 @@ the account's approval process to restore a missing alias on that exact key.
 If the alias points elsewhere or multiple keys match, stop and reconcile
 ownership before changing anything. The original command retries discovery.
 Keep the same account and signer journal throughout recovery.
+
+#### Check a managed-key operation in the console
 
 The **Certificate authorities → Key custody** console turns those first two routes
 into a three-step ELI5 journey: choose a provider and algorithm, review proof that

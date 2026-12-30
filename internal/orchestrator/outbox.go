@@ -24,6 +24,7 @@ import (
 	"trstctl.com/trstctl/internal/auditsink"
 	trstcrypto "trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/enrollmentdiag"
+	"trstctl.com/trstctl/internal/managedkeystate"
 	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/store"
@@ -1228,6 +1229,8 @@ func (o *Outbox) dispatchClaim(ctx context.Context, h Handler, claim claimedOutb
 			}
 		}
 		switch {
+		case class == managedkeystate.AllocationUnconfirmed:
+			logger.Warn("cloud key creation is unconfirmed", attrs...)
 		case claim.notNeeded(deliverErr):
 			logger.Info("notification not sent: it is no longer needed", attrs...)
 		case class == "notification_receiver_not_configured":
@@ -1528,6 +1531,7 @@ func (o *Outbox) claimOne(ctx context.Context, cutoff time.Time, seenTenants, se
 		       worker_id = $5,
 		       lease_until = $6,
 		       last_error = CASE WHEN o.last_error = ANY($16::text[])
+		                               OR (o.destination = 'managedkey.command' AND o.last_error = $21)
 		                               OR (o.destination IN ('external-ca.issue','ca.issue')
 		                                   AND o.last_error = ANY($14::text[])) THEN o.last_error END
 		  FROM candidate
@@ -1538,7 +1542,7 @@ func (o *Outbox) claimOne(ctx context.Context, cutoff time.Time, seenTenants, se
 		cutoff, now, o.maxInFlightPerDestination, o.maxInFlightPerTenant,
 		o.workerID, leaseUntil, mapKeys(seenTenants), mapKeys(seenTenantLanes), blockedCircuitKeys,
 		scope.IncludePrefixes, scope.ExcludePrefixes, scope.IncludeDestinations, scope.ExcludeDestinations, enrollmentdiag.ExternalSigningClasses(), o.agentOnlyDestinations, store.WaitingClasses(), freshFirstDestinations,
-		waitingName, waitingPerLane, waitingPerTenant)
+		waitingName, waitingPerLane, waitingPerTenant, managedkeystate.AllocationUnconfirmed)
 	// Nothing the worker learns from the claim would stop its commit, so the recovery,
 	// the claim and COMMIT are one round trip.
 	var claim claimedOutboxEntry
@@ -1644,6 +1648,9 @@ func (o *Outbox) finalizeClaim(ctx context.Context, claim claimedOutboxEntry, at
 			    SET attempts = CASE WHEN $7 THEN GREATEST(attempts - 1, 0) ELSE attempts END,
 			        outage_attempts = outage_attempts + CASE WHEN $9 THEN 1 ELSE 0 END,
 			        last_error = CASE
+			          -- A retry can require a new lease or a temporary wait.
+			          -- Neither resolves a previously unconfirmed creation.
+			          WHEN destination = 'managedkey.command' AND last_error = $12 AND $6 = 'pending' THEN last_error
 			          WHEN destination IN ('external-ca.issue','ca.issue') AND last_error = ANY($8::text[])
 			           AND ($9 OR $4 IN ('external_delivery_failed','external_delivery_timeout','external_delivery_canceled','delivery_deferred'))
 			          THEN last_error
@@ -1665,7 +1672,7 @@ func (o *Outbox) finalizeClaim(ctx context.Context, claim claimedOutboxEntry, at
 			    AND status = 'processing'
 			    AND worker_id = $3`,
 			[]any{claim.id, claim.msg.TenantID, o.workerID, persistedDeliveryError(deliverErr), next, status, deferred || receiverWait, enrollmentdiag.ExternalSigningClasses(), waits || forTarget,
-				failureFactsJSON(deliverErr), refusalOf(deliverErr)},
+				failureFactsJSON(deliverErr), refusalOf(deliverErr), managedkeystate.AllocationUnconfirmed},
 			func(tag pgconn.CommandTag, err error, _ store.TxStatements) error {
 				if err != nil {
 					return fmt.Errorf("orchestrator: record failure: %w", err)
@@ -1993,6 +2000,9 @@ func tenantAdmissionRefusalClass(err error) string {
 }
 
 func persistedDeliveryError(err error) string {
+	if IsDeliveryDeferred(err) && errors.Is(err, managedkeystate.ErrAllocationUnconfirmed) {
+		return managedkeystate.AllocationUnconfirmed
+	}
 	if class := ownOutageClass(err); class != "" {
 		return class
 	}

@@ -481,6 +481,41 @@ describe("managed key custody", { timeout: 15_000 }, () => {
     expect(apiMock.generateManagedKey).toHaveBeenCalledTimes(1);
   });
 
+  it.each([true, false])("distinguishes a queued cloud key waiting for reconciliation and clears it without resubmitting (audit %s)", async (audit) => {
+    const user = userEvent.setup();
+    const id = "managedkey:" + "d".repeat(64);
+    const accepted = { operation_id: id, status: "queued", status_url: `/api/v1/managed-keys/operations/${id}` };
+    const uncertain = {
+      ...accepted,
+      provider: "aws-kms",
+      action: "generate",
+      next_action: "untrusted provider text",
+      audit_url: "https://unrelated.invalid/audit",
+    };
+    apiMock.generateManagedKey.mockResolvedValueOnce(accepted);
+    apiMock.getManagedKeyOperation.mockResolvedValue(uncertain);
+    renderCustody(audit ? ["keys:write", "keys:read", "audit:read"] : ["keys:write", "keys:read"]);
+    await user.click(await screen.findByRole("button", { name: "Review generation plan" }));
+    await user.click(await screen.findByRole("button", { name: "Continue to generation" }));
+    await user.click(screen.getByRole("button", { name: "Generate managed key" }));
+    const notice = await screen.findByText(/Key creation is unconfirmed/);
+    const panel = within(notice.closest<HTMLElement>('[role="status"]')!);
+    expect(panel.getByText(`trstctl-cli managed-keys operation ${id}`)).toBeInTheDocument();
+    expect(screen.queryByText("untrusted provider text")).not.toBeInTheDocument();
+    const link = panel.queryByRole("link", { name: "View this operation in audit" });
+    if (audit) expect(link).toHaveAttribute("href", `/audit?q=${encodeURIComponent(id)}`);
+    else {
+      expect(link).not.toBeInTheDocument();
+      expect(panel.getByText("Ask an audit reader to check this operation ID.")).toBeInTheDocument();
+    }
+    apiMock.getManagedKeyOperation.mockResolvedValue({ ...accepted, status: "completed", provider: "aws-kms", action: "generate" });
+    await user.click(panel.getByRole("button", { name: "Refresh status" }));
+    expect(await screen.findByText("Action recorded. Key refreshed.")).toBeInTheDocument();
+    expect(screen.queryByText(/Key creation is unconfirmed/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "View this operation in audit" })).not.toBeInTheDocument();
+    expect(apiMock.generateManagedKey).toHaveBeenCalledTimes(1);
+  });
+
   it("shows a genuine pending managed-key approval as a waiting state with the exact request", async () => {
     const user = userEvent.setup();
     const requestId = "bea71d61-2826-5abf-917a-2163186ca94b";

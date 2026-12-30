@@ -6,6 +6,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/managedkeystate"
 )
 
 type classifiedOutboxTestError struct{ class string }
@@ -174,5 +176,17 @@ func TestSignedBeforeRestoreEndsTheRequestWithItsOwnReason(t *testing.T) {
 	}
 	if claim.terminalFailure(10, DeferDelivery(err)) || claim.terminalFailure(10, ErrSignedBeforeRestore) {
 		t.Fatal("only the definite no-effect refusal ends the request")
+	}
+}
+
+func TestManagedKeyAllocationDeferralRequiresSignerReconciliation(t *testing.T) {
+	cause := managedkeystate.ErrAllocationUnconfirmed
+	if got := persistedDeliveryError(DeferDelivery(cause)); got != managedkeystate.AllocationUnconfirmed {
+		t.Fatalf("lost allocation evidence: %q", got)
+	}
+	for _, err := range []error{cause, DeferDelivery(errors.New(cause.Error())), DeferDelivery(classifiedOutboxTestError{class: managedkeystate.AllocationUnconfirmed})} {
+		if persistedDeliveryError(err) == managedkeystate.AllocationUnconfirmed {
+			t.Fatal("an ordinary error was treated as a reconciled allocation")
+		}
 	}
 }

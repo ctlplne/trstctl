@@ -925,7 +925,10 @@ remain UTC.
   offline-root import/intermediate-CSR workflow, and HSM/KMS managed-key custody
   (generate, list, inspect, rotate, revoke, zeroize), guarded by RBAC. Keep the
   operation ID when a request is accepted. **Refresh status** checks the result
-  without resubmitting. On failure, **View this operation in audit** opens the
+  without resubmitting. An unconfirmed AWS or Google Cloud creation stays
+  queued. Use the displayed CLI command to find the expected provider object
+  and [check the original request](configuration.md#check-an-unconfirmed-cloud-key).
+  For this warning or a failure, **View this operation in audit** opens the
   matching events for readers with `audit:read`. Without that permission, give
   the operation ID to an audit reader. After leaving this page, use
   `trstctl-cli managed-keys operation <operation-id>` with `keys:read`.

@@ -2019,6 +2019,9 @@ trstctl-cli --idempotency-key kms-key-1 managed-keys generate -f managed-key.jso
 # If generation returns 202, use its operation_id until status is completed or
 # failed. The same idempotency key replays the original receipt without a new key.
 trstctl-cli managed-keys operation <operation-id>
+# For queued AWS or Google Cloud creation, next_action can show an unconfirmed
+# allocation. Check the expected tag and alias or key version with the provider
+# administrator. Keep the original operation ID. A new request can create a second key.
 # For status failed, read failure_code and next_action. With audit:read,
 # GET the returned audit_url on this control plane to see the same operation.
 # signer_capacity means compare managed_keys.tenant_key_limits on the signer

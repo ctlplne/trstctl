@@ -223,7 +223,11 @@ func (s *Store) operationLedgerRows(ctx context.Context, tenantID string, after 
 			      AND ($2::timestamptz IS NULL OR (c.revoked_at, 'ssh_certificate_revocation:' || c.event_id) < ($2, $3))
 			    ORDER BY c.revoked_at DESC, 'ssh_certificate_revocation:' || c.event_id DESC LIMIT $4)
 			)
-			SELECT p.source, p.id, p.subject_kind, p.subject_id, p.subject_name, p.status, p.detail,
+			SELECT p.source, p.id, p.subject_kind, p.subject_id, p.subject_name, p.status,
+			       CASE WHEN p.source = 'managed_key_operation' AND p.status = 'queued'
+			              AND job.destination = $9 AND job.idempotency_key = p.id
+			              AND job.status IN ('pending','processing') AND job.last_error = $10
+			            THEN $10 ELSE p.detail END,
 			       p.origin, p.target, p.rollback_ref, p.fingerprint,
 			       (p.source = 'connector_delivery' AND p.status = 'verified') OR coalesce(rotation.read_back, false),
 			       p.outbox_id, coalesce(job.status, ''), coalesce(job.attempts, 0),
@@ -259,7 +263,7 @@ func (s *Store) operationLedgerRows(ctx context.Context, tenantID string, after 
 			     ORDER BY ev.last_checked_at DESC, ev.vantage LIMIT 1
 			  ) observation ON true
 			 ORDER BY p.updated_at DESC, p.source || ':' || p.id DESC
-			 LIMIT $4`, tenantID, afterAt, afterKey, limit, source, id, managedkeystate.SignerCapacityFailure, managedkeystate.DeletionPending)
+			 LIMIT $4`, tenantID, afterAt, afterKey, limit, source, id, managedkeystate.SignerCapacityFailure, managedkeystate.DeletionPending, managedKeyOutboxDestination, managedkeystate.AllocationUnconfirmed)
 		if err != nil {
 			return err
 		}

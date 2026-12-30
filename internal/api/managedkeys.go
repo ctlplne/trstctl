@@ -712,6 +712,9 @@ func managedKeyStatus(op store.ManagedKeyOperation, canAudit bool) managedKeyOpe
 	if canAudit {
 		res.AuditURL = "/api/v1/audit/events?q=" + url.QueryEscape(op.OperationID)
 	}
+	if op.Status == "queued" && op.AllocationUnconfirmed {
+		res.NextAction = managedKeyAllocationRecovery(op)
+	}
 	if op.Status == "failed" {
 		switch {
 		case op.ResultState == managedkeystate.DeletionPending:
@@ -722,11 +725,35 @@ func managedKeyStatus(op store.ManagedKeyOperation, canAudit bool) managedKeyOpe
 			res.FailureCode = "operation_failed"
 		}
 		res.NextAction = managedKeyRecovery(res.FailureCode)
-		if !canAudit {
-			res.NextAction += " Ask an audit reader to check this operation ID."
-		}
+	}
+	if res.NextAction != "" && !canAudit {
+		res.NextAction += " Ask an audit reader to check this operation ID."
 	}
 	return res
+}
+
+// These search values are derived from the original command, never from
+// provider output. They identify an expected object, not proof it exists.
+func managedKeyAllocationRecovery(op store.ManagedKeyOperation) string {
+	generate := op.Action == "generate" && op.KeyID == ""
+	rotate := op.Action == "rotate" && op.KeyID != ""
+	if (!generate && !rotate) || op.Algorithm == "" || !validManagedKeyOperationID(op.OperationID) {
+		return ""
+	}
+	const guidance = "Key creation is unconfirmed. The slot stays reserved. Keep this operation ID and the signer journal. " +
+		"Ask the provider administrator to check inventory, trstctl-tenant and audit history before making another request. "
+	stamp := managedkeystate.OperationStamp(op.Action, op.OperationID, op.KeyID, op.Algorithm)
+	switch op.Provider {
+	case "aws-kms":
+		return guidance + "In the original account and region, search for trstctl-managed-key-operation=" + stamp + ". The expected alias is alias/trstctl-op-" + crypto.SHA256Hex([]byte(stamp)) + "."
+	case "gcp-kms":
+		prefix := "trstctl-g-"
+		if op.Action == "rotate" {
+			prefix = "trstctl-r-"
+		}
+		return guidance + "In the original key ring, check cryptoKeys/" + prefix + stamp[:managedkeystate.OperationFingerprintLen] + "/cryptoKeyVersions/1."
+	}
+	return ""
 }
 
 func managedKeyRecovery(code string) string {

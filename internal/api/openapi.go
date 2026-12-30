@@ -9966,7 +9966,7 @@ func componentSchemas() map[string]*Schema {
 		"status_url": str(), "provider": str(), "action": str(), "key_id": str(),
 		"result_key_id": str(), "updated_at": timestamp(),
 		"failure_code": {Type: "string", Enum: []string{"signer_capacity", "deletion_pending", "operation_failed"}, Description: "Failure category on a failed operation. The response never includes a raw provider error."},
-		"next_action":  {Type: "string", Description: "Recovery guidance for a failed operation. Replaying the accepted request returns its original receipt."},
+		"next_action":  {Type: "string", Description: "Recovery guidance for a failed operation or queued cloud key creation awaiting confirmation. Search hints identify expected objects only. Replaying the accepted request returns its original receipt."},
 		"audit_url":    {Type: "string", Description: "Tenant audit events filtered by this operation ID, for callers with audit:read."},
 	}, "operation_id", "status", "status_url")
 	secretValue := object(map[string]*Schema{

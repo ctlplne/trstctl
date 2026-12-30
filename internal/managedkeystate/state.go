@@ -5,7 +5,17 @@
 // clients and can be shared by the isolated signer and event projections.
 package managedkeystate
 
-import "strings"
+import (
+	"errors"
+	"strings"
+)
+
+// AllocationUnconfirmed is a retryable outbox observation, never a terminal
+// event. The signer could not confirm the original cloud object.
+const AllocationUnconfirmed = "managed_key_allocation_unconfirmed"
+
+// ErrAllocationUnconfirmed marks the verified signer response inside a deferred delivery.
+var ErrAllocationUnconfirmed = errors.New(AllocationUnconfirmed)
 
 // SignerCapacityFailure is the closed, durable failure reason for a
 // reached signer refusing a local tenant limit. Never store provider text.

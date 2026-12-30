@@ -23,6 +23,8 @@ type ManagedKeyOperation struct {
 	// ProviderCreatedAt and ProviderDeletionAt carry a completion's provider
 	// dates to the managed key (A168-L3); nil when the provider reports none.
 	ProviderCreatedAt, ProviderDeletionAt *time.Time
+	// Latest outbox evidence only. Does not change the event-projected outcome.
+	AllocationUnconfirmed bool
 }
 
 type ManagedKey struct {
@@ -318,13 +320,17 @@ func (s *Store) GetManagedKeyOperation(ctx context.Context, tenantID, operationI
 		return tx.QueryRow(ctx,
 			`SELECT tenant_id, operation_id, provider, action, key_id, algorithm, request_binding,
 			        status, result_key_id, public_der, result_state, outbox_id,
-			        last_error, created_at, updated_at
-			   FROM managed_key_operations
+			        last_error, created_at, updated_at,
+			        status = 'queued' AND EXISTS (
+			          SELECT 1 FROM outbox o WHERE o.tenant_id = $1 AND o.id = k.outbox_id
+			            AND o.destination = $3 AND o.idempotency_key = k.operation_id
+			            AND o.status IN ('pending','processing') AND o.last_error = $4)
+			   FROM managed_key_operations k
 			  WHERE tenant_id = $1 AND operation_id = $2`,
-			tenantID, operationID).Scan(
+			tenantID, operationID, managedKeyOutboxDestination, managedkeystate.AllocationUnconfirmed).Scan(
 			&op.TenantID, &op.OperationID, &op.Provider, &op.Action, &op.KeyID, &op.Algorithm, &op.RequestBinding,
 			&op.Status, &op.ResultKeyID, &op.PublicDER, &op.ResultState, &op.OutboxID,
-			&op.LastError, &op.CreatedAt, &op.UpdatedAt)
+			&op.LastError, &op.CreatedAt, &op.UpdatedAt, &op.AllocationUnconfirmed)
 	})
 	return op, err
 }

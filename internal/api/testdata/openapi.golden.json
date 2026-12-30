@@ -50638,7 +50638,7 @@
             "type": "string"
           },
           "next_action": {
-            "description": "Recovery guidance for a failed operation. Replaying the accepted request returns its original receipt.",
+            "description": "Recovery guidance for a failed operation or queued cloud key creation awaiting confirmation. Search hints identify expected objects only. Replaying the accepted request returns its original receipt.",
             "type": "string"
           },
           "operation_id": {

@@ -583,7 +583,7 @@ func (h *durableOutboxHandler) DeliverLicensedTerminalFailure(ctx context.Contex
 		if result.State == signing.ManagedKeyAllocationUnconfirmed && !azureProofCommand(command) && len(result.PublicDER) == 0 && result.KeyID == rollback.KeyID && result.Provider == rollback.Provider && result.Algorithm == rollback.Algorithm {
 			// Keep this exact command, its FIFO position and its capacity slot.
 			// A later delivery can read back the original allocation by operation.
-			return true, orchestrator.DeferDeliveryUntil(errors.New("managedkeys: provider allocation unconfirmed, check the original operation in provider inventory"), time.Now().Add(time.Minute))
+			return true, orchestrator.DeferDeliveryUntil(managedkeystate.ErrAllocationUnconfirmed, time.Now().Add(time.Minute))
 		}
 		deletionPending = result.State == managedkeystate.DeletionPending
 		if result.State == signing.ManagedKeyCleanupUnconfirmed && !azureProofCommand(command) {

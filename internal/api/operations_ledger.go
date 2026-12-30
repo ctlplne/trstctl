@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/managedkeystate"
 	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/tenantview"
 )
@@ -227,6 +228,9 @@ func normalizeOperation(r store.OperationLedgerRow, adoption string) (string, st
 		action := strings.TrimPrefix(r.Origin, "requested ")
 		switch r.Status {
 		case "queued":
+			if r.Detail == managedkeystate.AllocationUnconfirmed && (r.Target == "aws-kms" || r.Target == "gcp-kms") && (action == "generate" || action == "rotate") {
+				return opStateUncertain, "Cloud key creation is unconfirmed. Keep this operation ID and check the managed-key operation for the provider search details."
+			}
 			return inFlight()
 		case "completed":
 			if action == "verify_custody" {
