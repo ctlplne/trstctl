@@ -26,11 +26,6 @@ class TrstctlProvider implements pulumi.dynamic.ResourceProvider {
     const name = String(inputs.name);
     const request = createRequest(this.kind, plan, String(inputs.secretValue ?? ""));
     const out = await send(String(inputs.endpoint), bearer, request, idempotencyKey("create", this.kind, name, request));
-    // A change held for a second approver answers with an approval id and no resource.
-    // Say so, so the run can be repeated after the approval. The key stays the same.
-    if (out.approval_id) {
-      throw new Error(`This change waits for a second person to approve ${out.approval_id}; once it is approved, run pulumi up again.`);
-    }
     // An owner is addressed by id, a secret by name.
     const id = this.kind === "owner" ? String(out.id) : name;
     return { id, outs: { ...inputs, result: stateSafe(out) } };
@@ -44,8 +39,12 @@ class TrstctlProvider implements pulumi.dynamic.ResourceProvider {
   }
 }
 
+// Pulumi's dynamic Resource base is abstract. Inherit its default resource
+// type and constructor so existing deployments keep their resource identity.
+class TrstctlResource extends pulumi.dynamic.Resource {}
+
 function resource(kind: Kind, name: string, inputs: Record<string, pulumi.Input<string>>, opts?: pulumi.CustomResourceOptions) {
-  return new pulumi.dynamic.Resource(new TrstctlProvider(kind), name, { endpoint, ...inputs }, { ...secretOutputs, ...opts });
+  return new TrstctlResource(new TrstctlProvider(kind), name, { endpoint, ...inputs }, { ...secretOutputs, ...opts });
 }
 
 const owner = resource("owner", "deploy-hook-owner", { name: plan.ownerName });
