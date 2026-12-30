@@ -624,7 +624,15 @@ between the quotes after `secret` as a trstctl secret, and reference that
 secret. trstctl reads it as base64. A secret that is not valid base64 is used as
 the key bytes, and the provider test says which of the two it did and how long
 the key is. A key name without a secret, or a secret without a key name, is
-refused: trstctl never sends an unsigned update. Only `hmac-sha256` is supported.
+refused. Leaving **both** fields empty selects unsigned updates. Use a key
+for authenticated updates. Only `hmac-sha256` is supported.
+
+For a signed add or removal, trstctl checks the reply against that request
+and key. A missing or invalid signature, wrong zone, truncated answer or
+refusal cannot confirm delivery. If the server made a change but its answer
+was lost or rejected, check the exact TXT value at the authoritative server
+before retrying. Keep other challenges at that name intact. A queued cleanup
+still needs confirmation. Standing DNS-PERSIST-01 records stay in place.
 
 Upgrading: releases up to 0.7.5 used the stored characters as the key. A plain-text
 secret that also happens to be valid base64, such as `mysecretkey1`, is now

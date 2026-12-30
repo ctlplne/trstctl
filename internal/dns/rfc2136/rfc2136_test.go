@@ -68,7 +68,7 @@ type recordingExchange struct {
 
 func (e *recordingExchange) Exchange(_ context.Context, msg []byte) ([]byte, error) {
 	e.messages = append(e.messages, append([]byte(nil), msg...))
-	return successResponse(msg), nil
+	return signedUpdateReply(msg, "valid")
 }
 
 type memoryExchange struct {
@@ -89,15 +89,13 @@ func (e *memoryExchange) Exchange(ctx context.Context, msg []byte) ([]byte, erro
 	default:
 		return rcodeResponse(msg, 1), nil
 	}
-	return successResponse(msg), nil
+	return signedUpdateReply(msg, "valid")
 }
-
-func successResponse(req []byte) []byte { return rcodeResponse(req, 0) }
 
 func rcodeResponse(req []byte, rcode byte) []byte {
 	resp := make([]byte, 12)
 	copy(resp[0:2], req[0:2])
-	resp[2] = 0x80
+	resp[2] = 0x80 | byte(opcodeUpdate>>8)
 	resp[3] = rcode & 0x0f
 	return resp
 }

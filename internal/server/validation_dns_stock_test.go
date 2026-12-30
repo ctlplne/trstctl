@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -47,8 +48,16 @@ func stockDocker(t *testing.T, args ...string) (string, error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput() // #nosec G204 -- fixed Docker test-harness operations bounded by a context deadline (CWE-78)
-	return strings.TrimSpace(string(out)), err
+	cmd := exec.CommandContext(ctx, "docker", args...) // #nosec G204 -- fixed Docker test-harness operations bounded by a context deadline (CWE-78)
+	// Image pull progress and warnings go to stderr. Neither may become
+	// part of an ID or the response to a resource lookup.
+	var diagnostic strings.Builder
+	cmd.Stderr = &diagnostic
+	out, err := cmd.Output()
+	if err != nil || (len(args) > 0 && args[0] == "logs") {
+		return strings.TrimSpace(string(out) + "\n" + diagnostic.String()), err
+	}
+	return strings.TrimSpace(string(out)), nil
 }
 
 func mustStockDocker(t *testing.T, args ...string) string {
@@ -58,6 +67,73 @@ func mustStockDocker(t *testing.T, args ...string) string {
 		t.Fatalf("docker %s: %v %s", strings.Join(args, " "), err, out)
 	}
 	return out
+}
+
+var stockDockerID = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// Resource management is a separate interface from starting, inspecting
+// or copying files to the lab machines. The operation and kind are fixed
+// here. An ID or other argument can never select a Docker subcommand.
+type stockResourceCommand struct {
+	kind, action string
+	args         []string
+}
+
+func (cmd stockResourceCommand) argv() []string {
+	return append([]string{cmd.kind, cmd.action}, cmd.args...)
+}
+
+// Only the full ID from a successful create belongs to this run. A name
+// can collide with another run or be reused before this test exits.
+func createStockResource(run func(stockResourceCommand) (string, error), kind string, args ...string) (string, func() error, error) {
+	if kind != "container" && kind != "network" {
+		return "", nil, errors.New("unsupported lab resource")
+	}
+	receipt, err := run(stockResourceCommand{kind, "create", args})
+	if err != nil {
+		return "", nil, fmt.Errorf("create %s: %w: %s", kind, err, receipt)
+	}
+	id := stockDockerID.FindString(receipt)
+	if id == "" {
+		return "", nil, fmt.Errorf("create %s returned no unique full ID: %q", kind, receipt)
+	}
+	remove := func() error {
+		var rm []string
+		ls := []string{"--quiet", "--no-trunc", "--filter", "id=" + id}
+		if kind == "container" {
+			rm = append(rm, "--force", "--volumes")
+			ls = append(ls, "--all")
+		}
+		out, err := run(stockResourceCommand{kind, "rm", append(rm, id)})
+		if err != nil {
+			return fmt.Errorf("remove %s %s: %w: %s", kind, id, err, out)
+		}
+		left, err := run(stockResourceCommand{kind, "ls", ls})
+		if err != nil {
+			return fmt.Errorf("check removal of %s %s: %w: %s", kind, id, err, left)
+		}
+		if left != "" {
+			return fmt.Errorf("lab %s %s still exists after removal", kind, id)
+		}
+		return nil
+	}
+	return id, remove, nil
+}
+
+// Register each cleanup before start or copy can fail. Go invokes cleanups
+// in reverse order so the network outlives all of its containers.
+func mustCreateStock(t *testing.T, kind string, args ...string) string {
+	t.Helper()
+	id, remove, err := createStockResource(func(cmd stockResourceCommand) (string, error) { return stockDocker(t, cmd.argv()...) }, kind, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := remove(); err != nil {
+			t.Error(err)
+		}
+	})
+	return id
 }
 
 // freeLabPort is a port of the range that nothing listens on, TCP or UDP.
@@ -96,12 +172,7 @@ func startStockValidationLab(t *testing.T) stockValidationLab {
 		t.Skipf("docker is required to run BIND and Pebble: %v", err)
 	}
 	suffix := fmt.Sprintf("%d", os.Getpid())
-	network, bind, pebble := "cay-net-"+suffix, "cay-bind-"+suffix, "cay-pebble-"+suffix
-	mustStockDocker(t, "network", "create", network)
-	t.Cleanup(func() {
-		_, _ = stockDocker(t, "rm", "--force", "--volumes", pebble, bind)
-		_, _ = stockDocker(t, "network", "rm", network)
-	})
+	network := mustCreateStock(t, "network", "cay-net-"+suffix)
 	zone := func(name, extra string) string {
 		return fmt.Sprintf("$TTL 1\n@ IN SOA ns.%[1]s. root.%[1]s. 1 60 60 600 1\n@ IN NS ns.%[1]s.\nns IN A 127.0.0.1\n%[2]s", name, extra)
 	}
@@ -127,19 +198,23 @@ zone "val.test" { type primary; file "/var/cache/bind/val.db"; allow-update { ke
 	}
 	dnsPort := freeLabPort(t, 62453)
 	dnsAddress := fmt.Sprintf("127.0.0.1:%d", dnsPort)
-	mustStockDocker(t, "create", "--name", bind, "--network", network, "--publish", dnsAddress+":53/udp", "--publish", dnsAddress+":53/tcp",
+	bind := mustCreateStock(t, "container", "--name", "cay-bind-"+suffix, "--network", network, "--publish", dnsAddress+":53/udp", "--publish", dnsAddress+":53/tcp",
 		"--entrypoint", "/bin/sh", stockValidationBIND, "-c",
 		"cp /lab/*.db /var/cache/bind/ && chown -R bind /var/cache/bind && exec named -g -u bind -c /lab/named.conf")
 	mustStockDocker(t, "cp", dir+"/.", bind+":/lab")
 	mustStockDocker(t, "start", bind)
-	bindIP := mustStockDocker(t, "inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", bind)
+	bindIP, err := netip.ParseAddr(mustStockDocker(t, "inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", bind))
+	if err != nil || !bindIP.Is4() || !bindIP.IsPrivate() {
+		t.Fatalf("expected a private IPv4 address on the isolated BIND network, got %v (%v)", bindIP, err)
+	}
 	caPort := freeLabPort(t, 62450)
 	if caPort == dnsPort {
 		caPort = freeLabPort(t, dnsPort+1)
 	}
-	mustStockDocker(t, "run", "--detach", "--name", pebble, "--network", network, "--publish", fmt.Sprintf("127.0.0.1:%d:14000", caPort),
+	pebble := mustCreateStock(t, "container", "--name", "cay-pebble-"+suffix, "--network", network, "--publish", fmt.Sprintf("127.0.0.1:%d:14000", caPort),
 		"--env", "PEBBLE_VA_NOSLEEP=1", "--env", "PEBBLE_WFE_NONCEREJECT=0", stockValidationPebble,
-		"-config", "test/config/pebble-config.json", "-dnsserver", bindIP+":53")
+		"-config", "test/config/pebble-config.json", "-dnsserver", netip.AddrPortFrom(bindIP, 53).String())
+	mustStockDocker(t, "start", pebble)
 	rootCA := filepath.Join(dir, "pebble.minica.pem")
 	mustStockDocker(t, "cp", pebble+":/test/certs/pebble.minica.pem", rootCA)
 	lab := stockValidationLab{bind: dnsAddress, directory: fmt.Sprintf("https://127.0.0.1:%d/dir", caPort), rootCA: rootCA}
@@ -256,8 +331,7 @@ func TestServedOrdersAndTheirDNSRecordsWithStockBINDAndPebble(t *testing.T) {
 	provider(providerBody("delegated", "deleg.corp.test", "val.test", "tsig", "deleg.val.test"))
 	waiting := provider(providerBody("waiting", "wait.corp.test", "corp.test", "tsig-old", ""))
 
-	// "Test provider" works with the built-in ACME server's zones; the review
-	// names a missing credential reference.
+	// The qualification preview recognizes the configured zone.
 	review := call(http.MethodPost, "/api/v1/acme/dns-01/provider-configs/"+corp+"/qualification/preview", "", map[string]any{"domain": "probe.corp.test"}, http.StatusOK)
 	if !strings.Contains(string(review), `"ready":true`) {
 		t.Fatalf("provider review: %s", review)
@@ -393,12 +467,12 @@ func TestServedOrdersAndTheirDNSRecordsWithStockBINDAndPebble(t *testing.T) {
 		t.Fatalf("the repaired order left a TXT record: %q", got)
 	}
 
-	// An order that is cut off never asks for the removal. It is queued with
-	// the publish, and runs when its time comes, also after a restart.
+	// An abandoned order never asks for removal. Check the deferred
+	// cleanup and expedite only that publication without waiting 15 minutes.
 	if _, err := h.srv.acmeDNS01.presentRecord(t.Context(), h.tenant, cfg, "cut.corp.test", "_acme-challenge.cut.corp.test", "cut-off-value"); err != nil {
 		t.Fatal(err)
 	}
-	if got := lab.txt(t, "_acme-challenge.cut.corp.test"); len(got) != 1 {
+	if got := lab.txt(t, "_acme-challenge.cut.corp.test"); !slices.Equal(got, []string{"cut-off-value"}) {
 		t.Fatalf("published record: %q", got)
 	}
 	// Only this abandoned order's cleanup should become due. A second
@@ -406,8 +480,11 @@ func TestServedOrdersAndTheirDNSRecordsWithStockBINDAndPebble(t *testing.T) {
 	var cleanupKey string
 	if err := h.store.SystemPool().QueryRow(t.Context(), `SELECT idempotency_key FROM outbox
 		WHERE tenant_id=$1 AND destination='acme.dns01.cleanup' AND status='pending'
+		  AND convert_from(payload,'UTF8')::jsonb->>'config_id'=$2
+		  AND convert_from(payload,'UTF8')::jsonb->>'record_name'='_acme-challenge.cut.corp.test'
+		  AND convert_from(payload,'UTF8')::jsonb->>'value'='cut-off-value'
 		  AND next_attempt_at>now() AND (SELECT count(*) FROM outbox WHERE tenant_id=$1
-		    AND destination='acme.dns01.cleanup' AND status <> 'delivered')=1`, h.tenant).Scan(&cleanupKey); err != nil {
+		    AND destination='acme.dns01.cleanup' AND status <> 'delivered')=1`, h.tenant, cfg.ID).Scan(&cleanupKey); err != nil {
 		t.Fatalf("missing unique deferred removal: %v", err)
 	}
 	if err := h.srv.acmeDNS01.outbox.Expedite(t.Context(), h.tenant, cleanupKey); err != nil {
@@ -420,18 +497,34 @@ func TestServedOrdersAndTheirDNSRecordsWithStockBINDAndPebble(t *testing.T) {
 		t.Fatalf("the cut-off order's record stays: %q", got)
 	}
 
-	// A removal that fails for a day warns once, with the record's name.
-	if _, err := h.srv.acmeDNS01.presentRecord(t.Context(), h.tenant, cfg, "stuck.corp.test", "_acme-challenge.stuck.corp.test", "stuck-value"); err != nil {
+	// Give just the notice checker a later time. Do not change any
+	// pending removal's timestamps. Check the named notice and then
+	// retract the exact proof through its original cleanup function.
+	const stuck = "_acme-challenge.stuck.corp.test"
+	removeStuck, err := h.srv.acmeDNS01.presentRecord(t.Context(), h.tenant, cfg, "stuck.corp.test", stuck, "stuck-value")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.store.SystemPool().Exec(t.Context(), `UPDATE outbox SET created_at = now() - interval '25 hours'
-		WHERE tenant_id = $1 AND destination = 'acme.dns01.cleanup' AND status = 'pending'`, h.tenant); err != nil {
-		t.Fatal(err)
+	if got := lab.txt(t, stuck); !slices.Equal(got, []string{"stuck-value"}) {
+		t.Fatalf("record awaiting notice: %q", got)
 	}
+	later := time.Now().Add(25 * time.Hour)
 	for i, want := range []int{1, 0} {
-		if got, err := h.srv.runLeftValidationRecordNoticesAt(t.Context(), time.Now()); err != nil || got != want {
+		if got, err := h.srv.runLeftValidationRecordNoticesAt(t.Context(), later); err != nil || got != want {
 			t.Fatalf("pass %d warned %d times, want %d: %v", i+1, got, want, err)
 		}
+	}
+	noticeKey := validationRecordNoticeKey(acmeDNS01OutboxPayload{ConfigID: cfg.ID, RecordName: stuck, Value: "stuck-value"})
+	var subject string
+	if err := h.store.SystemPool().QueryRow(t.Context(), `SELECT convert_from(payload,'UTF8')::jsonb->>'subject'
+		FROM outbox WHERE tenant_id=$1 AND idempotency_key=$2`, h.tenant, noticeKey).Scan(&subject); err != nil || subject != stuck {
+		t.Fatalf("overdue record notice for %q: %v", subject, err)
+	}
+	if err := removeStuck(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := lab.txt(t, stuck); len(got) != 0 {
+		t.Fatalf("notice test left a TXT record: %q", got)
 	}
 
 	orderAtOwnServer(t, h.ts.URL+"/directory", lab, "own.corp.test")
@@ -468,8 +561,28 @@ func orderAtOwnServer(t *testing.T, directory string, lab stockValidationLab, do
 	}
 	publisher := rfc2136.New(lab.bind, "corp.test", rfc2136.Credentials{KeyName: "update-key", Secret: []byte(stockTSIGSecret)},
 		rfc2136.WithEgressPolicy(netsec.SafeClientOptions{AllowPrivateCIDRs: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}}))
-	if err := publisher.PresentTXT(ctx, acmesrv.DNS01RecordName(domain), value); err != nil {
+	// This client supplies its own DNS proof. The server has no
+	// corresponding cleanup job. Remove only this value on every exit.
+	name := acmesrv.DNS01RecordName(domain)
+	before := lab.txt(t, name)
+	if slices.Contains(before, value) {
+		t.Fatal("client proof was already present")
+	}
+	defer func() {
+		cleanupCtx, stop := context.WithTimeout(context.Background(), 10*time.Second)
+		defer stop()
+		if err := publisher.CleanupTXT(cleanupCtx, name, value); err != nil {
+			t.Errorf("remove client proof for %s: %v", name, err)
+		}
+		if got := lab.txt(t, name); !slices.Equal(got, before) {
+			t.Errorf("client cleanup did not restore %s", name)
+		}
+	}()
+	if err := publisher.PresentTXT(ctx, name, value); err != nil {
 		t.Fatal(err)
+	}
+	if got := lab.txt(t, name); !slices.Contains(got, value) {
+		t.Fatalf("client proof missing at %s", name)
 	}
 	if _, err := client.Accept(ctx, authz.Challenges[at]); err != nil {
 		t.Fatalf("the server did not read the proof from the validation resolver: %v", err)
@@ -480,5 +593,68 @@ func orderAtOwnServer(t *testing.T, directory string, lab stockValidationLab, do
 	chain, _, err := client.CreateOrderCert(ctx, order.FinalizeURL, buildServedCSR(t, domain), true)
 	if err != nil || len(chain) == 0 {
 		t.Fatalf("finalize: %d %v", len(chain), err)
+	}
+}
+
+// A name collision must never authorize removal. The only accepted receipt
+// is the full ID from a successful create, even after a later start fails.
+func TestStockDNSResourceOwnership(t *testing.T) {
+	id := strings.Repeat("ab", 32)
+	for _, tc := range []struct {
+		output string
+		err    error
+	}{
+		{id, errors.New("name is already in use")},
+		{"", nil}, {"lab-by-name", nil}, {id[:12], nil}, {"--force", nil}, {id + " --force", nil}, {strings.Repeat("z", 64), nil}, {id + "\n" + id, nil},
+	} {
+		calls := 0
+		run := func(stockResourceCommand) (string, error) { calls++; return tc.output, tc.err }
+		if got, remove, err := createStockResource(run, "container", "--name", "lab-by-name"); err == nil || got != "" || remove != nil || calls != 1 {
+			t.Errorf("invalid creation receipt authorized cleanup: %q, calls %d", tc.output, calls)
+		}
+	}
+	for _, kind := range []string{"container", "network"} {
+		t.Run(kind, func(t *testing.T) {
+			var calls []string
+			var left string
+			var checkErr error
+			run := func(cmd stockResourceCommand) (string, error) {
+				calls = append(calls, strings.Join(cmd.argv(), " "))
+				switch cmd.action {
+				case "create":
+					return id, nil
+				case "rm":
+					return id, nil
+				case "ls":
+					return left, checkErr
+				default:
+					t.Fatalf("unexpected docker action %q", cmd.argv())
+					return "", nil
+				}
+			}
+			got, remove, err := createStockResource(run, kind, "lab-by-name")
+			if err != nil || got != id || remove == nil {
+				t.Fatalf("create = %q, %v", got, err)
+			}
+			if err := remove(); err != nil {
+				t.Fatal(err)
+			}
+			want := []string{kind + " create lab-by-name", "network rm " + id, "network ls --quiet --no-trunc --filter id=" + id}
+			if kind == "container" {
+				want[1] = "container rm --force --volumes " + id
+				want[2] = "container ls --quiet --no-trunc --filter id=" + id + " --all"
+			}
+			if !slices.Equal(calls, want) {
+				t.Fatalf("commands %q, want %q", calls, want)
+			}
+			left = id
+			if remove() == nil {
+				t.Error("a resource that still exists passed cleanup")
+			}
+			left, checkErr = "", errors.New("could not list resources")
+			if remove() == nil {
+				t.Error("a failed inventory was counted as absence")
+			}
+		})
 	}
 }

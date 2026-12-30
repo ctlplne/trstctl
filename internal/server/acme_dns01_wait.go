@@ -156,12 +156,14 @@ func (a *servedACMEDNS01Automation) awaitRecord(ctx context.Context, p publicati
 		p.recordName, int(waited.Round(time.Second)/time.Second), seen.Where)
 	const fix = " If that shows an internal view of the zone, set protocols.acme_validation.resolver to a resolver that sees public names."
 	if a.resolverNamed {
-		removed := ", and the record was removed"
-		if p.standing {
-			removed = ""
+		// The removal is queued with the publish. Only after this error
+		// returns does presentAndAwait ask for immediate cleanup.
+		cleanup := ""
+		if !p.standing {
+			cleanup = " TXT removal was queued. Check DNS to confirm."
 		}
-		sentence := found + " The CA was not asked" + removed + ". Raise the DNS provider's " +
-			"propagation_timeout_seconds, or set protocols.acme_validation.resolver to a resolver that sees public names."
+		sentence := found + " The CA was not asked." + cleanup +
+			" Raise propagation_timeout_seconds or check protocols.acme_validation.resolver."
 		return ca.Answered(errors.New("server: "+sentence), sentence)
 	}
 	look, _ := ctx.Value(validationLookKey{}).(*validationLook)

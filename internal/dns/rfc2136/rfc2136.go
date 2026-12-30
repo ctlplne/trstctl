@@ -189,20 +189,7 @@ func (p *Provider) update(ctx context.Context, class uint16, ttl uint32, name, v
 	if err != nil {
 		return fmt.Errorf("rfc2136: exchange update for %s: %w", name, err)
 	}
-	if len(resp) < 4 {
-		return errors.New("rfc2136: short response")
-	}
-	if got := binary.BigEndian.Uint16(resp[0:2]); got != id {
-		return fmt.Errorf("rfc2136: response id %d did not match request id %d", got, id)
-	}
-	if rcode := resp[3] & 0x0f; rcode != 0 {
-		refused := &RcodeError{Code: int(rcode)}
-		if rcode == 9 {
-			refused.KeyReading = p.keyReading
-		}
-		return refused
-	}
-	return nil
+	return p.checkReply(msg, resp, id)
 }
 
 func (p *Provider) buildUpdate(class uint16, ttl uint32, name, value string) ([]byte, uint16, error) {
@@ -291,7 +278,8 @@ func (e udpExchange) Exchange(ctx context.Context, msg []byte) ([]byte, error) {
 	if _, err := conn.Write(msg); err != nil {
 		return nil, err
 	}
-	buf := make([]byte, 4096)
+	// Read the entire UDP datagram so a trailing record cannot be silently lost.
+	buf := make([]byte, 65535)
 	n, err := conn.Read(buf)
 	if err != nil {
 		return nil, err

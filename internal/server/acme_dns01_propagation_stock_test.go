@@ -3,15 +3,18 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,10 +25,13 @@ import (
 
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/bulkhead"
+	"trstctl.com/trstctl/internal/ca"
 	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/kek"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	acmesrv "trstctl.com/trstctl/internal/protocols/acme"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // A primary and a secondary name server whose copy lags, a caching resolver, a
@@ -56,15 +62,7 @@ func startPropagationLab(t *testing.T) *propagationLab {
 		t.Skipf("docker is required to run BIND and Pebble: %v", err)
 	}
 	prefix := fmt.Sprintf("dnsw-%d-", os.Getpid())
-	network := prefix + "net"
-	mustStockDocker(t, "network", "create", "--subnet", "10.231.53.0/24", network)
-	var containers []string
-	t.Cleanup(func() {
-		for _, name := range containers {
-			_, _ = stockDocker(t, "rm", "--force", "--volumes", name)
-		}
-		_, _ = stockDocker(t, "network", "rm", network)
-	})
+	network := mustCreateStock(t, "network", "--subnet", "10.231.53.0/24", prefix+"net")
 	zone := func(name string, servers []string, extra string) string {
 		records := fmt.Sprintf("$TTL 1\n@ IN SOA ns1.%[1]s. root.%[1]s. 1 3600 600 86400 900\n", name)
 		for i, ip := range servers {
@@ -98,9 +96,7 @@ options { directory "/var/cache/bind"; listen-on { any; }; recursion yes; allow-
 			}
 		}
 		port := fmt.Sprintf("127.0.0.1:%d", freeLabPort(t, 61200))
-		container := prefix + name
-		containers = append(containers, container)
-		mustStockDocker(t, "create", "--name", container, "--network", network, "--ip", ip,
+		container := mustCreateStock(t, "container", "--name", prefix+name, "--network", network, "--ip", ip,
 			"--publish", port+":53/udp", "--publish", port+":53/tcp", "--entrypoint", "/bin/sh", stockValidationBIND, "-c",
 			"cp /lab/*.db /var/cache/bind/ 2>/dev/null; chown -R bind /var/cache/bind && exec named -g -u bind -c /lab/named.conf")
 		mustStockDocker(t, "cp", dir+"/.", container+":/lab")
@@ -134,15 +130,13 @@ options { directory "/var/cache/bind"; listen-on { any; }; recursion yes; allow-
 		netip.MustParseAddr(labInternalIP): lab.internal,
 	}
 	caPort := freeLabPort(t, 61300)
-	pebble := prefix + "pebble"
-	lab.pebble = pebble
-	containers = append(containers, pebble)
-	mustStockDocker(t, "run", "--detach", "--name", pebble, "--network", network, "--publish", fmt.Sprintf("127.0.0.1:%d:14000", caPort),
+	lab.pebble = mustCreateStock(t, "container", "--name", prefix+"pebble", "--network", network, "--publish", fmt.Sprintf("127.0.0.1:%d:14000", caPort),
 		"--env", "PEBBLE_VA_NOSLEEP=1", "--env", "PEBBLE_WFE_NONCEREJECT=0", "--env", "PEBBLE_AUTHZREUSE=0", stockValidationPebble,
 		"-config", "test/config/pebble-config.json", "-dnsserver", labSecondaryIP+":53")
+	mustStockDocker(t, "start", lab.pebble)
 	lab.directory = fmt.Sprintf("https://127.0.0.1:%d/dir", caPort)
 	lab.rootCA = filepath.Join(t.TempDir(), "pebble.minica.pem")
-	mustStockDocker(t, "cp", pebble+":/test/certs/pebble.minica.pem", lab.rootCA)
+	mustStockDocker(t, "cp", lab.pebble+":/test/certs/pebble.minica.pem", lab.rootCA)
 	lab.waitUntilReady(t)
 	lab.copyWithLag(t)
 	return lab
@@ -162,6 +156,8 @@ func labSerial(server, zone string) (uint32, bool) {
 	return soa.Serial, true
 }
 
+var propagationZones = [...]string{"corp.test", "val.test", "slow.test"}
+
 func (l *propagationLab) waitUntilReady(t *testing.T) {
 	t.Helper()
 	caPEM, err := os.ReadFile(l.rootCA) // #nosec G304 -- Pebble's own test root, copied from its image (CWE-22)
@@ -175,8 +171,13 @@ func (l *propagationLab) waitUntilReady(t *testing.T) {
 	client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
 	deadline := time.Now().Add(2 * time.Minute)
 	for {
-		_, primary := labSerial(l.primary, "corp.test")
-		_, secondary := labSerial(l.secondary, "val.test")
+		primary, secondary := true, true
+		for _, zone := range propagationZones {
+			src, ok := labSerial(l.primary, zone)
+			replica, ready := labSerial(l.secondary, zone)
+			primary = primary && ok
+			secondary = secondary && ready && src == replica
+		}
 		_, cache := labSerial(l.cache, "corp.test")
 		_, internal := labSerial(l.internal, "corp.test")
 		resp, caErr := client.Get(l.directory)
@@ -195,26 +196,41 @@ func (l *propagationLab) waitUntilReady(t *testing.T) {
 
 // copyWithLag tells the secondary of a change only after the lag has passed.
 func (l *propagationLab) copyWithLag(t *testing.T) {
+	// The initial transfer has already completed. Never schedule a
+	// notification for it. A later UPDATE could ride that older timer.
+	last := make(map[string]uint32)
+	for _, zone := range propagationZones {
+		serial, ok := labSerial(l.primary, zone)
+		if !ok {
+			t.Fatalf("no starting serial for %s", zone)
+		}
+		last[zone] = serial
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
 	wg.Add(1)
 	t.Cleanup(func() { cancel(); wg.Wait() })
 	go func() {
 		defer wg.Done()
-		last := map[string]uint32{}
-		due := map[string][]time.Time{}
+		due := map[string]time.Time{}
 		for ctx.Err() == nil {
-			for _, zone := range []string{"corp.test", "val.test", "slow.test"} {
-				if serial, ok := labSerial(l.primary, zone); ok && serial != last[zone] {
+			for _, zone := range propagationZones {
+				serial, ok := labSerial(l.primary, zone)
+				if !ok {
+					continue
+				}
+				if serial != last[zone] {
 					last[zone] = serial
 					lag := &l.lag
 					if zone == "slow.test" {
 						lag = &l.slowLag
 					}
-					due[zone] = append(due[zone], time.Now().Add(time.Duration(lag.Load())))
+					// BIND transfers the latest serial on notification. A change
+					// during the wait must get its own full propagation delay.
+					due[zone] = time.Now().Add(time.Duration(lag.Load()))
 				}
-				if len(due[zone]) > 0 && !time.Now().Before(due[zone][0]) {
-					due[zone] = due[zone][1:]
+				if at, pending := due[zone]; pending && !time.Now().Before(at) {
+					delete(due, zone)
 					notify := new(dns.Msg)
 					notify.SetNotify(dns.Fqdn(zone))
 					if conn, err := net.Dial("udp", l.secondary); err == nil {
@@ -228,11 +244,12 @@ func (l *propagationLab) copyWithLag(t *testing.T) {
 	}()
 }
 
-// An order at a stock ACME CA that looks at a lagging secondary: with the
-// name servers asked directly, with those questions blocked, with a delegated
-// name, and from inside a network whose DNS never shows the record.
-func TestServedOrdersWaitUntilTheCACanSeeTheRecordWithStockBINDAndPebble(t *testing.T) {
-	lab := startPropagationLab(t)
+const stockOtherTenant = "22222222-2222-2222-2222-222222222222"
+
+// Each scenario gets a separate dispatcher and fixed resolver configuration.
+// A slow order must never start using a later scenario's validation view.
+func (lab *propagationLab) site(t *testing.T, resolver string, named bool, address func(netip.Addr) string) (*servedHarness, string, string) {
+	t.Helper()
 	custodyDir := t.TempDir()
 	accountKEK, err := kek.LoadOrCreate(filepath.Join(custodyDir, "kek.bin"))
 	if err != nil {
@@ -246,9 +263,9 @@ func TestServedOrdersWaitUntilTheCACanSeeTheRecordWithStockBINDAndPebble(t *test
 			UpstreamDNS01: true, CAAIssuerDomain: "pebble.letsencrypt.org",
 			Network: config.ExternalCANetworkConfig{AllowPrivateEndpoint: true, PrivateEgressCIDRs: []string{"127.0.0.1/32"}, RootCAFile: lab.rootCA}}
 	}
-	const otherTenant = "22222222-2222-2222-2222-222222222222"
+
 	upstreams, err := externalCAsFromConfig(context.Background(), []config.ExternalCAConfig{
-		authority("pebble", servedTestTenant), authority("pebble-b", otherTenant)}, accountSigner, nil, nil, upstreamDV)
+		authority("pebble", servedTestTenant), authority("pebble-b", stockOtherTenant)}, accountSigner, nil, nil, upstreamDV)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,11 +276,12 @@ func TestServedOrdersWaitUntilTheCACanSeeTheRecordWithStockBINDAndPebble(t *test
 			d.ACMEDNS01PrivateEgressCIDRs = []string{"127.0.0.1/32"}
 			d.Bulkhead = bulkhead.NewSet(config.Default().Bulkheads.Configs()...) // the binary's pools
 		})
-	registerServedTenantID(t, h, otherTenant, "Another organization")
+	registerServedTenantID(t, h, stockOtherTenant, "Another organization")
+	lookThrough(t, h, resolver, named, address)
 	startServedExternalCADispatcher(t, h)
 	scopes := []string{"issuers:read", "issuers:write", "secrets:read", "secrets:write", "certs:issue", "certs:read", "egress:private"}
 	token := seedScopedToken(t, h.store, h.tenant, scopes...)
-	otherToken := seedScopedToken(t, h.store, otherTenant, scopes...)
+	otherToken := seedScopedToken(t, h.store, stockOtherTenant, scopes...)
 	for _, bearer := range []string{token, otherToken} {
 		if code, out := secretsReqKey(t, h, http.MethodPost, "/api/v1/secrets/store", bearer, "tsig", map[string]any{"name": "tsig", "value": stockTSIGSecret}); code != http.StatusCreated {
 			t.Fatalf("store the TSIG key: %d %s", code, out)
@@ -303,9 +321,128 @@ func TestServedOrdersWaitUntilTheCACanSeeTheRecordWithStockBINDAndPebble(t *test
 	provider("del", "del.corp.test", "val.test", "del.val.test", 0)
 	provider("inside", "in.corp.test", "corp.test", "", 30)
 
+	return h, token, corp
+}
+
+// Queued renewals outlive the original HTTP wait. Keep each request so
+// another tenant's order or a reused DNS name cannot supply this proof.
+type stockOrder struct {
+	tenant, authority, name string
+	csr                     []byte
+}
+
+func (o stockOrder) key() string { return ca.ExternalIssueKey("queued-"+o.name, o.authority) }
+
+func (o stockOrder) matches(p ca.ExternalIssuePayload) bool {
+	return p.TenantID == o.tenant && p.AuthorityID == o.authority && p.RequestBinding == "queued-"+o.name &&
+		slices.Equal(p.DNSNames, []string{o.name}) && bytes.Equal(p.CSR, o.csr)
+}
+
+func (o stockOrder) status(t *testing.T, h *servedHarness) string {
+	t.Helper()
+	var status string
+	var raw []byte
+	if err := h.store.SystemPool().QueryRow(t.Context(), `SELECT status, payload FROM outbox
+		WHERE tenant_id = $1 AND destination = 'external-ca.issue' AND idempotency_key = $2`, o.tenant, o.key()).Scan(&status, &raw); err != nil {
+		t.Fatalf("%s was not queued: %v", o.name, err)
+	}
+	var p ca.ExternalIssuePayload
+	if err := json.Unmarshal(raw, &p); err != nil || !o.matches(p) {
+		t.Fatalf("wrong request for %s: %v", o.name, err)
+	}
+	return status
+}
+
+func queueStockOrders(t *testing.T, h *servedHarness, tenant, authority string, names ...string) []stockOrder {
+	t.Helper()
+	var orders []stockOrder
+	var wg sync.WaitGroup
+	for _, name := range names {
+		o := stockOrder{tenant, authority, name, externalCACSR(t, name)}
+		orders = append(orders, o)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			result, err := h.srv.externalCAs.IssueExternalCA(ctx, tenant, authority, "queued-"+name, "queued-"+name, api.ExternalCAIssueRequest{CSRDER: o.csr, DNSNames: []string{name}, KeyOrigin: "requester"})
+			// The worker may be waiting after the caller's own deadline.
+			timedOut := errors.Is(ctx.Err(), context.DeadlineExceeded) &&
+				(errors.Is(err, api.ErrExternalCAUpstream) || errors.Is(err, context.DeadlineExceeded))
+			if err != nil && !errors.Is(err, ca.ErrExternalIssuePending) && !timedOut {
+				t.Errorf("%s: enqueue: %v", name, err)
+			} else if err == nil && result.CertificatePEM == "" {
+				t.Errorf("%s returned success without a certificate", name)
+			}
+		}()
+	}
+	wg.Wait()
+	for _, o := range orders {
+		o.status(t, h)
+	}
+	return orders
+}
+
+func awaitStockLeaves(t *testing.T, h *servedHarness, orders []stockOrder, within time.Duration) time.Duration {
+	t.Helper()
+	started := time.Now()
+	for _, o := range orders {
+		for {
+			status := o.status(t, h)
+			if status == "delivered" {
+				break
+			}
+			if time.Since(started) > within || (status != "pending" && status != "processing") {
+				t.Fatalf("%s at %s: %s after %s", o.name, o.authority, status, time.Since(started))
+			}
+			time.Sleep(time.Second)
+		}
+		got, err := h.store.GetIssuedCertificateRecovery(t.Context(), o.tenant, o.key())
+		if err != nil || got.RequestBinding != "queued-"+o.name || got.Serial == "" {
+			t.Fatalf("%s: missing durable leaf for this order: %v", o.name, err)
+		}
+		if ok, err := certinfo.LeafMatchesCSR(o.csr, got.CertificatePEM); err != nil || !ok {
+			t.Fatalf("%s: certificate public key mismatch: %v", o.name, err)
+		}
+		if info, err := certinfo.Inspect(got.CertificatePEM); err != nil || !slices.Equal(info.DNSNames, []string{o.name}) {
+			t.Fatalf("%s: wrong certificate names %v: %v", o.name, info.DNSNames, err)
+		}
+	}
+	return time.Since(started)
+}
+
+// Require all six orders to be in flight with their proof visible only at
+// the primary. Counting zero delivered orders also counts dropped requests.
+func (l *propagationLab) checkWaiting(t *testing.T, h *servedHarness, orders []stockOrder, within time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(within)
+	primary, secondary := stockValidationLab{bind: l.primary}, stockValidationLab{bind: l.secondary}
+	for _, o := range orders {
+		record := acmesrv.DNS01RecordName(o.name)
+		for {
+			status := o.status(t, h)
+			if status == "processing" && len(primary.txt(t, record)) == 1 {
+				break
+			}
+			if time.Now().After(deadline) || status == "delivered" {
+				t.Fatalf("%s: expected a pending validation at the primary, status %s", o.name, status)
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+		if len(secondary.txt(t, record)) != 0 {
+			t.Fatalf("%s reached the secondary", record)
+		}
+	}
+}
+
+// An order at a stock ACME CA that looks at a lagging secondary: with the
+// name servers asked directly, with those questions blocked, with a delegated
+// name, and from inside a network whose DNS never shows the record.
+func TestServedOrdersWaitUntilTheCACanSeeTheRecordWithStockBINDAndPebble(t *testing.T) {
+	lab := startPropagationLab(t)
 	// The same request is repeated until the certificate is there, as a person
 	// or a renewal does.
-	order := func(t *testing.T, name string, within time.Duration) time.Duration {
+	order := func(t *testing.T, h *servedHarness, token, name string, within time.Duration) time.Duration {
 		t.Helper()
 		csr := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: externalCACSR(t, name)})
 		started := time.Now()
@@ -326,51 +463,13 @@ func TestServedOrdersWaitUntilTheCACanSeeTheRecordWithStockBINDAndPebble(t *test
 		return 0
 	}
 
-	// Orders as renewals make them: queued, and followed by nobody's request.
-	queue := func(t *testing.T, tenantID, authorityID string, names ...string) {
-		t.Helper()
-		var wg sync.WaitGroup
-		for _, name := range names {
-			csr := externalCACSR(t, name)
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-				defer cancel()
-				_, _ = h.srv.externalCAs.IssueExternalCA(ctx, tenantID, authorityID, "queued-"+name, "queued-"+name,
-					api.ExternalCAIssueRequest{CSRDER: csr, DNSNames: []string{name}, KeyOrigin: "requester"})
-			}()
-		}
-		wg.Wait()
-	}
-	issued := func(t *testing.T, like string) int {
-		t.Helper()
-		var n int
-		if err := h.store.SystemPool().QueryRow(t.Context(), `SELECT count(*) FROM outbox WHERE destination = 'external-ca.issue'
-			AND status = 'delivered' AND convert_from(payload, 'UTF8') LIKE $1`, like).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		return n
-	}
-	awaitIssued := func(t *testing.T, like string, want int, within time.Duration) time.Duration {
-		t.Helper()
-		started := time.Now()
-		for issued(t, like) < want {
-			if time.Since(started) > within {
-				t.Fatalf("%d of %d orders %s after %s", issued(t, like), want, like, within)
-			}
-			time.Sleep(time.Second)
-		}
-		return time.Since(started)
-	}
-
 	lagging := func(d time.Duration) {
 		lab.lag.Store(int64(d))
 	}
 	t.Run("a lagging secondary", func(t *testing.T) {
 		lagging(20 * time.Second)
-		lookThrough(t, h, lab.primary, true, lab.address)
-		if took := order(t, "www.corp.test", 90*time.Second); took < 15*time.Second {
+		h, token, corp := lab.site(t, lab.primary, true, lab.address)
+		if took := order(t, h, token, "www.corp.test", 90*time.Second); took < 15*time.Second {
 			t.Fatalf("issued after %s, before the secondary could have the record", took)
 		}
 		// "Test provider" looks the same way and says where.
@@ -383,28 +482,27 @@ func TestServedOrdersWaitUntilTheCACanSeeTheRecordWithStockBINDAndPebble(t *test
 	})
 	t.Run("twenty orders at one CA", func(t *testing.T) {
 		lagging(20 * time.Second)
-		lookThrough(t, h, lab.primary, true, lab.address)
+		h, _, _ := lab.site(t, lab.primary, true, lab.address)
 		names := make([]string, 20)
 		for i := range names {
 			names[i] = fmt.Sprintf("n%02d.many.corp.test", i)
 		}
 		started := time.Now()
-		queue(t, h.tenant, "pebble", names...)
-		awaitIssued(t, "%.many.corp.test%", len(names), 110*time.Second)
+		orders := queueStockOrders(t, h, h.tenant, "pebble", names...)
+		awaitStockLeaves(t, h, orders, 110*time.Second)
 		t.Logf("20 orders: all issued %s after the first was queued", time.Since(started).Round(time.Second))
 	})
 	t.Run("a zone that never shows holds up nobody else", func(t *testing.T) {
 		lagging(2 * time.Second)
 		lab.slowLag.Store(int64(time.Hour))
-		lookThrough(t, h, lab.primary, true, lab.address)
-		queue(t, h.tenant, "pebble", "a.slow.test", "b.slow.test", "c.slow.test", "d.slow.test", "e.slow.test", "f.slow.test")
-		queue(t, h.tenant, "pebble", "own-1.apart.corp.test", "own-2.apart.corp.test")
-		queue(t, otherTenant, "pebble-b", "other-1.apart.corp.test", "other-2.apart.corp.test")
-		took := awaitIssued(t, "%.apart.corp.test%", 4, 45*time.Second)
-		t.Logf("orders beside six that wait: issued after %s", took.Round(time.Second))
-		if n := issued(t, "%.slow.test%"); n != 0 {
-			t.Fatalf("%d orders of the zone that never shows were issued", n)
-		}
+		h, _, _ := lab.site(t, lab.primary, true, lab.address)
+		slow := queueStockOrders(t, h, h.tenant, "pebble", "a.slow.test", "b.slow.test", "c.slow.test", "d.slow.test", "e.slow.test", "f.slow.test")
+		lab.checkWaiting(t, h, slow, 30*time.Second)
+		fast := queueStockOrders(t, h, h.tenant, "pebble", "own-1.apart.corp.test", "own-2.apart.corp.test")
+		fast = append(fast, queueStockOrders(t, h, stockOtherTenant, "pebble-b", "other-1.apart.corp.test", "other-2.apart.corp.test")...)
+		took := awaitStockLeaves(t, h, fast, 45*time.Second)
+		lab.checkWaiting(t, h, slow, 0)
+		t.Logf("four leaves verified across both tenants while six proofs waited: %s", took.Round(time.Second))
 		// The six wait without a database session. Their CA has been asked for nothing
 		// yet, so they hold up neither the suspension nor the erasure of the tenant.
 		deadline := time.Now().Add(20 * time.Second)
@@ -420,23 +518,23 @@ func TestServedOrdersWaitUntilTheCACanSeeTheRecordWithStockBINDAndPebble(t *test
 	})
 	t.Run("a delegated name", func(t *testing.T) {
 		lagging(20 * time.Second)
-		lookThrough(t, h, lab.primary, true, lab.address)
-		order(t, "del.corp.test", 90*time.Second)
+		h, token, _ := lab.site(t, lab.primary, true, lab.address)
+		order(t, h, token, "del.corp.test", 90*time.Second)
 	})
 	t.Run("name servers that cannot be asked directly", func(t *testing.T) {
 		lagging(20 * time.Second)
-		lookThrough(t, h, lab.cache, false, func(netip.Addr) string { return "127.0.0.1:9" })
-		if took := order(t, "blocked.corp.test", 150*time.Second); took < time.Minute {
+		h, token, _ := lab.site(t, lab.cache, false, func(netip.Addr) string { return "127.0.0.1:9" })
+		if took := order(t, h, token, "blocked.corp.test", 150*time.Second); took < time.Minute {
 			t.Fatalf("issued after %s; a caching resolver is asked only after a minute", took)
 		}
 	})
 	t.Run("an internal view that never shows the record", func(t *testing.T) {
 		lagging(0)
-		lookThrough(t, h, lab.internal, false, lab.address)
-		if took := order(t, "one.in.corp.test", 90*time.Second); took < 30*time.Second {
+		h, token, _ := lab.site(t, lab.internal, false, lab.address)
+		if took := order(t, h, token, "one.in.corp.test", 90*time.Second); took < 30*time.Second {
 			t.Fatalf("issued after %s, before the provider's budget of 30 seconds", took)
 		}
-		if took := order(t, "two.in.corp.test", 60*time.Second); took < 14*time.Second || took > 27*time.Second {
+		if took := order(t, h, token, "two.in.corp.test", 60*time.Second); took < 14*time.Second || took > 27*time.Second {
 			t.Fatalf("the second order took %s, want about 15 seconds", took)
 		}
 		var sentence string
@@ -448,7 +546,7 @@ func TestServedOrdersWaitUntilTheCACanSeeTheRecordWithStockBINDAndPebble(t *test
 	})
 	t.Run("a CA that looks and finds nothing", func(t *testing.T) {
 		lagging(time.Hour) // the CA's server never gets the record
-		lookThrough(t, h, lab.internal, false, lab.address)
+		h, token, _ := lab.site(t, lab.internal, false, lab.address)
 		csr := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: externalCACSR(t, "four.in.corp.test")})
 		deadline := time.Now().Add(90 * time.Second)
 		for {
@@ -465,19 +563,24 @@ func TestServedOrdersWaitUntilTheCACanSeeTheRecordWithStockBINDAndPebble(t *test
 		}
 		var wait float64
 		if err := h.store.SystemPool().QueryRow(t.Context(), `SELECT extract(epoch FROM next_attempt_at - now()) FROM outbox
-			WHERE tenant_id = $1 AND destination = 'external-ca.issue' AND status = 'pending' AND last_error IS NOT NULL`,
+			WHERE tenant_id = $1 AND destination = 'external-ca.issue' AND status = 'pending' AND last_error IS NOT NULL
+			AND convert_from(payload,'UTF8')::jsonb->>'authority_id'='pebble'
+			AND convert_from(payload,'UTF8')::jsonb->'dns_names'='["four.in.corp.test"]'::jsonb`,
 			h.tenant).Scan(&wait); err != nil || wait < 8*60 {
 			t.Fatalf("the next attempt waits %.0f seconds (%v), want about 10 minutes", wait, err)
 		}
 	})
 	t.Run("an internal view with the operator's own resolver", func(t *testing.T) {
-		lookThrough(t, h, lab.internal, true, lab.address)
+		h, token, _ := lab.site(t, lab.internal, true, lab.address)
 		csr := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: externalCACSR(t, "three.in.corp.test")})
 		deadline := time.Now().Add(90 * time.Second)
 		for {
 			_, out := secretsReqKey(t, h, http.MethodPost, "/api/v1/external-cas/pebble/issue", token, "order-three",
 				map[string]any{"csr_pem": string(csr), "dns_names": []string{"three.in.corp.test"}})
 			if strings.Contains(string(out), "The CA was not asked") {
+				if !strings.Contains(string(out), "TXT removal was queued") || strings.Contains(string(out), "was removed") {
+					t.Fatalf("unconfirmed cleanup reported as complete: %s", out)
+				}
 				return
 			}
 			if time.Now().After(deadline) || strings.Contains(string(out), "BEGIN CERTIFICATE") {
@@ -535,7 +638,13 @@ func TestServedOrderSurvivesItsWorkerWithStockBINDAndPebble(t *testing.T) {
 	lookThrough(t, h, lab.primary, true, lab.address)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	_, _ = first.srv.externalCAs.IssueExternalCA(ctx, h.tenant, "pebble", "death-order", "death-order", externalOrderRequest(t, "dies.corp.test"))
+	request := externalOrderRequest(t, "dies.corp.test")
+	_, issueErr := first.srv.externalCAs.IssueExternalCA(ctx, h.tenant, "pebble", "death-order", "death-order", request)
+	callerTimedOut := errors.Is(ctx.Err(), context.DeadlineExceeded) &&
+		(errors.Is(issueErr, api.ErrExternalCAUpstream) || errors.Is(issueErr, context.DeadlineExceeded))
+	if !errors.Is(issueErr, ca.ErrExternalIssuePending) && !callerTimedOut {
+		t.Fatalf("expected a queued order waiting for DNS: %v", issueErr)
+	}
 	waitFor(t, "the published record", 40*time.Second, func() bool {
 		values, err := acmesrv.NewValidationResolver(lab.primary).LookupTXT(t.Context(), "_acme-challenge.dies.corp.test")
 		return err == nil && len(values) == 1
@@ -558,11 +667,40 @@ func TestServedOrderSurvivesItsWorkerWithStockBINDAndPebble(t *testing.T) {
 		status, _, _ := externalOrderRow(t, h)
 		return status == "delivered"
 	})
+	recovered, err := h.store.GetIssuedCertificateRecovery(t.Context(), h.tenant, ca.ExternalIssueKey("death-order", "pebble"))
+	if err != nil || recovered.RequestBinding != "death-order" {
+		t.Fatalf("recover interrupted order: %v", err)
+	}
+	if ok, err := certinfo.LeafMatchesCSR(request.CSRDER, recovered.CertificatePEM); err != nil || !ok {
+		t.Fatalf("recovered a different key: %v", err)
+	}
+	if err := certinfo.VerifyHostname(recovered.CertificatePEM, "dies.corp.test"); err != nil {
+		t.Fatal(err)
+	}
 	t.Logf("delivered %s after the worker died", time.Since(died).Round(time.Second))
 	if n := signed(); n != 1 {
 		t.Fatalf("Pebble signed %d certificates, want 1", n)
 	}
 	if err := h.store.RequireTenantAgentWorkQuiescent(t.Context(), h.tenant); err != nil {
 		t.Fatalf("something still waits for a person: %v", err)
+	}
+}
+
+// awaitRecord reports a propagation timeout before the cleanup worker can
+// confirm anything. A standing proof never has a removal queued.
+func TestAwaitRecordDoesNotClaimRemoval(t *testing.T) {
+	view := &recordView{}
+	view.hidden.Store(true)
+	a := &servedACMEDNS01Automation{txtResolvers: []acmesrv.Resolver{view}, resolverNamed: true, propagationInterval: 10 * time.Millisecond}
+	p := publication{tenantID: "t", identifier: "app.example.test", recordName: "_acme-challenge.app.example.test", value: "proof",
+		cfg: store.ACMEDNS01ProviderConfig{Config: json.RawMessage(`{"propagation_timeout_seconds":1}`)}}
+	for _, standing := range []bool{false, true} {
+		p.standing = standing
+		text := ca.AnswerText(a.awaitRecord(t.Context(), p, nil))
+		if !strings.Contains(text, "The CA was not asked") || strings.Contains(text, "was removed") ||
+			!strings.Contains(text, "protocols.acme_validation.resolver") ||
+			strings.Contains(text, "TXT removal was queued") == standing {
+			t.Errorf("standing=%v, premature or incorrect cleanup report: %q", standing, text)
+		}
 	}
 }

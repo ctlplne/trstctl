@@ -47,8 +47,14 @@ func TestProviderTSIGVerifiesAtAStandardsServer(t *testing.T) {
 			statuses <- status
 			m := new(dns.Msg)
 			m.SetReply(r)
+			if sig := r.IsTsig(); sig != nil {
+				m.SetTsig(sig.Hdr.Name, sig.Algorithm, sig.Fudge, time.Now().Unix())
+			}
 			if status != nil {
 				m.Rcode = dns.RcodeNotAuth
+				if tsig := m.IsTsig(); tsig != nil {
+					tsig.Error = dns.RcodeBadSig
+				}
 			}
 			_ = w.WriteMsg(m)
 		}),
