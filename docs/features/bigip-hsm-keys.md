@@ -5,15 +5,16 @@
 > When a license ends, everything goes on for 30 days of grace; after that, installed certificates keep working, can be rolled back and have their old keys removed, but no new renewal with a key in an HSM starts.
 <!-- edition-ledger:end paid-appliance_hsm -->
 
-> **Tested on a stand-in only.** This feature was built from F5's published pages and tested against
-> a stand-in that behaves as those pages describe. It has not run on a BIG-IP or an HSM. Before you
-> use it on a production device, follow [the first run on a real device](#first-run-on-a-real-device)
-> on a lab profile.
+> **Tested on a stand-in only.** The tests simulate a BIG-IP i5800 reporting TMOS 17.1.1. They
+> exercise the relay's decisions and recovery paths. They cannot establish compatibility with a
+> particular firmware, physical key custody or service after failover. Follow
+> [the first run on a real device](#first-run-on-a-real-device) on a lab profile first.
 
 The BIG-IP has its HSM make the new key and returns only a certificate request. trstctl has the
 request signed by your certificate authority, installs the certificate, reads back that the new key
 is in the HSM, changes one slot of the Client SSL profile and checks what the virtual server
-presents. The private key never leaves the HSM and never reaches trstctl.
+presents. The relay receives a certificate signing request and public key metadata. Confirm
+hardware key generation and export restrictions in the HSM's own audit records.
 
 Without the license, trstctl
 still [never replaces a key in an HSM with a software key](deployment-connectors.md).
@@ -55,7 +56,12 @@ trstctl does not set up an HSM. Do this once, with F5's documentation, before yo
 - **Network HSM:** install the vendor's client and set up the external HSM and its partition on
   **each** unit, and test with `run sys crypto nethsm-test`. Keys in the HSM must work for a
   certificate that you make by hand before trstctl makes one.
-- **A pair:** a sync-failover device group, in sync.
+- Set up a pair as one active and one standby in the same sync-failover device group. Both must
+  report the same synchronization mode and be in sync. Check the selected Client SSL slot on
+  each unit. It must have the same name, certificate, key and chain. Check the other slots too.
+  Keep other writers out during synchronization and any device-wide save. F5 documents
+  [group synchronization and saving](https://clouddocs.f5.com/cli/tmsh-reference/v16/modules/cm/cm_device-group.html)
+  separately from [initial embedded HSM synchronization](https://techdocs.f5.com/en-us/bigip-17-1-2/f5-platforms-fips-administration/hardware-hsm-setup-and-administration/embedded-hsm-init-sync.html).
 
 ### The account
 
@@ -111,7 +117,7 @@ crypto fips key` (a key that a failed job left in the card), `rfs-sync --update`
 | --- | --- |
 | `key_storage` | `onboard_hsm` or `network_hsm`. |
 | `hsm_vendor` | Only for a network HSM: a name from the table. |
-| `hsm_partition` | Optional. Without it the BIG-IP takes the first partition that it detects and shows it as "auto". |
+| `hsm_partition` | Optional. With a name, the relay checks the partition on the specific key through the authorized device command. Without one, the device chooses its default partition. |
 | `hsm_key_type` | `rsa-2048` (default), `rsa-3072`, `rsa-4096`, `ecdsa-p256`, `ecdsa-p384`, `ecdsa-p521`. On a profile with several certificate slots it must be the same kind as the certificate in `cert_key_chain_name`. |
 | `peer_endpoint`, `hsm_device_group` | The second unit of a pair and the name of its device group. |
 | `hsm_device_commands` | See the account above. Default `false`. |
@@ -148,10 +154,15 @@ the onboard card is (only with `hsm_device_commands`; for a network HSM F5 docum
 so it says "not reported"), the state of the pair and how it synchronizes, the key in service, what
 would be made, what stays and what is refused.
 
+The preview checks the configuration that can be read without creating a key. A listed
+partition can still be unreachable. On a device without command access the relay cannot list the
+card's key IDs. Review the HSM audit and capacity before the first renewal.
+
 With **manual** sync, trstctl runs `config-sync to-group <group>` after its changes. That brings
-the **whole configuration of the active unit** to the group. trstctl does this only while the group
-was in sync before its change: if something else is waiting, it stops. Naming `hsm_device_group`
-is your agreement to this.
+the **whole configuration** from the sending unit to the group. If either unit reports pending
+changes before the job, the relay stops. Naming `hsm_device_group` authorizes this group sync.
+Automatic sync can update a running configuration without saving it to disk. Use
+`configuration_save: exclusive_device` only when other writers are excluded.
 
 ## Renew
 
@@ -162,14 +173,23 @@ or:
 trstctl-cli identities transition <identity-id> -f renew.json   # {"to":"renewing","reason":"..."}
 ```
 
-The relay then, in this order: reads the profile and the key in service; makes the key; reads back
-that it is in the HSM; makes and reads the certificate request; has it signed; installs the
-certificate and chain; for a pair brings them to the second unit and proves there that the unit can
-use the key; checks which unit is active; changes one slot; saves; connects to `verify_address` and
-compares.
+The relay reads both profiles before working on a pair. It asks the BIG-IP to make the new key
+and reads the reported storage type. For a named network partition it checks
+`nethsm-partition-name` on that key, including when a retry finds an existing object. See F5's
+[external HSM procedure](https://techdocs.f5.com/en-us/bigip-17-0-0/big-ip-system-and-net-hsm-implementation/managing-external-hsm-keys-for-ltm-nethsm.html).
 
-Every object of one job has one name, `trstctl-<destination>-j<job>`, so that an attempt that was
-interrupted goes on where it stopped.
+The relay requests a certificate, checks it against the public key in the signed request and
+installs the certificate and intermediates. It checks the second unit's key object and, for an
+onboard card, its key list. After updating the selected slot and synchronizing the pair, the
+relay compares the slot on each unit with the intended certificate, key and chain. It repeats
+the check after configured saves and checks key storage again. The live connection to
+`verify_address` tests the listener that answered. Only a separate controlled failover can show
+that the other unit serves the same certificate and chain.
+
+The relay reuses the job's key name, `trstctl-<destination>-j<job>`, on retry. Even if the
+running profile already uses that key, the relay checks the complete selected binding again
+and repeats any configured save. Check a failed job before retrying because a write can take
+effect before synchronization, a save or a readback fails.
 
 ## Check
 
@@ -186,10 +206,9 @@ interrupted goes on where it stopped.
 trstctl-cli connector target rollback <destination-id> -f rollback.json   # {"identity_id":"...","reason":"..."}
 ```
 
-trstctl binds the certificate and the key that the slot served before, on both units of a pair,
-after reading that the key is in the HSM. A previous key that is a software key is never put back;
-bind it on the device yourself if you want that. A key that was removed after its overlap cannot be
-rolled back to.
+trstctl verifies the earlier hardware key and restores the previous certificate, key and chain.
+For a pair, both units must confirm that binding before the relay reports a completed rollback.
+A software key or a key already removed after its overlap cannot be restored by this workflow.
 
 After a rollback, renewals of that identity at that destination are paused. Put the cause right,
 then `trstctl-cli identities renewal-resume <identity-id> -f resume.json`
@@ -198,7 +217,7 @@ then `trstctl-cli identities renewal-resume <identity-id> -f resume.json`
 ## Old keys
 
 A replaced key is kept for the overlap. Then trstctl asks the relay to remove it, only if trstctl
-made it, the device shows the same object (and the same key ID where it can be read), and no Client
+made it, storage and any recorded key ID and partition still match, and no Client
 SSL profile, Server SSL profile or HTTPS monitor names it. Otherwise it is kept, the reason is
 shown, and trstctl tries again a day later. trstctl does not look at other places that could name a
 key, such as iRules.
@@ -213,7 +232,10 @@ trstctl-cli appliance-hsm keys mark-removed -f removed.json   # {"target_id":"..
 
 ## When it refuses
 
-Each refusal changes nothing on the profile and says why in the delivery record.
+Read the delivery record. When a write may have happened, compare the running and saved
+configurations and check the certificate on the listener before you retry. On a pair, check
+both units and choose the correct source for any manual synchronization. A failed rollback can
+leave the active unit on the earlier certificate while its peer still holds the successor.
 
 | It says | What to do |
 | --- | --- |
@@ -221,6 +243,9 @@ Each refusal changes nothing on the profile and says why in the delivery record.
 | "made the key, but it is not in the HSM" | The device made a software key. trstctl removed it. Check the HSM set-up of the device before you try again. |
 | "is set up for a network HSM", "has no network HSM set up", "vendor" | The device's HSM is not what the destination says. Correct one of them. |
 | "has no network HSM partition named" | Correct `hsm_partition`. |
+| "did not confirm the requested network HSM partition" | Check the key's partition with `tmsh list sys crypto key <name>.key`. Compare the name with `hsm_partition` and the HSM's records. Keep the key in place until you resolve the mismatch. |
+| "Client SSL bindings differ", "slot does not match" | Compare the slot name, certificate, key and chain on each unit. Inspect the other slots before you synchronize. |
+| "did not confirm the recorded key ID", "did not confirm the key in the expected HSM" | Check whether the object was replaced. Compare its ID and storage with the HSM inventory. |
 | "the account may not run commands" | Give the account the Administrator role with advanced shell, or leave out what needs commands. |
 | "changes are waiting to be synchronized" | Someone's change, or one of an interrupted attempt, was not synchronized. Look at it, synchronize the device group, then renew again. trstctl never pushes it for you. |
 | "the FIPS card of the second unit ... does not hold the key" | The cards were not synchronized at set-up. Run `fips-card-sync` and renew again. |
@@ -265,8 +290,9 @@ and a test certificate authority. Write down, after each step, the output named 
    then removes it and stops) or a refused request (note the status).
 4. **The CSR.** `list sys crypto csr <name>` still shows the request. *Disproves:* the request
    cannot be read back.
-5. **Commands** (only if you need a partition or a pair): turn `hsm_device_commands` on with the
-   Administrator account. Check that the ID in the record is the one of `list sys crypto key`.
+5. For a named partition or a pair, enable `hsm_device_commands` with the approved account.
+   Compare the key ID and any requested partition with `list sys crypto key` on each unit.
+   Confirm the same key and partition in the HSM's own records.
 6. **A pair.** After a renewal check both units: `list sys crypto key <name>.key`, the card list or
    `rfs-sync` state, and then **fail over** and connect again. This is the proof that matters.
    *Disproves:* the second card does not hold the key, or the handshake fails after failover.
@@ -282,7 +308,7 @@ What each step settles:
 | --- | --- |
 | `POST /mgmt/tm/sys/crypto/key` with `securityType` `fips` or `nethsm` makes the key in the HSM | 3 |
 | The REST words of `securityType` are `fips` and `nethsm` | 2, 3 |
-| `/mgmt/tm/util/bash` runs the commands, and their output looks as the stand-in prints it | 5 |
+| `/mgmt/tm/util/bash` runs the authorized commands and the key listing includes `key-id` and, for a named partition, `nethsm-partition-name` | 5 |
 | `cm/device` gives `failoverState`, `marketingName`, `version` and `selfDevice` | 2, 6 |
 | Config sync carries a new FIPS key into the second card | 6 |
 | After `rfs-sync --update` the second unit uses an nShield key | 6 |

@@ -124,8 +124,8 @@ func open(ctx context.Context, sb connector.Sandbox, units []*f5.Connector, plan
 		out = append(out, u)
 	}
 	if len(out) == 2 {
-		if out[0].active == out[1].active {
-			return nil, refusef("exactly one unit of the pair must be active; %s and %s say otherwise", out[0].label(), out[1].label())
+		if out[0].name == out[1].name || out[0].active == out[1].active || out[0].standby == out[1].standby {
+			return nil, refusef("the pair must identify one active unit and one distinct standby. Check %s and %s", out[0].label(), out[1].label())
 		}
 		if out[1].active {
 			out[0], out[1] = out[1], out[0]
@@ -140,7 +140,96 @@ func (p pair) byName(name string) *unit {
 			return u
 		}
 	}
-	return p[0]
+	return nil
+}
+
+// requireReady checks both directions before a change. A manual sync carries
+// the whole group's changes, including anything else awaiting review.
+func (p pair) requireReady(ctx context.Context, group string) (bool, error) {
+	var automatic bool
+	for i, u := range p {
+		auto, err := u.autoSync(ctx, group)
+		if err != nil {
+			return false, err
+		}
+		if i > 0 && auto != automatic {
+			return false, refusef("the two units disagree about automatic synchronization of %s", group)
+		}
+		automatic = auto
+		if err := u.requireInSync(ctx); err != nil {
+			return false, err
+		}
+	}
+	return automatic, nil
+}
+
+func sameSlot(a, b f5.Slot) bool {
+	return a.Name == b.Name && a.Cert == b.Cert && a.Key == b.Key && a.Chain == b.Chain
+}
+
+// Read the selected slot and compare sibling keys without relying on list
+// order. A green group status cannot establish which certificate is bound.
+func (p pair) readSlot(ctx context.Context) (f5.Slot, error) {
+	slot, err := p[0].c.ReadSlot(ctx, p[0].sb)
+	if err != nil || len(p) == 1 {
+		return slot, err
+	}
+	peer, err := p[1].c.ReadSlot(ctx, p[1].sb)
+	if err != nil {
+		return f5.Slot{}, err
+	}
+	slices.Sort(slot.Others)
+	slices.Sort(peer.Others)
+	if !sameSlot(slot, peer) || !slices.Equal(slot.Others, peer.Others) {
+		return f5.Slot{}, refusef("the Client SSL bindings differ on %s and %s. Check the certificate, key and chain on both units before retrying", p[0].label(), p[1].label())
+	}
+	return slot, nil
+}
+
+// A retry can find a running change whose save or synchronization failed.
+// Verify before saving and again afterwards. BindSlot itself already saves
+// the active unit when it writes a change and the destination requests it.
+func (p pair) confirmBinding(ctx context.Context, slot string, key connector.HSMObjects, changed bool) error {
+	want := f5.Slot{Name: slot, Cert: key.Cert, Key: key.Key, Chain: key.Chain}
+	check := func() error {
+		if len(p) > 1 {
+			for _, u := range p {
+				if err := u.requireInSync(ctx); err != nil {
+					return err
+				}
+			}
+		}
+		got, err := p.readSlot(ctx)
+		if err != nil {
+			return err
+		}
+		if !sameSlot(got, want) {
+			return refusef("the Client SSL slot does not match the requested certificate, key and chain. Check the running profile before retrying")
+		}
+		return nil
+	}
+	if err := check(); err != nil {
+		return err
+	}
+	for i, u := range p {
+		if changed && i == 0 {
+			continue
+		}
+		if err := u.c.Save(ctx, u.sb); err != nil {
+			return err
+		}
+	}
+	if !changed || len(p) > 1 {
+		if err := check(); err != nil {
+			return err
+		}
+	}
+	for _, u := range p {
+		if err := u.confirmKey(ctx, key); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // qualify checks the table against what the units say, and that the HSM is there.
@@ -240,28 +329,29 @@ func (j *job) generate(ctx context.Context, sb connector.Sandbox, req connector.
 	}
 	// What the slot served before this job. A later attempt has it from the
 	// control plane, because the slot may already serve the new key.
+	if len(units) > 1 {
+		if _, err := units.requireReady(ctx, j.plan.DeviceGroup); err != nil {
+			return none, err
+		}
+	}
+	live, err := units.readSlot(ctx)
+	if err != nil {
+		return none, err
+	}
 	previous, known := decodeSlot(req.Reference)
 	if !known {
-		if previous, err = active.c.ReadSlot(ctx, sb); err != nil {
-			return none, err
-		}
+		previous = live
+	} else if live.Key != keyName && !sameSlot(live, previous) {
+		return none, refusef("the Client SSL slot changed since the earlier attempt. Inspect it before retrying")
 	}
 	j.previous = previous
-	if len(units) > 1 {
-		if _, err := active.autoSync(ctx, j.plan.DeviceGroup); err != nil {
-			return none, err
-		}
-		if err := maker.requireInSync(ctx); err != nil {
-			return none, err
-		}
-	}
 	if previous.Key != "" {
 		current, there, err := active.key(ctx, previous.Key)
 		if err != nil {
 			return none, err
 		}
 		new, _, _ := createArguments(j.plan.Key)
-		if others, _ := active.c.ReadSlot(ctx, sb); there && len(others.Others) > 0 && keyFamily(current.KeyType) != "" &&
+		if there && len(live.Others) > 0 && keyFamily(current.KeyType) != "" &&
 			keyFamily(current.KeyType) != keyFamily(new) {
 			return none, refusef("the slot of this destination serves an %s key and the profile has other slots; a %s key would leave two "+
 				"certificates of one kind. Set \"hsm_key_type\" to a key of the same kind", keyFamily(current.KeyType), keyFamily(new))
@@ -271,7 +361,7 @@ func (j *job) generate(ctx context.Context, sb connector.Sandbox, req connector.
 			switch current.SecurityType {
 			case "fips", "nethsm":
 				record.Storage = current.SecurityType
-				if record.KeyID, err = active.keyID(ctx, previous.Key); err != nil {
+				if record.KeyID, record.Partition, err = active.keyDetails(ctx, previous.Key); err != nil {
 					return none, err
 				}
 			default:
@@ -381,7 +471,7 @@ func (j *job) readBack(ctx context.Context, maker *unit, units pair, object stri
 		return refusef("%s made the key, but it is not in the HSM: its security type is %q where %q was asked for. The new key was removed "+
 			"and nothing else was changed", maker.label(), got, want)
 	}
-	id, err := maker.keyID(ctx, keyName)
+	id, err := maker.checkKeyDetails(ctx, keyName, "", j.plan.Partition)
 	if err != nil {
 		return err
 	}
@@ -515,7 +605,13 @@ func (j *job) install(ctx context.Context, sb connector.Sandbox, dep connector.D
 		return err
 	}
 	maker := units.byName(j.maker)
+	if maker == nil {
+		return refusef("the unit that made the key could not be identified. Check the pair before retrying")
+	}
 	object, keyName := key.ObjectName, key.ObjectName+".key"
+	if j.report.Made == nil || j.report.Made.Key != keyName {
+		return refusef("the device has not confirmed the requested key for this job")
+	}
 	base := connector.DeployedObjectName(maker.c.ObjectBase(), dep.Fingerprint)
 	if info.SPKISHA256 != j.csrSPKI {
 		j.discard(ctx, units, object, "", "")
@@ -525,9 +621,7 @@ func (j *job) install(ctx context.Context, sb connector.Sandbox, dep connector.D
 	if err != nil {
 		return err
 	}
-	if j.report.Made != nil {
-		j.report.Made.Cert, j.report.Made.Chain = certName, chainName
-	}
+	j.report.Made.Cert, j.report.Made.Chain = certName, chainName
 	if len(units) > 1 {
 		if err := j.shareKey(ctx, units, maker, keyName, certName); err != nil {
 			j.discard(ctx, units, object, certName, chainName)
@@ -539,77 +633,62 @@ func (j *job) install(ctx context.Context, sb connector.Sandbox, dep connector.D
 		}
 	}
 	binder := units[0]
-	want := securityWord(j.plan.Storage)
-	usable := func() error {
-		k, there, err := binder.key(ctx, keyName)
-		if err != nil {
-			return err
-		}
-		if !there || k.SecurityType != want {
-			return refusef("the active unit %s cannot use the new key. The profile is unchanged", binder.label())
-		}
-		return nil
-	}
-	if err := usable(); err != nil {
-		j.discard(ctx, units, object, certName, chainName)
+	expected := *j.report.Made
+	if err := binder.confirmKey(ctx, expected); err != nil {
+		// The object may have been replaced. Do not delete it by name.
 		return err
 	}
-	current, err := binder.c.ReadSlot(ctx, sb)
+	current, err := units.readSlot(ctx)
 	if err != nil {
 		return err
 	}
-	if current.Key != keyName {
+	slot := j.previous.Name
+	if slot == "" {
+		slot = base
+	}
+	// BindSlot preserves an operator-managed chain when there are no new
+	// intermediates. It removes a chain made by a previous deployment.
+	if chainName == "" && !managedChain(j.previous.Chain, binder.c.ObjectBase()) {
+		expected.Chain = j.previous.Chain
+	}
+	changed := current.Key != keyName
+	if changed {
 		if len(units) > 1 {
-			if err := binder.requireInSync(ctx); err != nil {
+			if _, err := units.requireReady(ctx, j.plan.DeviceGroup); err != nil {
 				return err
 			}
 		}
-		slot := j.previous.Name
-		if slot == "" {
-			slot = base
-		}
 		err = binder.c.BindSlot(ctx, sb, slot, certName, keyName, chainName, func(now f5.Slot) error {
-			if now.Key != j.previous.Key || now.Cert != j.previous.Cert {
+			if !sameSlot(now, j.previous) {
 				return refusef("the profile changed while the key was made. The profile was left as it is now")
 			}
-			return usable()
+			return binder.confirmKey(ctx, expected)
 		})
 		if err != nil {
-			if now, readErr := binder.c.ReadSlot(ctx, sb); readErr == nil {
-				if now.Key == keyName {
-					// The profile changed and only what followed failed.
-					j.report.Bound, j.report.Unit = true, binder.name
-				} else {
-					j.discard(ctx, units, object, certName, chainName)
-				}
+			if now, readErr := binder.c.ReadSlot(ctx, sb); readErr == nil && now.Key != keyName && sameSlot(now, j.previous) {
+				j.discard(ctx, units, object, certName, chainName)
 			}
 			return err
 		}
+		if len(units) > 1 {
+			if err := binder.share(ctx, j.plan.DeviceGroup); err != nil {
+				return err
+			}
+		}
+	}
+	if err := units.confirmBinding(ctx, slot, expected, changed); err != nil {
+		return err
 	}
 	j.report.Bound, j.report.Unit = true, binder.name
-	if len(units) > 1 {
-		if err := binder.share(ctx, j.plan.DeviceGroup); err != nil {
-			return err
-		}
-		other, err := units[1].c.ReadSlot(ctx, sb)
-		if err != nil {
-			return err
-		}
-		if other.Key != keyName || other.Cert != certName {
-			return refusef("the profile on %s does not serve the new certificate after the synchronization. Synchronize the device group "+
-				"and check both units", units[1].label())
-		}
-		// Each unit keeps its own saved configuration.
-		if err := units[1].c.Save(ctx, sb); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 
-// shareKey lets the second unit use the key as F5 documents, and proves it
-// there: the key object is in hardware, and for the onboard card the second
-// card lists the key.
+func managedChain(name, base string) bool {
+	return strings.HasSuffix(name, ".chain.crt") && OwnCertificate(name, base)
+}
+
+// shareKey checks the replicated objects and, for an onboard key, the second
+// card's key list. Actual use after failover needs a separate handshake.
 func (j *job) shareKey(ctx context.Context, units pair, maker *unit, keyName, certName string) error {
 	nshield := j.plan.Vendor == "nshield"
 	if nshield {
@@ -644,6 +723,11 @@ func (j *job) shareKey(ctx context.Context, units pair, maker *unit, keyName, ce
 			return refusef("the key did not reach the second unit %s. The profile is unchanged", u.label())
 		}
 		if j.plan.Storage != connector.KeyStorageOnboardHSM {
+			if j.plan.Partition != "" {
+				if _, err := u.checkKeyDetails(ctx, keyName, "", j.plan.Partition); err != nil {
+					return err
+				}
+			}
 			continue
 		}
 		ids, err := u.card(ctx)
@@ -676,7 +760,16 @@ func (j *job) rollback(ctx context.Context, sb connector.Sandbox) error {
 	}
 	active := units[0]
 	j.report.Unit, j.report.Model, j.report.Version = active.name, active.model, active.version
-	var storage string
+	if len(units) > 1 {
+		if _, err := units.requireReady(ctx, j.plan.DeviceGroup); err != nil {
+			return err
+		}
+	}
+	storage := back.Storage
+	partition := back.Partition
+	if partition == "" && storage == "nethsm" {
+		partition = j.plan.Partition
+	}
 	for _, u := range units {
 		k, there, err := u.key(ctx, back.Key)
 		if err != nil {
@@ -693,7 +786,15 @@ func (j *job) rollback(ctx context.Context, sb connector.Sandbox) error {
 			return refusef("the previous key is not in an HSM, and this way never puts a software key back. Bind it on the device if that is "+
 				"what you want (%s)", u.label())
 		}
+		if storage != "" && storage != k.SecurityType {
+			return refusef("%s does not confirm the previous key's recorded security type. Check the HSM", u.label())
+		}
 		storage = k.SecurityType
+		if back.KeyID != "" || partition != "" {
+			if _, err := u.checkKeyDetails(ctx, back.Key, back.KeyID, partition); err != nil {
+				return err
+			}
+		}
 		if len(units) > 1 && storage == "fips" && back.KeyID != "" {
 			ids, err := u.card(ctx)
 			if err != nil {
@@ -704,22 +805,22 @@ func (j *job) rollback(ctx context.Context, sb connector.Sandbox) error {
 			}
 		}
 	}
-	current, err := active.c.ReadSlot(ctx, sb)
+	current, err := units.readSlot(ctx)
 	if err != nil {
 		return err
 	}
-	if current.Key != back.Key {
-		if len(units) > 1 {
-			if err := active.requireInSync(ctx); err != nil {
-				return err
-			}
-		}
+	restored := *back
+	restored.Storage, restored.Partition = storage, partition
+	changed := current.Key != back.Key
+	if back.Chain == "" && current.Chain != "" && !managedChain(current.Chain, active.c.ObjectBase()) {
+		return refusef("rollback would leave an unexpected operator-managed certificate chain. Check the profile before retrying")
+	}
+	if changed {
 		err = active.c.BindSlot(ctx, sb, current.Name, back.Cert, back.Key, back.Chain, func(now f5.Slot) error {
-			k, there, err := active.key(ctx, back.Key)
-			if err == nil && (!there || k.SecurityType != storage) {
-				return refusef("the previous key is not in the HSM anymore. Nothing was changed")
+			if !sameSlot(now, current) {
+				return refusef("the profile changed before rollback. Inspect the binding before retrying")
 			}
-			return err
+			return active.confirmKey(ctx, restored)
 		})
 		if err != nil {
 			return err
@@ -728,14 +829,14 @@ func (j *job) rollback(ctx context.Context, sb connector.Sandbox) error {
 			if err := active.share(ctx, j.plan.DeviceGroup); err != nil {
 				return err
 			}
-			if err := units[1].c.Save(ctx, sb); err != nil {
-				return err
-			}
 		}
+	}
+	if err := units.confirmBinding(ctx, current.Name, restored, changed); err != nil {
+		return err
+	}
+	if changed {
 		j.report.Previous = &connector.HSMObjects{Key: current.Key, Cert: current.Cert, Chain: current.Chain}
 	}
-	restored := *back
-	restored.Storage = storage
 	j.report.Restored = &restored
 	return nil
 }
@@ -795,22 +896,21 @@ func removeOne(ctx context.Context, units pair, plan connector.HSMPlan, o connec
 		if by != "" {
 			return "it is still named by the " + by + " on " + u.label(), nil
 		}
-		if o.KeyID != "" {
-			id, err := u.keyID(ctx, o.Key)
-			if err != nil {
-				return "", err
-			}
-			if id != "" && id != o.KeyID {
-				return "the object on " + u.label() + " is not the key that trstctl made", nil
-			}
-		}
 		if o.Storage == "" {
 			o.Storage = k.SecurityType
+		}
+		if k.SecurityType != o.Storage || (k.SecurityType != "fips" && k.SecurityType != "nethsm") {
+			return "the key's hardware storage could not be confirmed on " + u.label(), nil
+		}
+		if o.KeyID != "" || o.Partition != "" {
+			if _, err := u.checkKeyDetails(ctx, o.Key, o.KeyID, o.Partition); err != nil {
+				return "", err
+			}
 		}
 	}
 	if present {
 		if len(units) > 1 {
-			if err := active.requireInSync(ctx); err != nil {
+			if _, err := units.requireReady(ctx, plan.DeviceGroup); err != nil {
 				return "", err
 			}
 		}

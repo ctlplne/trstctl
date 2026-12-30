@@ -26,11 +26,11 @@ type unit struct {
 	bash   bool
 
 	name, model, version string
-	active               bool
+	active, standby      bool
 }
 
-// refusal is a stop with words for a person. Nothing that the words do not name
-// was changed.
+// refusal gives an operator the reason a job stopped. A failed readback
+// can follow a successful write to the running configuration.
 type refusal string
 
 func (r refusal) Error() string { return string(r) }
@@ -130,11 +130,17 @@ func (u *unit) identify(ctx context.Context) error {
 		if fmt.Sprint(d.SelfDevice) != "true" {
 			continue
 		}
+		if u.name != "" || strings.TrimSpace(d.Name) == "" {
+			return refusef("%s did not identify exactly one local device", u.c.Host())
+		}
 		u.name, u.model, u.version = d.Name, d.MarketingName, d.Version
 		u.active = strings.EqualFold(d.FailoverState, "active")
-		return nil
+		u.standby = strings.EqualFold(d.FailoverState, "standby")
 	}
-	return refusef("%s does not say which of its devices it is", u.c.Host())
+	if u.name == "" {
+		return refusef("%s does not say which of its devices it is", u.c.Host())
+	}
+	return nil
 }
 
 // keyObject is what the device says of one key object.
@@ -166,23 +172,59 @@ func securityWord(storage string) string {
 }
 
 var (
-	keyIDLine  = regexp.MustCompile(`(?m)^\s*key-id\s+([0-9A-Za-z]{8,64})\s*$`)
-	cardIDLine = regexp.MustCompile(`(?m)^([0-9a-f]{32})\s+\d+\s*\n\s+(\S+)\s*$`)
+	keyIDLine     = regexp.MustCompile(`(?m)^\s*key-id\s+([0-9A-Za-z]{8,64})\s*$`)
+	partitionLine = regexp.MustCompile(`(?m)^[ \t]*nethsm-partition-name[ \t]+(?:/Common/)?([A-Za-z0-9_.-]+)[ \t]*\r?$`)
+	cardIDLine    = regexp.MustCompile(`(?m)^([0-9a-f]{32})\s+\d+\s*\n\s+(\S+)\s*$`)
 )
 
-// keyID reads the identifier of a key; empty where commands are not allowed.
-func (u *unit) keyID(ctx context.Context, object string) (string, error) {
+// The partition list describes the device. Only the individual key's
+// metadata can identify which partition holds that key. This uses the
+// existing, explicitly enabled read of public key metadata.
+func (u *unit) keyDetails(ctx context.Context, object string) (id, partition string, err error) {
 	out, err := u.run(ctx, "tmsh list sys crypto key "+object)
 	if errors.Is(err, errNoCommands) {
-		return "", nil
+		return "", "", nil
 	}
+	if err != nil {
+		return "", "", err
+	}
+	if m := keyIDLine.FindAllStringSubmatch(out, 2); len(m) == 1 {
+		id = m[0][1]
+	}
+	if m := partitionLine.FindAllStringSubmatch(out, 2); len(m) == 1 {
+		partition = m[0][1]
+	}
+	return id, partition, nil
+}
+
+func (u *unit) checkKeyDetails(ctx context.Context, object, wantID, wantPartition string) (string, error) {
+	id, partition, err := u.keyDetails(ctx, object)
 	if err != nil {
 		return "", err
 	}
-	if m := keyIDLine.FindStringSubmatch(out); m != nil {
-		return m[1], nil
+	if wantPartition != "" && partition != wantPartition {
+		return "", refusef("%s did not confirm the requested network HSM partition for the key. Check the key on the device before retrying", u.label())
 	}
-	return "", nil
+	if wantID != "" && id != wantID {
+		return "", refusef("%s did not confirm the recorded key ID. Check the key on the device before retrying", u.label())
+	}
+	return id, nil
+}
+
+// confirmKey rechecks custody immediately before a binding and after the
+// last save. A profile only names the key. It cannot prove its storage.
+func (u *unit) confirmKey(ctx context.Context, want connector.HSMObjects) error {
+	k, there, err := u.key(ctx, want.Key)
+	if err != nil {
+		return err
+	}
+	if !there || k.SecurityType != want.Storage || (k.SecurityType != "fips" && k.SecurityType != "nethsm") {
+		return refusef("%s did not confirm the key in the expected HSM. Check the key and the running profile", u.label())
+	}
+	if want.KeyID != "" || want.Partition != "" {
+		_, err = u.checkKeyDetails(ctx, want.Key, want.KeyID, want.Partition)
+	}
+	return err
 }
 
 // card lists the keys in the onboard card: ID to object name.
@@ -276,10 +318,12 @@ func (u *unit) inSync(ctx context.Context) (bool, error) {
 	if _, err := u.get(ctx, "/mgmt/tm/cm/sync-status", &stats); err != nil {
 		return false, err
 	}
-	for _, e := range stats.Entries {
-		return e.Nested.Entries.Status.Description == "In Sync", nil
+	if len(stats.Entries) == 1 {
+		for _, e := range stats.Entries {
+			return e.Nested.Entries.Status.Description == "In Sync", nil
+		}
 	}
-	return false, refusef("%s did not say whether its device group is in sync", u.label())
+	return false, refusef("%s did not report a single synchronization status", u.label())
 }
 
 // requireInSync stops before a change while another change waits on the unit,
@@ -298,6 +342,7 @@ func (u *unit) requireInSync(ctx context.Context) error {
 
 func (u *unit) autoSync(ctx context.Context, group string) (bool, error) {
 	var g struct {
+		Name     string `json:"name"`
 		AutoSync string `json:"autoSync"`
 		Type     string `json:"type"`
 	}
@@ -305,8 +350,11 @@ func (u *unit) autoSync(ctx context.Context, group string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if !found || g.Type != "sync-failover" {
+	if !found || g.Name != group || g.Type != "sync-failover" {
 		return false, refusef("%s has no sync-failover device group named %s", u.label(), group)
+	}
+	if g.AutoSync != "enabled" && g.AutoSync != "disabled" {
+		return false, refusef("%s did not report the synchronization mode for %s", u.label(), group)
 	}
 	return g.AutoSync == "enabled", nil
 }

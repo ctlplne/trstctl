@@ -41,7 +41,7 @@ func (Relay) Preview(ctx context.Context, ops connector.Ops, units []*f5.Connect
 	if err == nil {
 		switch plan.Storage {
 		case connector.KeyStorageOnboardHSM:
-			detail = "onboard FIPS card present; " + active.fill(ctx)
+			detail = "onboard FIPS card requested. " + active.fill(ctx)
 		default:
 			partition := plan.Partition
 			if partition == "" {
@@ -54,10 +54,7 @@ func (Relay) Preview(ctx context.Context, ops connector.Ops, units []*f5.Connect
 		return steps
 	}
 	if len(all) > 1 {
-		auto, err := active.autoSync(ctx, plan.DeviceGroup)
-		if err == nil {
-			err = active.requireInSync(ctx)
-		}
+		auto, err := all.requireReady(ctx, plan.DeviceGroup)
 		sync := "manual: trstctl synchronizes the whole configuration of the active unit to the group"
 		if auto {
 			sync = "automatic: trstctl waits for it"
@@ -71,7 +68,7 @@ func (Relay) Preview(ctx context.Context, ops connector.Ops, units []*f5.Connect
 			return steps
 		}
 	}
-	slot, err := active.c.ReadSlot(ctx, sb)
+	slot, err := all.readSlot(ctx)
 	current := "no certificate is bound yet"
 	if err == nil && slot.Key != "" {
 		var k keyObject
