@@ -25,6 +25,7 @@ import {
   type ManagedKeyGenerationPreview,
   type ManagedKeyGenerationPreviewRequest,
 } from "@/lib/api";
+import { shellArg } from "@/lib/agentInstall";
 import { apiProblemMessage } from "@/lib/apiProblem";
 import { useFeatureMode } from "@/lib/featureMode";
 import { useApiQuery } from "@/lib/query";
@@ -697,7 +698,7 @@ function ManagedKeyOperationPanel({ operation, error, onRefresh }: { operation: 
     Boolean(operation.next_action) &&
     /^managedkey:[0-9a-f]{64}$/.test(operation.operation_id);
   const review = failed || uncertain;
-  const statusCommand = `trstctl-cli managed-keys operation ${operation.operation_id}`;
+  const statusCommand = `trstctl-cli managed-keys operation ${shellArg(operation.operation_id)}`;
   const message =
     failed && operation.failure_code === "signer_capacity"
       ? t("caHierarchy.custody.operation.signerCapacity")

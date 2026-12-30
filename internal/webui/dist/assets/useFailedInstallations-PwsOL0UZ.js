@@ -1,1 +1,0 @@
-import{t}from"./api-Dt2lf5fT.js";import{a as e}from"./query-CLAaerpn.js";function r(){return e(["home-attention"],()=>t.homeAttention(),{live:{intervalMs:3e4},retry:!1}).data?.installations_refused??[]}export{r as t};
