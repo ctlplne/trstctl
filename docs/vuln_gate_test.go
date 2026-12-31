@@ -39,6 +39,26 @@ func TestMakeVulnDoesNotDependOnToolBinInPath(t *testing.T) {
 	}
 }
 
+// A root ./... pattern stops at each client's separate go.mod.
+// Scan all client packages with the same resolved executable after changing cwd.
+func TestMakeVulnIncludesSeparateClientModules(t *testing.T) {
+	cmd := exec.Command("make", "-n", "-C", "..", "vuln")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("make -n vuln failed: %v\n%s", err, out)
+	}
+	toolBin := goEnv(t, "GOBIN")
+	if toolBin == "" {
+		toolBin = filepath.Join(goEnv(t, "GOPATH"), "bin")
+	}
+	for _, directory := range []string{"clients/sdk/go", "clients/signing", "clients/terraform"} {
+		want := "cd " + directory + " && " + filepath.Join(toolBin, "govulncheck") + " ./..."
+		if !strings.Contains(string(out), want) {
+			t.Errorf("make vuln omits the separately shipped client scan %q:\n%s", want, out)
+		}
+	}
+}
+
 func goEnv(t *testing.T, key string) string {
 	t.Helper()
 	out, err := exec.Command("go", "env", key).Output() // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)

@@ -85,7 +85,7 @@ SERVER_LARGE_MANIFEST_TEST := ^TestServedLargeSealedManifestExecutesEveryDepende
 GOLANGCI_LINT_VERSION ?= v2.12.2
 ACTIONLINT_VERSION ?= v1.7.7
 # Supply-chain tooling, pinned so the vulnerability gate and SBOM are deterministic.
-GOVULNCHECK_VERSION ?= v1.6.0
+GOVULNCHECK_VERSION ?= v1.11.0
 CYCLONEDX_GOMOD_VERSION ?= v1.10.0
 GO_ENV_GOBIN = $(shell $(GO) env GOBIN)
 GO_ENV_GOPATH = $(shell $(GO) env GOPATH)
@@ -916,6 +916,9 @@ tools: ## Install developer tooling (golangci-lint v2, govulncheck, actionlint)
 vuln: ## Reachability-aware vulnerability scan (pinned govulncheck) over shipped packages
 	$(GO) install golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
 	$(GOVULNCHECK) ./...
+	cd clients/sdk/go && $(abspath $(GOVULNCHECK)) ./...
+	cd clients/signing && $(abspath $(GOVULNCHECK)) ./...
+	cd $(TF_PROVIDER_DIR) && $(abspath $(GOVULNCHECK)) ./...
 
 .PHONY: audit-verify
 audit-verify: ## Verify audit corpus citation, score, and cross-reference integrity (VERIFY-101..103)
@@ -932,14 +935,20 @@ sbom: ## Generate a CycloneDX SBOM of the Go module graph (dist/release-evidence
 	@test -s dist/release-evidence/sbom.module.cyclonedx.json && echo ">> wrote dist/release-evidence/sbom.module.cyclonedx.json"
 
 .PHONY: license-audit
-license-audit: ## Fail if a copyleft, source-available, or unlicensed dependency ships (D9)
+license-audit: ## Audit shipped Go programs and all npm dependency surfaces (D9)
+	@python3 scripts/ci/npm-license-audit_selftest.py
+	@python3 scripts/ci/license-audit_selftest.py
 	@echo ">> dependency license audit (shipped binaries)"
 	@mkdir -p dist/release-evidence
 	@python3 scripts/ci/license-audit.py --json dist/release-evidence/license-audit.json
-	@# The Go audit cannot see the console's dependency tree, so until this ran
-	@# a web dependency could carry any license at all and no gate would notice.
-	@echo ">> dependency license audit (console tree)"
-	@python3 scripts/ci/npm-license-audit.py --json dist/release-evidence/npm-license-audit.json
+	@python3 scripts/ci/license-audit.py --module sdk --json dist/release-evidence/license-audit-sdk.json
+	@python3 scripts/ci/license-audit.py --module signing --json dist/release-evidence/license-audit-signing.json
+	@python3 scripts/ci/license-audit.py --module terraform --json dist/release-evidence/license-audit-terraform.json
+	@# npm build and deployment dependencies are outside the Go module closure.
+	@echo ">> dependency license audit (all npm trees)"
+	@python3 scripts/ci/npm-license-audit.py --strict-dev --json dist/release-evidence/npm-license-audit.json
+	@python3 scripts/ci/npm-license-audit.py --strict-dev --lock clients/sdk/typescript/package-lock.json --json dist/release-evidence/npm-license-audit-sdk.json
+	@python3 scripts/ci/npm-license-audit.py --strict-dev --lock deploy/iac/pulumi/trstctl-resources/package-lock.json --json dist/release-evidence/npm-license-audit-pulumi.json
 
 .PHONY: dependency-freshness
 dependency-freshness: ## Validate dependency freshness SLO report and owner queue (CODE-005)

@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "reviews": [
+    {
+      "lock": "deploy/iac/pulumi/trstctl-resources/package-lock.json",
+      "package": "node_modules/@logdna/tail-file",
+      "version": "2.2.0",
+      "resolved": "https://registry.npmjs.org/@logdna/tail-file/-/tail-file-2.2.0.tgz",
+      "integrity": "sha512-XGSsWDweP80Fks16lwkAUIr54ICyBs6PsI4mpfTLQaWgEJRtY9xEV+PeyDpJ+sJEGZxqINlpmAwe/6tS1pP8Ng==",
+      "license": "SEE LICENSE IN LICENSE",
+      "kind": "license-file",
+      "reviewed_license": "MIT",
+      "archive_sha256": "37875e12f4a87ec117582f7c5294048b8d26676e88c0b480d35b08e99e5c159f",
+      "evidence": {
+        "path": "deploy/supply-chain/npm-license-evidence/tail-file-2.2.0.LICENSE",
+        "sha256": "fd62169c5dd8e2cd06dcb3e8c38f8819b3d3f8f6fc9bda4434639fe0b7c07c2d",
+        "url": "https://registry.npmjs.org/@logdna/tail-file/-/tail-file-2.2.0.tgz"
+      },
+      "notice": {
+        "path": "deploy/iac/pulumi/trstctl-resources/THIRD_PARTY_NOTICES.md",
+        "sha256": "63d2107d823f95811b7c77e314a6099ae55397721005c596dee3cc86ece49904"
+      },
+      "scope": "Operator-installed private Pulumi example dependency; no npm dependency payload bundled by the current trstctl packagers.",
+      "dev": false
+    },
+    {
+      "lock": "deploy/iac/pulumi/trstctl-resources/package-lock.json",
+      "package": "node_modules/spdx-exceptions",
+      "version": "2.5.0",
+      "resolved": "https://registry.npmjs.org/spdx-exceptions/-/spdx-exceptions-2.5.0.tgz",
+      "integrity": "sha512-PiU42r+xO4UbUS1buo3LPJkjlO7430Xn5SVAhdpzzsPHsjbYVflnnFdATgabnLude+Cqu25p6N+g2lw/PFsa4w==",
+      "license": "CC-BY-3.0",
+      "kind": "attribution-data",
+      "reviewed_license": "CC-BY-3.0",
+      "archive_sha256": "c5295dd22415e8b60a5af2560e7461954f660bcb591be7c5622e463956d33256",
+      "evidence": {
+        "path": "deploy/supply-chain/npm-license-evidence/spdx-exceptions-2.5.0.README.md",
+        "sha256": "554b19eee11d2964e9f7b244e47944c08d52ca75539260a04f3227e6c0144513",
+        "url": "https://registry.npmjs.org/spdx-exceptions/-/spdx-exceptions-2.5.0.tgz"
+      },
+      "notice": {
+        "path": "deploy/iac/pulumi/trstctl-resources/THIRD_PARTY_NOTICES.md",
+        "sha256": "63d2107d823f95811b7c77e314a6099ae55397721005c596dee3cc86ece49904"
+      },
+      "scope": "Operator-installed private Pulumi example dependency; no npm dependency payload bundled by the current trstctl packagers.",
+      "dev": false
+    },
+    {
+      "lock": "web/package-lock.json",
+      "package": "node_modules/caniuse-lite",
+      "version": "1.0.30001810",
+      "resolved": "https://registry.npmjs.org/caniuse-lite/-/caniuse-lite-1.0.30001810.tgz",
+      "integrity": "sha512-TITQPUkaz+aVk5GL6NhOdwk1aEaNTSDPsGFWrTuhKGtjTF70jL/Oht2W4c6rXUe5fu7Ie19VIahAXHIIiWWNeg==",
+      "license": "CC-BY-4.0",
+      "dev": true,
+      "kind": "attribution-data",
+      "reviewed_license": "CC-BY-4.0",
+      "archive_sha256": "90358545393506a7f65ea1b2778ce68638114c327e441a463a705e26b58a85df",
+      "evidence": {
+        "path": "deploy/supply-chain/npm-license-evidence/caniuse-lite-1.0.30001810.LICENSE",
+        "sha256": "fd3a263fe19ed8faa9068b43abaebafc02c77897b0c6fc09abc04bb592e5f16e",
+        "url": "https://registry.npmjs.org/caniuse-lite/-/caniuse-lite-1.0.30001810.tgz"
+      },
+      "notice": {
+        "path": "deploy/supply-chain/npm-license-evidence/caniuse-lite-1.0.30001810.NOTICE.md",
+        "sha256": "50c18e368a2ed2a6273bec8f93d0b9075cba580bf9361dead323e6b595b6bf0f"
+      },
+      "scope": "Console build-time browser compatibility data; current bundle notice catalog does not name this package. No claim that a dev marker alone proves exclusion from every future artifact."
+    }
+  ]
+}

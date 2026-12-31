@@ -8,7 +8,7 @@ lockfile, a scanner entry, and a Dependabot entry:
 
 | Surface | What pins it | What scans it |
 |---|---|---|
-| Go modules | `go.sum` (fully pinned) | `govulncheck` (pinned `@v1.6.0` by `GOVULNCHECK_VERSION` in the `Makefile`), reachability-aware, `make vuln` / CI |
+| Go modules (root + Go SDK + signing clients + Terraform provider) | root and Terraform `go.sum`; SDK/signing `go.mod` (standard-library only) | `govulncheck` (pinned `@v1.11.0` by `GOVULNCHECK_VERSION` in the `Makefile`), reachability-aware, `make vuln` / CI |
 | npm (web UI) | `web/package-lock.json` | pinned `npm@11.16.0 audit --omit=dev --audit-level=high`, CI `web` job + `scripts/ci/npm-audit-dependency-surfaces.sh` severity-count receipt / `make sca` |
 | npm (TypeScript SDK generator) | `clients/sdk/typescript/package-lock.json` | `scripts/ci/npm-audit-dependency-surfaces.sh` with dev deps included, severity-count receipt, CI `supply-chain` job / `make sca` |
 | npm (Pulumi IaC example) | `deploy/iac/pulumi/trstctl-resources/package-lock.json` | `scripts/ci/npm-audit-dependency-surfaces.sh` with dev deps included, severity-count receipt, CI `supply-chain` job / `make sca` |

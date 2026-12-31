@@ -15,16 +15,23 @@ then looks for copyleft, which is why `github.com/go-sql-driver/mysql` (MPL-2.0)
 is correctly reported as MPL rather than GPL.
 
 Usage:
-  scripts/ci/license-audit.py [--json receipt.json] [pkg ...]
+  scripts/ci/license-audit.py [--module root|sdk|signing|terraform] [--json receipt.json] [pkg ...]
 
-With no packages it audits ./cmd/trstctl, ./cmd/trstctl-signer,
+With no module or packages it audits ./cmd/trstctl, ./cmd/trstctl-signer,
 ./cmd/trstctl-agent, ./cmd/trstctl-operator, ./cmd/trstctl-cli,
-./cmd/trstctl-spire-upstream-authority. Exit 1 on a finding.
+./cmd/trstctl-spire-upstream-authority, ./cmd/trstctl-authority.
+The vendor-side trstctl-license helper is built locally, not a shipped program.
+--module sdk, signing or terraform audits that separately shipped client module.
+The SDK/signing module roots contain no Go package, so their default is ./....
+Only the exact selected repository module is excluded from third-party rows;
+its own terms remain governed by the unchanged repository LICENSE.
+Exit 1 on a finding.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -38,6 +45,7 @@ DEFAULT_PACKAGES = [
     "./cmd/trstctl-operator",
     "./cmd/trstctl-cli",
     "./cmd/trstctl-spire-upstream-authority",
+    "./cmd/trstctl-authority",
 ]
 
 LICENSE_FILENAMES = (
@@ -73,14 +81,20 @@ LICENSE_TITLES = [
 DENIED = {"AGPL-3.0", "GPL", "LGPL", "SSPL", "CDDL", "EPL"}
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+MODULES = {
+    "root": (REPO_ROOT, "trstctl.com/trstctl", DEFAULT_PACKAGES),
+    "sdk": (os.path.join(REPO_ROOT, "clients", "sdk", "go"), "trstctl.com/sdk/go", ["./..."]),
+    "signing": (os.path.join(REPO_ROOT, "clients", "signing"), "trstctl.com/clients/signing", ["./..."]),
+    "terraform": (os.path.join(REPO_ROOT, "clients", "terraform"), "trstctl.com/terraform-provider", ["."]),
+}
 VENDORED_EMBEDDED_POSTGRES = "trstctl.com/trstctl/third_party/embedded-postgres"
 
 
-def linked_modules(packages: list[str]) -> dict[str, str]:
+def linked_modules(packages: list[str], module_directory: str) -> dict[str, str]:
     out = subprocess.run(
         ["go", "list", "-deps", "-f",
          "{{if .Module}}{{.Module.Path}}\t{{.Module.Dir}}{{end}}", *packages],
-        capture_output=True, text=True, check=True,
+        cwd=module_directory, capture_output=True, text=True, check=True,
     )
     mods: dict[str, str] = {}
     for line in out.stdout.splitlines():
@@ -97,7 +111,7 @@ def linked_modules(packages: list[str]) -> dict[str, str]:
     # the vendored package.
     imports = subprocess.run(
         ["go", "list", "-deps", "-f", "{{.ImportPath}}", *packages],
-        capture_output=True, text=True, check=True,
+        cwd=module_directory, capture_output=True, text=True, check=True,
     )
     if VENDORED_EMBEDDED_POSTGRES in imports.stdout.splitlines():
         manifest_path = os.path.join(
@@ -128,14 +142,24 @@ def classify(text: str) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--json", dest="receipt")
+    parser.add_argument("--module", choices=MODULES, default="root",
+                        help="repository Go module whose shipped dependencies to audit")
     parser.add_argument("packages", nargs="*")
     args = parser.parse_args()
-    packages = args.packages or DEFAULT_PACKAGES
-
-    mods = linked_modules(packages)
+    directory, own_module, default_packages = MODULES[args.module]
+    packages = args.packages or default_packages
+    try:
+        mods = linked_modules(packages, directory)
+        if own_module not in mods or os.path.realpath(mods[own_module]) != os.path.realpath(directory):
+            raise ValueError("selected repository module identity/directory is missing from the closure")
+        with open(os.path.join(REPO_ROOT, "LICENSE"), "rb") as terms_file:
+            own_terms_sha256 = hashlib.sha256(terms_file.read()).hexdigest()
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        print(f"FAIL: cannot resolve {args.module} dependency closure: {error}", file=sys.stderr)
+        return 1
     rows, denied, unlicensed = [], [], []
     for module, directory in sorted(mods.items()):
-        if module == "trstctl.com/trstctl":
+        if module == own_module:
             continue
         path = license_file(directory)
         if path is None:
@@ -154,13 +178,16 @@ def main() -> int:
     counts: dict[str, int] = {}
     for row in rows:
         counts[row["license"]] = counts.get(row["license"], 0) + 1
-    print(f">> license audit: {len(rows)} modules linked into {' '.join(packages)}")
+    print(f">> license audit: {len(rows)} dependency modules linked into {args.module}: {' '.join(packages)}")
     for name, count in sorted(counts.items()):
         print(f"   {name}: {count}")
 
     if args.receipt:
         with open(args.receipt, "w", encoding="utf-8") as handle:
-            json.dump({"packages": packages, "modules": rows, "counts": counts,
+            json.dump({"repository_module": args.module, "own_module": own_module,
+                       "own_terms": "Unchanged repository LICENSE, scoped by tree",
+                       "own_terms_sha256": own_terms_sha256,
+                       "packages": packages, "modules": rows, "counts": counts,
                        "denied": denied, "unlicensed": unlicensed},
                       handle, indent=2, sort_keys=True)
             handle.write("\n")

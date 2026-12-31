@@ -22,6 +22,32 @@ its Mozilla Public License modules is `trstctl_<version>_source.tar.gz`.
 
 [Cut a release](releasing.md) is the page for maintainers.
 
+## Dependency license gates
+
+`make license-audit` checks the root module's seven shipped Go commands, including
+the approval authority, and the separate Go SDK, signing-client and Terraform
+provider modules. Each client module has its own license receipt named
+`license-audit-sdk.json`, `license-audit-signing.json` or
+`license-audit-terraform.json` under `dist/release-evidence/`. Their own code stays
+under the client MPL-2.0 terms. The vendor-side `trstctl-license` signing helper is built for internal
+tooling and is not one of those shipped programs. The npm gate checks all three
+locks (console, TypeScript SDK generator and private Pulumi example), including
+build dependencies. An installed dependency is not proof of a bundled payload:
+console notices come from the actual bundle, and the Pulumi example installs its
+dependencies in the operator's environment.
+
+Unknown or denied metadata fails the applicable gate. Two reviewed Pulumi entries
+and the console's build-time caniuse-lite data package are bound to their exact
+package path, version, URL, archive integrity and original metadata, plus hashed
+local license evidence and [attribution notices](../deploy/iac/pulumi/trstctl-resources/THIRD_PARTY_NOTICES.md).
+The tail-file license file is MIT; spdx-exceptions contains SPDX identifier data
+under its declared CC-BY-3.0 terms. This grants no blanket exception for `SEE LICENSE`
+or Creative Commons licenses. The caniuse.com attribution and unchanged CC-BY-4.0
+license are retained under `deploy/supply-chain/npm-license-evidence/`; its exact
+review also requires the build-only marker. Changed identity or evidence requires
+a fresh review.
+Each npm lock has a separate receipt under `dist/release-evidence/`.
+
 ## Signed, reproducible releases
 
 A version tag (`vX.Y.Z`) drives `.github/workflows/release.yml`, which:
@@ -122,12 +148,24 @@ classes, owner queue, and refresh procedure.
 
 ### Go modules — `govulncheck` (pinned, reachability-aware)
 
-`govulncheck` is pinned to `@v1.6.0` by a single variable —
+`govulncheck` is pinned to `@v1.11.0` by a single variable —
 `GOVULNCHECK_VERSION` in the `Makefile` — and both the CI job and the release
 pipeline consume that one pin by running `make vuln`, so the gate is
 deterministic (not a moving `@latest`) and CI cannot silently scan with a
-different version than a local run. It is reachability-aware: it fails only on
-advisories the code can actually call.
+different version than a local run. Source analysis reports affected call paths
+in the selected platform and build context. The analysis is conservative, so a
+finding is not proof of exploitation. The gate scans the root module's `./...`,
+then runs the same resolved scanner over `./...` in `clients/sdk/go`,
+`clients/signing` and `clients/terraform`. Separate `go.mod` files put these
+clients outside the root package pattern. The SDK and signing module roots have
+no Go package, so their checks must include the packages below them. A finding
+or scan failure in any module fails the gate. Standard-library-only clients are
+still scanned for affected Go standard-library calls in the current platform and
+build context.
+
+The gate uses normal output and its failing exit status. `-json` is reporting
+mode: it exits zero even when its report contains findings. A saved JSON report
+and a zero reporting-mode exit are not proof of a clean scan.
 
 The Go standard library is part of the shipped artifact, so the build
 toolchain is also pinned: `go.mod` requires `go 1.26.0` with `toolchain
@@ -356,7 +394,7 @@ merely reports:
   on pushes to `main` and `dev`, and weekly.
 - **Secret scanning — gitleaks** (`.github/workflows/security.yml`,
   `.gitleaks.toml`, `.gitleaksignore`): installs the same checksum-verified
-  Gitleaks `v8.27.2` release used by the served scanner, then scans the
+  Gitleaks `v8.30.1` release used by the served scanner, then scans the
   full history against gitleaks' default ruleset plus one rule of its own for
   HashiCorp Vault-style tokens (`hvs.`, `hvb.` or `hvr.` and 20 or more token
   characters), the shorter shape GitHub push protection blocks and the default

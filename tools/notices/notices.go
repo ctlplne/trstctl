@@ -430,6 +430,9 @@ func check(o options, a artifact, dir string) error {
 				return fmt.Errorf("%s does not name %s %s, which the programs carry", thirdPartyName, c.name, c.version)
 			}
 		}
+		if !bytes.Equal(notices, thirdParty(o, a)) {
+			return fmt.Errorf("%s differs from the complete license, notice and patent texts for these programs", thirdPartyName)
+		}
 	}
 	source, err := read(sourceName)
 	if err != nil {
@@ -437,6 +440,9 @@ func check(o options, a artifact, dir string) error {
 	}
 	if o.commit != "" && !bytes.Contains(source, []byte(o.commit)) {
 		return fmt.Errorf("%s does not name commit %s", sourceName, o.commit)
+	}
+	if !bytes.Equal(source, sourceText(o, a)) {
+		return fmt.Errorf("%s differs from the versioned source locations for these programs", sourceName)
 	}
 	return nil
 }

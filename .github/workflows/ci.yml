@@ -3218,7 +3218,8 @@ jobs:
       # code can actually reach (call-graph), not every advisory in the graph.
       # The version pin lives in exactly ONE place — GOVULNCHECK_VERSION in the
       # Makefile — and `make vuln` installs that pinned scanner and runs it over
-      # ./... (by resolved path, not via PATH). A second literal @vX.Y.Z here is
+      # root ./... plus the separate Go SDK, signing clients and Terraform modules
+      # (by resolved path, not via PATH). A second literal @vX.Y.Z here is
       # how CI and a local run silently end up on different scanners, so CI must
       # not carry one; release.yml already runs the gate this same way.
       - name: Run govulncheck (pinned by Makefile GOVULNCHECK_VERSION)
@@ -3228,12 +3229,15 @@ jobs:
       # copyleft contamination of the distributed BUSL-1.1 binaries is caught
       # by CI rather than by an acquirer's diligence. It now covers BOTH
       # dependency trees: the Go audit reads what is linked into the shipped
-      # binaries, and the npm audit reads the console's runtime closure from
-      # the lockfile. The web half also refuses source-available licenses
+      # binaries and the three separate Go client modules, and the npm audit reads
+      # the console, SDK generator and private
+      # Pulumi example locks, including build dependencies. Installed dependencies
+      # are not necessarily bundled release payloads. The npm gate also refuses
+      # source-available licenses
       # (BUSL/Elastic/Confluent/RSAL) — those do not contaminate, but they
       # restrict or tax selling the software, and can be relicensed under us
       # without warning.
-      - name: Dependency license audit (shipped binaries + console tree)
+      - name: Dependency license audit (shipped binaries + all npm trees)
         run: make license-audit
 
       - name: Upload license audit receipts
@@ -3241,8 +3245,8 @@ jobs:
         with:
           name: license-audit
           path: |
-            dist/release-evidence/license-audit.json
-            dist/release-evidence/npm-license-audit.json
+            dist/release-evidence/license-audit*.json
+            dist/release-evidence/npm-license-audit*.json
           if-no-files-found: error
           retention-days: 7  # per-run artifact (CI-L32: keeps the repository artifact list short)
 
