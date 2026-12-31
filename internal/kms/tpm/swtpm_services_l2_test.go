@@ -128,7 +128,7 @@ func checkLabApache(t *testing.T, env []string, addr string, check func(pid int)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer out.Close()
+	defer closeLabApacheFile(t, out)
 	// Use Debian's environment and create the run directories that
 	// apache2ctl would set up on the first start in a fresh container.
 	const launch = `. /etc/apache2/envvars
@@ -349,4 +349,11 @@ func TestSwtpmServicesSharingTheTPM2ProviderFailConcurrentHandshakesTPMO1L2(t *t
 		return handshakesWith(fmt.Sprintf("127.0.0.1:%d", mdbPort), 1, leaf, tlsprobe.MySQLSSLRequest) == 1
 	}, mdbLog.String)
 	expectFailures("MariaDB", "TPMO1L2_MARIADB_FAILS_AS_DOCUMENTED", fmt.Sprintf("127.0.0.1:%d", mdbPort), tlsprobe.MySQLSSLRequest, mdbLog.String)
+}
+
+func closeLabApacheFile(t *testing.T, f *os.File) {
+	t.Helper()
+	if err := f.Close(); err != nil {
+		t.Errorf("close Apache fixture file: %v", err)
+	}
 }

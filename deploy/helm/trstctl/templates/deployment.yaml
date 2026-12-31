@@ -469,7 +469,7 @@ spec:
             items:
               - key: {{ $sessionKey }}
                 path: material/{{ $sessionKey }}
-        {{- if or (eq (include "trstctl.signerKekMode" .) "own") (eq (include "trstctl.signerKekMode" .) "generated") }}
+        {{- if and (eq .Values.signer.mode "sidecar") (or (eq (include "trstctl.signerKekMode" .) "own") (eq (include "trstctl.signerKekMode" .) "generated")) }}
         - name: signer-kek
           secret:
             secretName: {{ include "trstctl.signerKekSecretName" . }}

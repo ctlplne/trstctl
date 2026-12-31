@@ -42,9 +42,20 @@ RuntimeDefault`.
 
 ## Quick start
 
-The chart fails at template time if the required install inputs are missing. Provide
-external datastores, a stable KEK, and an independent signer authorization command,
-then install. The official trstctl image does not include your organization-specific
+The chart checks required inputs at render time. Supply external datastores, a
+stable KEK and an independent source of signing approvals. The [approval
+authority](../../../docs/approval-authority.md) ships with the product. To run
+it in its own StatefulSet, configure `signer.authority.enabled` and its client,
+server and rule references. Leave `signer.auth.tokenCommand` empty in this case.
+
+With two authorities, set `signer.authority.spreadBy` to `kubernetes.io/hostname`
+for separate nodes or `topology.kubernetes.io/zone` for separate zones. The
+scheduler must find a distinct eligible place for each replica, including its
+persistent volume, or the pod stays pending. The default empty value leaves
+placement to the scheduler. Each replica has its own hourly counts and decision log.
+
+The example below uses the external command option. The
+official trstctl image does not include your organization-specific
 approval executable. Build a derived control-plane image containing an
 **operator-provided signer authorization client** at the example path, while the
 actual approval provider and signer verifier secret stay outside the control-plane

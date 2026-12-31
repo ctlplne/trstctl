@@ -589,8 +589,8 @@ signer:
   # Signer content-authorization secret (SIGNER-001). The control plane uses this
   # verifier material to check per-digest authorization tokens before using
   # privileged handles. Production control planes must NOT mount this verifier
-  # secret. They must call an independent token provider through tokenCommand
-  # instead. Evaluation can explicitly opt into the co-resident authorizer path.
+  # secret. Use the approval authority or an independent token provider
+  # through tokenCommand. Only evaluation can opt into co-resident authorization.
   # The approval authority (trstctl-authority) approves each privileged
   # signature by its content and your rule file. Production uses it. It holds
   # the authorization secret above, which the control plane then never mounts.
@@ -601,6 +601,10 @@ signer:
     # One or two host:port of an authority that runs elsewhere, instead.
     addresses: []
     replicas: 1
+    # Optional required separation of these authority replicas. Choose
+    # kubernetes.io/hostname or topology.kubernetes.io/zone only when each
+    # replica has a distinct eligible node or zone and compatible storage.
+    spreadBy: ""
     # The Secret made from the tls folder of "trstctl-authority init".
     serverSecret: ""
     # The Secret made from its control-plane folder.
@@ -622,8 +626,8 @@ signer:
     existingSecretKey: sign-auth.bin
     generate: true
     # Independent control-plane command that receives signer intent JSON on stdin
-    # and writes a base64 token on stdout. Required for production-style external
-    # NATS values (nats.allowSingleReplica=false).
+    # and writes a base64 token on stdout. Production-style external NATS
+    # requires this command or the approval authority above.
     tokenCommand: ""
     # Evaluation-only escape hatch. When true, the chart mounts the signer auth
     # secret into the control plane and lets it mint tokens locally. This is

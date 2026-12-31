@@ -39,9 +39,19 @@ spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
       terminationGracePeriodSeconds: 15
+      {{- with .Values.signer.authority.spreadBy }}
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: {{ . | quote }}
+              labelSelector:
+                matchLabels:
+                  {{- include "trstctl.authoritySelectorLabels" $ | nindent 18 }}
+      {{- end }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
+        runAsGroup: 65532
         fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault

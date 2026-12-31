@@ -27,8 +27,8 @@ func TestSwtpmApacheShutdownRequiresCleanExit(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer in.Close()
-			defer hold.Close()
+			defer closeLabApacheFile(t, in)
+			defer closeLabApacheFile(t, hold)
 			// The shell waits on a pipe with no other processes. It exits on EOF
 			// if the test process itself is interrupted.
 			const script = `trap "$1" TERM; echo ready > "$2"; read -r line`

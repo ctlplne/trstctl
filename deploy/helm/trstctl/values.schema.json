@@ -31,7 +31,13 @@
     "signer": {
       "type": "object",
       "properties": {
-        "mode": { "type": "string", "enum": ["sidecar", "isolated"] }
+        "mode": { "type": "string", "enum": ["sidecar", "isolated"] },
+        "authority": {
+          "type": "object",
+          "properties": {
+            "spreadBy": { "type": "string", "enum": ["", "kubernetes.io/hostname", "topology.kubernetes.io/zone"] }
+          }
+        }
       }
     },
     "postgres": {

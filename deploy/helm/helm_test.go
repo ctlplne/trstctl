@@ -159,7 +159,7 @@ func TestSignerIsIsolated(t *testing.T) {
 }
 
 func TestIsolatedSignerControlPlaneWiring(t *testing.T) {
-	v := defaultishValues()
+	v := productionishValues()
 	signer := v["signer"].(map[string]any)
 	signer["mode"] = "isolated"
 	signer["mtls"] = map[string]any{ // #nosec G101 -- fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798)
@@ -203,6 +203,12 @@ func TestIsolatedSignerControlPlaneWiring(t *testing.T) {
 	}
 	if hasVolumeNamed(pod, "signer-auth") {
 		t.Error("isolated control-plane pod must not mount signer-auth; the isolated signer Deployment owns that secret")
+	}
+	if hasVolumeNamed(pod, "signer-kek") || strings.Contains(dep, "trstctl-signer-kek") {
+		t.Error("isolated control-plane pod must not reference the signer's wrapping key")
+	}
+	if !hasVolumeNamed(pod, "kek") || !hasMountPath(cp, "/etc/trstctl/kek") {
+		t.Error("control plane must keep its own wrapping key")
 	}
 	pinEnv := envNamed(cp, "TRSTCTL_SIGNER_MTLS_PEER_PIN")
 	if pinEnv == nil {
