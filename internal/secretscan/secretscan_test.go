@@ -61,18 +61,18 @@ func TestParseGitleaksInstallerProvisioningPinned(t *testing.T) {
 		t.Fatal("Gitleaks provisioning must use the checksum-verified release tarball, not the unsupported Go package path")
 	}
 	for _, want := range []string{
-		`supported_version="v8.27.2"`,
-		`gitleaks_8.27.2_linux_x64.tar.gz`,
-		`141c3b2dede46d8b3a53b47116da756bd223decc0374797559a6b50ecba5590c`,
-		`gitleaks_8.27.2_darwin_arm64.tar.gz`,
-		`ae969ca6b04c8621bae4dbb707cb4293264904c0e890901f0643c266d5e02bea`,
+		`supported_version="v8.30.1"`,
+		`gitleaks_8.30.1_linux_x64.tar.gz`,
+		`551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb`,
+		`gitleaks_8.30.1_darwin_arm64.tar.gz`,
+		`b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5`,
 		`verify_checksum`,
 	} {
 		if !strings.Contains(installer, want) {
 			t.Fatalf("installer missing %q", want)
 		}
 	}
-	if !strings.Contains(workflow, `GITLEAKS_VERSION: "v8.27.2"`) {
+	if !strings.Contains(workflow, `GITLEAKS_VERSION: "v8.30.1"`) {
 		t.Fatal("security workflow must pin the same Gitleaks version as the served scanner")
 	}
 	for _, want := range []string{
@@ -86,7 +86,7 @@ func TestParseGitleaksInstallerProvisioningPinned(t *testing.T) {
 			t.Fatalf("security workflow missing %q", want)
 		}
 	}
-	for _, want := range []string{"Gitleaks `v8.27.2`", "checksum-verified", "tools/gitleaks/install.sh"} {
+	for _, want := range []string{"Gitleaks `v8.30.1`", "checksum-verified", "tools/gitleaks/install.sh"} {
 		if !strings.Contains(docs, want) {
 			t.Fatalf("configuration docs missing %q", want)
 		}

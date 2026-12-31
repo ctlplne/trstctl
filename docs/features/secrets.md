@@ -3951,7 +3951,7 @@ queue needs `allow_private_endpoint`, as the S3 endpoint does. The account catal
 The scanning bridge runs the pinned Gitleaks scanner from the served control plane,
 recording redacted findings into [discovery](discovery-and-inventory.md), the
 [credential graph](graph-query-ai.md), and the risk view. `TRSTCTL_SECRETS_GITLEAKS_BIN`
-points at the Gitleaks `v8.27.2` binary from `tools/gitleaks/install.sh`, which
+points at the Gitleaks `v8.30.1` binary from `tools/gitleaks/install.sh`, which
 checksums the release tarball before installing. The script is in the source
 repository and is not in the release archive: with the archive, download that Gitleaks
 release for your platform from the Gitleaks project, check it against the checksum the
@@ -3960,7 +3960,7 @@ every scan root; served scans fail closed without that path (or an absolute
 `TRSTCTL_GITLEAKS_BIN`). CLI scans may also find the binary under
 `tools/bin/gitleaks` or on `PATH`, but the resolved executable must be outside
 the scan root. Before reading a secret for a move or checking its history, trstctl
-verifies that the scanner reports version 8.27.2. This release streams the
+verifies that the scanner reports version 8.30.1. This release streams the
 unredacted report through a pipe. If the check fails, install the pinned
 release and set `TRSTCTL_GITLEAKS_BIN` to its path.
 Scanner child processes receive only `PATH`, `HOME`, and scanner
@@ -3999,6 +3999,26 @@ still apply. A repository config may extend the scanner defaults, but an
 the response and stored finding carry only rule id, file, line, scanner version, and
 fingerprint — Gitleaks redacts the value, never reaching the API, event log, graph, or
 audit output.
+
+Before executing a scan, trstctl asks the resolved executable for its version.
+The query has a five-second limit, clipped to the request deadline. A missing,
+invalid or different version refuses the scan with `503` and instructions to
+install the checksum-verified release. A preview remains effect-free; it does
+not execute this query.
+
+Rule counts name distinct rule IDs after defaults, repository settings and
+custom rules are combined. Configuring an existing ID does not add another
+rule. The default floor remains 222, with six trstctl rules added to every scan.
+Custom rule files cannot replace a pinned or trstctl rule ID, load another
+configuration, or allowlist or disable inherited checks. Repository settings
+keep their reviewed rule-specific allowances. Use one spelling for each key;
+conflicting spellings that change the rule set are refused.
+
+Gitleaks 8.30.1 also decodes nested encoded text up to five levels by default.
+A Base64 wrapper does not exempt a credential from scanning. Published
+public-key fingerprints can be reported by the generic API-key rule;
+the repository ignores only individually reviewed historical findings.
+
 
 ```bash
 cat > secret-scan.json <<'JSON'
@@ -4583,7 +4603,7 @@ A scanned repository's own `.gitleaks.toml` keeps its rules and their own allowl
   `POST /api/v1/secrets/scans/third-party/{provider}/ingest`, `POST /api/v1/secrets/scans`;
   `trstctl-cli secrets scans` subcommands `repositories`, `repositories webhook`,
   `third-party`, `third-party ingest`, `run`, `staged-diff`, `pre-commit install`;
-  Gitleaks `v8.27.2`, `213` default rules and `6` trstctl-owned rules active (P14-L4), workspace and full-Git-history modes,
+  Gitleaks `v8.30.1`, `222` default rules and `6` trstctl-owned rules active (P14-L4), workspace and full-Git-history modes,
   additive custom `[[rules]]` fragments, CI-log/container-registry/Slack/Jira artifact
   ingress, redacted findings only.
 - **Events:** `secret.version.written`, `rotation.*`, `rotation.rollback_failed`,

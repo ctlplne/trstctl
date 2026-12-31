@@ -663,7 +663,7 @@ today (see [Current limitations](../limitations.md) and
 
 12. Scan a repository or CI workspace for committed secrets. Run
     `tools/gitleaks/install.sh` during image build or host provisioning to install the
-    checksum-verified Gitleaks `v8.27.2` release tarball (the script is in the source
+    checksum-verified Gitleaks `v8.30.1` release tarball (the script is in the source
     repository, not in the release archive; with the archive, download that Gitleaks
     release from the Gitleaks project and check it against its published checksum), then set
     `TRSTCTL_SECRETS_GITLEAKS_BIN` to that binary's absolute path outside every

@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/crypto/secret"
@@ -135,19 +134,11 @@ func (r *GitleaksRunner) unredactedReport(ctx context.Context, bin, target, comm
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	// Some builds interpret "--report-path -" as a regular file in the
-	// checkout. Check the supported release before passing it any scan data.
+	// Verify the supported report protocol before passing any input to the scanner.
+	if err := verifyPinnedGitleaksVersion(ctx, bin); err != nil {
+		return nil, err
+	}
 	env := sanitizedGitleaksEnv(os.Environ())
-	version := exec.CommandContext(ctx, bin, "version") // #nosec G204 -- resolved scanner executable with a fixed version query (CWE-78)
-	version.Env = env
-	var reported limitedBuffer
-	version.Stdout = &reported
-	if err := version.Run(); err != nil {
-		return nil, fmt.Errorf("secretscan: verify Gitleaks %s before reading secret values: %w", GitleaksPinnedVersion, err)
-	}
-	if reported.truncated || strings.TrimPrefix(strings.TrimSpace(reported.buf.String()), "v") != strings.TrimPrefix(GitleaksPinnedVersion, "v") {
-		return nil, fmt.Errorf("secretscan: reading secret values requires Gitleaks %s. Download that release from the Gitleaks project, check it against its published checksum and set TRSTCTL_GITLEAKS_BIN to the file (tools/gitleaks/install.sh in the source repository does the same)", GitleaksPinnedVersion)
-	}
 	maxMB := r.MaxTargetMegabytes
 	if maxMB <= 0 {
 		maxMB = 50

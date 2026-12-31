@@ -386,3 +386,17 @@ a56bd26affc5cdbd44808aabd2f6cfdb138d6b58:docs/examples/agent-delegation-vector.j
 # loopback stand-in, never a vendor or customer account. Only this introducing
 # commit/path/rule/line is classified; every new match remains subject to scanning.
 a0e6af456dd781a2b46ec59f4fa33e7c409df405:internal/cmdbsync/fidelity23_scene_test.go:generic-api-key:179
+
+# Gitleaks 8.30.1 enables recursive decoding by default. These eight exact
+# historical matches decode to public SHA-256 key fingerprints in the
+# published receiver test vector, never an API key or private key. Only
+# these commit/path/rule/line fingerprints are classified; new values in
+# this file remain visible, including credentials inside Base64 wrappers.
+a56bd26affc5cdbd44808aabd2f6cfdb138d6b58:docs/examples/agent-delegation-vector.json:generic-api-key:11
+a56bd26affc5cdbd44808aabd2f6cfdb138d6b58:docs/examples/agent-delegation-vector.json:generic-api-key:12
+a56bd26affc5cdbd44808aabd2f6cfdb138d6b58:docs/examples/agent-delegation-vector.json:generic-api-key:85
+a56bd26affc5cdbd44808aabd2f6cfdb138d6b58:docs/examples/agent-delegation-vector.json:generic-api-key:86
+a56bd26affc5cdbd44808aabd2f6cfdb138d6b58:docs/examples/agent-delegation-vector.json:generic-api-key:98
+a56bd26affc5cdbd44808aabd2f6cfdb138d6b58:docs/examples/agent-delegation-vector.json:generic-api-key:99
+955fae58079022c714770ce3b8c5264f00607003:docs/examples/agent-delegation-vector.json:generic-api-key:11
+955fae58079022c714770ce3b8c5264f00607003:docs/examples/agent-delegation-vector.json:generic-api-key:12

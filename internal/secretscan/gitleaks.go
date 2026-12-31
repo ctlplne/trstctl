@@ -25,11 +25,11 @@ const (
 	// GitleaksPinnedVersion is the scanner version trstctl validates and documents
 	// for the served secret-scan bridge. The binary does the detection; this package
 	// only invokes it and parses the redacted report metadata.
-	GitleaksPinnedVersion = "v8.27.2"
+	GitleaksPinnedVersion = "v8.30.1"
 	// GitleaksDefaultRulesActive is the number of rules in the pinned version's
 	// embedded default gitleaks.toml. It gives the served API an auditable floor for
 	// "the real default scanner is active" without importing the scanner library.
-	GitleaksDefaultRulesActive = 213
+	GitleaksDefaultRulesActive = 222
 	GitleaksMinRulesActive     = 140
 )
 
@@ -88,10 +88,9 @@ type GitleaksRunner struct {
 	MaxTargetMegabytes int
 	// AllowedRoots confines scan targets and custom rules. An empty allowlist
 	// admits no local path. The CLI constructor explicitly sets its workspace.
-	AllowedRoots        []string
-	served              bool
-	tenantID            string
-	rulesActiveOverride int
+	AllowedRoots []string
+	served       bool
+	tenantID     string
 }
 
 // NewGitleaksRunner returns a runner. An empty CLI binary resolves from
@@ -293,12 +292,18 @@ func (r *GitleaksRunner) PlanContext(ctx context.Context, target string, opts Sc
 	if _, err := r.resolveBinary(); err != nil {
 		return Plan{}, err
 	}
-	rulesActive := GitleaksDefaultRulesActive + TrstctlRulesActive
+	ruleIDs := gitleaksDefaultRuleIDSet()
 	if repo, data, repoErr := loadRepositoryGitleaksConfig(ctx, targetPath); repoErr != nil {
 		return Plan{}, repoErr
 	} else if repo != "" {
-		base, _ := countGitleaksRulesData(data)
-		rulesActive = base + TrstctlRulesActive
+		metadata, metadataErr := parseGitleaksRuleMetadata(data)
+		if metadataErr != nil {
+			return Plan{}, metadataErr
+		}
+		ruleIDs = metadata.mergeRuleIDs(nil)
+	}
+	for _, rule := range trstctlRules {
+		ruleIDs[rule.ID] = struct{}{}
 	}
 	customRulesPath := ""
 	customRulesSHA256 := ""
@@ -308,7 +313,11 @@ func (r *GitleaksRunner) PlanContext(ctx context.Context, target string, opts Sc
 		if err != nil {
 			return Plan{}, err
 		}
-		rulesActive += countCustomRuleTables(data)
+		metadata, metadataErr := parseGitleaksRuleMetadata(data)
+		if metadataErr != nil {
+			return Plan{}, metadataErr
+		}
+		ruleIDs = metadata.mergeRuleIDs(ruleIDs)
 		digest, digestErr := boundarycrypto.Digest(boundarycrypto.SHA256, data)
 		if digestErr != nil {
 			return Plan{}, fmt.Errorf("secretscan: digest custom rules: %w", digestErr)
@@ -318,7 +327,7 @@ func (r *GitleaksRunner) PlanContext(ctx context.Context, target string, opts Sc
 	return Plan{
 		TargetPath: targetPath, TargetRoot: targetRoot, Mode: mode,
 		CustomRulesPath: customRulesPath, CustomRulesSHA256: customRulesSHA256, CustomRules: customRulesPath != "",
-		RulesActive: rulesActive, Capabilities: ScanCapabilities(mode, customRulesPath != ""),
+		RulesActive: len(ruleIDs), Capabilities: ScanCapabilities(mode, customRulesPath != ""),
 	}, nil
 }
 
@@ -378,6 +387,9 @@ func (r *GitleaksRunner) ScanWithOptions(ctx context.Context, target string, opt
 		return Report{}, err
 	}
 	defer configCleanup()
+	if err := verifyPinnedGitleaksVersion(ctx, bin); err != nil {
+		return Report{}, err
+	}
 	command := "dir"
 	if mode == ScanModeGitHistory {
 		command = "git"
@@ -435,14 +447,11 @@ func (r *GitleaksRunner) ScanWithOptions(ctx context.Context, target string, opt
 	// and any custom rules, so the default count does not describe what ran:
 	// rules_active is documented as "an auditable floor for the real default
 	// scanner is active". Count what the config actually declares.
-	rules, err := countGitleaksRules(configPath)
+	rules, err := countGitleaksRulesContext(ctx, configPath)
 	if err != nil {
 		return Report{}, err
 	}
 	customRules := strings.TrimSpace(opts.CustomRulesPath) != ""
-	if r.rulesActiveOverride > 0 {
-		rules = r.rulesActiveOverride
-	}
 	return Report{
 		Scanner:       "gitleaks",
 		EngineVersion: GitleaksPinnedVersion,
@@ -580,6 +589,8 @@ func loadCustomRulesFragment(ctx context.Context, customRulesPath string, allowe
 	return abs, data, nil
 }
 
+// countCustomRuleTables is a shape check for the generated plain-rule fragment.
+// Active evidence uses parsed unique IDs instead.
 func countCustomRuleTables(data []byte) int {
 	rules := 0
 	for _, line := range strings.Split(string(data), "\n") {
@@ -622,7 +633,7 @@ func validateCustomRulesFragment(data []byte) error {
 	if !strings.Contains(lower, "[[rules]]") {
 		return fmt.Errorf("%w: custom rules must contain at least one [[rules]] block", ErrInvalidCustomRules)
 	}
-	return nil
+	return validateAdditiveCustomGitleaksMetadata(data)
 }
 
 func ScanCapabilities(mode string, customRules bool) []string {
@@ -801,78 +812,6 @@ func (b *limitedBuffer) suffix() string {
 		return ""
 	}
 	return ": " + msg
-}
-
-// countGitleaksRules reports how many rules a gitleaks config actually activates.
-//
-// It counts [[rules]] tables and adds the pinned default count when the config
-// extends the defaults ([extend] useDefault = true), which is how a gitleaks
-// config layers on top of the built-in set.
-//
-// This scans lines rather than parsing TOML. That is a deliberate trade: the
-// package has no TOML dependency, and the two constructs it needs — a [[rules]]
-// table header and a useDefault key — are unambiguous at the start of a line.
-// Getting the count slightly wrong for an exotic config is a much smaller problem
-// than reporting a number that describes a rule set which never ran.
-func countGitleaksRules(configPath string) (int, error) {
-	return countGitleaksRulesIn(configPath, true)
-}
-
-// countGitleaksRulesIn counts one config; with follow, a config that extends
-// another by path (the scan's own config extending a repository's, P14-L4)
-// adds that config's count, one level deep.
-func countGitleaksRulesIn(configPath string, follow bool) (int, error) {
-	dir, name := filepath.Split(configPath)
-	if dir == "" {
-		dir = "."
-	}
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return 0, fmt.Errorf("secretscan: open gitleaks config directory: %w", err)
-	}
-	defer func() { _ = root.Close() }()
-	body, err := safefile.ReadRegularFileNoFollow(context.Background(), root, name, 2<<20)
-	if err != nil {
-		return 0, fmt.Errorf("secretscan: read gitleaks config to count active rules: %w", err)
-	}
-	rules, extendsPath := countGitleaksRulesData(body)
-	if follow && extendsPath != "" {
-		base, err := countGitleaksRulesIn(extendsPath, false)
-		if err != nil {
-			return 0, err
-		}
-		rules += base
-	}
-	return rules, nil
-}
-
-func countGitleaksRulesData(body []byte) (int, string) {
-	rules, extendsDefault, extendsPath, table := 0, false, "", ""
-	for _, line := range strings.Split(string(body), "\n") {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "#") {
-			continue
-		}
-		if strings.HasPrefix(trimmed, "[[rules]]") {
-			rules++
-		}
-		if strings.HasPrefix(trimmed, "[") {
-			table = trimmed
-			continue
-		}
-		if strings.HasPrefix(trimmed, "useDefault") && strings.Contains(trimmed, "true") {
-			extendsDefault = true
-		}
-		// Only [extend]'s path names another config; a rule's path is a
-		// file-path pattern.
-		if key, value, ok := strings.Cut(trimmed, "="); ok && strings.TrimSpace(key) == "path" && table == "[extend]" {
-			extendsPath = strings.Trim(strings.TrimSpace(value), `'"`)
-		}
-	}
-	if extendsDefault {
-		rules += GitleaksDefaultRulesActive
-	}
-	return rules, extendsPath
 }
 
 func loadRepositoryGitleaksConfig(ctx context.Context, targetPath string) (string, []byte, error) {

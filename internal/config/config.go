@@ -3659,7 +3659,7 @@ type Secrets struct {
 	// AuthTokenScopes are the exact API permissions a successful builtin-token
 	// exchange receives. They must be explicit; an empty grant fails closed.
 	AuthTokenScopes []string `json:"auth_token_scopes,omitempty"`
-	// GitleaksBin points at the pinned Gitleaks v8.27.2 binary used by the served
+	// GitleaksBin points at the pinned Gitleaks v8.30.1 binary used by the served
 	// code/CI secret scan route. Served scans require an absolute path here or
 	// in TRSTCTL_GITLEAKS_BIN.
 	GitleaksBin string `json:"gitleaks_bin,omitempty"`

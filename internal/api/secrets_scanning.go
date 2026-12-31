@@ -296,6 +296,8 @@ func secretScanRequestError(err error) error {
 		return errStatusFrom(http.StatusBadRequest, err)
 	case errors.Is(err, secretscan.ErrInvalidScanMode), errors.Is(err, secretscan.ErrInvalidCustomRules):
 		return errStatusFrom(http.StatusBadRequest, err)
+	case errors.Is(err, secretscan.ErrGitleaksVersionMismatch):
+		return errStatus(http.StatusServiceUnavailable, "checksum-verified Gitleaks "+secretscan.GitleaksPinnedVersion+" is required; install it with tools/gitleaks/install.sh or configure its absolute path outside every scan root")
 	case errors.Is(err, secretscan.ErrGitleaksBinaryNotFound):
 		return errStatus(http.StatusServiceUnavailable, "gitleaks binary is not configured")
 	default:
@@ -473,7 +475,7 @@ func (a *API) scanSecrets(w http.ResponseWriter, r *http.Request) {
 		a.observeFeature("secrets", "scan", start, err)
 		if err != nil {
 			switch {
-			case errors.Is(err, secretscan.ErrInvalidScanTarget), errors.Is(err, secretscan.ErrInvalidScanMode), errors.Is(err, secretscan.ErrInvalidCustomRules), errors.Is(err, secretscan.ErrGitleaksBinaryNotFound):
+			case errors.Is(err, secretscan.ErrInvalidScanTarget), errors.Is(err, secretscan.ErrInvalidScanMode), errors.Is(err, secretscan.ErrInvalidCustomRules), errors.Is(err, secretscan.ErrGitleaksBinaryNotFound), errors.Is(err, secretscan.ErrGitleaksVersionMismatch):
 				return 0, nil, secretScanRequestError(err)
 			default:
 				return 0, nil, errStatusFrom(http.StatusBadGateway, err)

@@ -3,8 +3,11 @@
 package netexec
 
 import (
+	"go/token"
 	"reflect"
 	"testing"
+
+	"golang.org/x/tools/go/analysis"
 )
 
 func TestReviewedExecAllowlistPinsPerfLiveSampler(t *testing.T) {
@@ -296,5 +299,33 @@ func TestReviewedExecAllowlistPinsTheUpgradeGuard(t *testing.T) {
 		if got := reviewedExecUses[file]; !reflect.DeepEqual(got, functions) {
 			t.Fatalf("%s reviewed exec allowlist = %#v, want %#v", file, got, functions)
 		}
+	}
+}
+
+func TestReviewedExecAllowlistPinsScannerVersionQuery(t *testing.T) {
+	want := map[string]bool{"verifyPinnedGitleaksVersion": true}
+	if got := reviewedExecUses["internal/secretscan/gitleaks_version.go"]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("scanner metadata process boundary = %#v, want %#v", got, want)
+	}
+}
+
+func TestReviewedScannerVersionEntryCannotMoveOrRename(t *testing.T) {
+	for _, tc := range []struct {
+		name, file, function string
+		allowed              bool
+	}{
+		{"reviewed query", "internal/secretscan/gitleaks_version.go", "verifyPinnedGitleaksVersion", true},
+		{"same function other file", "internal/secretscan/unreviewed_version.go", "verifyPinnedGitleaksVersion", false},
+		{"same file other function", "internal/secretscan/gitleaks_version.go", "unreviewedVersionQuery", false},
+		{"same function nested file", "internal/secretscan/other/gitleaks_version.go", "verifyPinnedGitleaksVersion", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := token.NewFileSet()
+			file := files.AddFile(tc.file, -1, 1)
+			pass := &analysis.Pass{Fset: files}
+			if got := reviewedUse(pass, file.Pos(0), tc.function, reviewedExecUses); got != tc.allowed {
+				t.Fatalf("reviewed version query at %s in %s = %t, want %t", tc.file, tc.function, got, tc.allowed)
+			}
+		})
 	}
 }

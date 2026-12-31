@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-supported_version="v8.27.2"
+supported_version="v8.30.1"
 version="${TRSTCTL_GITLEAKS_VERSION:-${supported_version}}"
 if [[ "${version}" == "${version#v}" ]]; then
   version="v${version}"
@@ -20,31 +20,31 @@ expected_sha=""
 case "${os_name}/${machine}" in
   linux/x86_64 | linux/amd64)
     platform="linux_x64"
-    expected_sha="141c3b2dede46d8b3a53b47116da756bd223decc0374797559a6b50ecba5590c"
+    expected_sha="551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
     ;;
   linux/i386 | linux/i686)
     platform="linux_x32"
-    expected_sha="22dfa64b4177879c192483fb01ae68b6bca777d0e6e952e6609fb35bc3985c82"
+    expected_sha="a87ba11adab22b4d6c6ea28b2da60f09154d5c2fdb44d4b07015d1e0433daecb"
     ;;
   linux/aarch64 | linux/arm64)
     platform="linux_arm64"
-    expected_sha="fd59a77b3d898ab14782264bf7a22db457871db56debc5d7ac3e30b64b379921"
+    expected_sha="e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080"
     ;;
   linux/armv6l | linux/armv6)
     platform="linux_armv6"
-    expected_sha="ccdc58d512d8430e08e20f95743c4688aa568bc7242d07c2ebe9633447a5c818"
+    expected_sha="5c2a4ee657a27614e10352bed2b8f1018ef9b05fc6c037cf737776bbe1255766"
     ;;
   linux/armv7l | linux/armv7)
     platform="linux_armv7"
-    expected_sha="59227c8d32a4952cbaba3a4e5eecb98088bb8e2d799f9b3e3c6fd077e64dab3e"
+    expected_sha="8d39f0d94ba0d774b2282187656fb039a2d82893ec1fd6be7d7121aae759a57d"
     ;;
   darwin/x86_64 | darwin/amd64)
     platform="darwin_x64"
-    expected_sha="aa79c412d76872d4917e6c53f784fd247576ded0d06c17262dc0299e4cc8e79f"
+    expected_sha="dfe101a4db2255fc85120ac7f3d25e4342c3c20cf749f2c20a18081af1952709"
     ;;
   darwin/arm64 | darwin/aarch64)
     platform="darwin_arm64"
-    expected_sha="ae969ca6b04c8621bae4dbb707cb4293264904c0e890901f0643c266d5e02bea"
+    expected_sha="b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5"
     ;;
   *)
     echo "unsupported Gitleaks platform ${os_name}/${machine}" >&2
@@ -53,13 +53,13 @@ case "${os_name}/${machine}" in
 esac
 
 # Pinned release artifacts:
-# gitleaks_8.27.2_linux_x64.tar.gz    141c3b2dede46d8b3a53b47116da756bd223decc0374797559a6b50ecba5590c
-# gitleaks_8.27.2_linux_x32.tar.gz    22dfa64b4177879c192483fb01ae68b6bca777d0e6e952e6609fb35bc3985c82
-# gitleaks_8.27.2_linux_arm64.tar.gz  fd59a77b3d898ab14782264bf7a22db457871db56debc5d7ac3e30b64b379921
-# gitleaks_8.27.2_linux_armv6.tar.gz  ccdc58d512d8430e08e20f95743c4688aa568bc7242d07c2ebe9633447a5c818
-# gitleaks_8.27.2_linux_armv7.tar.gz  59227c8d32a4952cbaba3a4e5eecb98088bb8e2d799f9b3e3c6fd077e64dab3e
-# gitleaks_8.27.2_darwin_x64.tar.gz   aa79c412d76872d4917e6c53f784fd247576ded0d06c17262dc0299e4cc8e79f
-# gitleaks_8.27.2_darwin_arm64.tar.gz ae969ca6b04c8621bae4dbb707cb4293264904c0e890901f0643c266d5e02bea
+# gitleaks_8.30.1_linux_x64.tar.gz    551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+# gitleaks_8.30.1_linux_x32.tar.gz    a87ba11adab22b4d6c6ea28b2da60f09154d5c2fdb44d4b07015d1e0433daecb
+# gitleaks_8.30.1_linux_arm64.tar.gz  e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080
+# gitleaks_8.30.1_linux_armv6.tar.gz  5c2a4ee657a27614e10352bed2b8f1018ef9b05fc6c037cf737776bbe1255766
+# gitleaks_8.30.1_linux_armv7.tar.gz  8d39f0d94ba0d774b2282187656fb039a2d82893ec1fd6be7d7121aae759a57d
+# gitleaks_8.30.1_darwin_x64.tar.gz   dfe101a4db2255fc85120ac7f3d25e4342c3c20cf749f2c20a18081af1952709
+# gitleaks_8.30.1_darwin_arm64.tar.gz b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 gobin="${GOBIN:-${root}/tools/bin}"

@@ -26,7 +26,7 @@ func TestGitleaksBinaryUsesResolvedPathOutsideScanRoot(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(trusted), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	writeScannerFixture(t, trusted, "#!/bin/sh\nwhile [ \"$#\" -gt 0 ]; do\n  if [ \"$1\" = \"--report-path\" ]; then\n    shift\n    printf '[]\\n' > \"$1\"\n    break\n  fi\n  shift\ndone\n")
+	writeScannerFixture(t, trusted, pinnedVersionShellFixture()+"while [ \"$#\" -gt 0 ]; do\n  if [ \"$1\" = \"--report-path\" ]; then\n    shift\n    printf '[]\\n' > \"$1\"\n    break\n  fi\n  shift\ndone\n")
 	checkout := filepath.Join(root, "checkout")
 	if err := os.Mkdir(checkout, 0o700); err != nil {
 		t.Fatal(err)

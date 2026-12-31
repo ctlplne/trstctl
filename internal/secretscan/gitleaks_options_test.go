@@ -184,8 +184,7 @@ func TestGitleaksRunnerRejectsCustomRulesOutsideConfiguredRoots(t *testing.T) {
 func fakeGitleaksCommand(t *testing.T, argsPath, configCopy, reportJSON string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "gitleaks")
-	script := `#!/bin/sh
-set -eu
+	script := pinnedVersionShellFixture() + `set -eu
 report=""
 config=""
 printf '%s\n' "$@" > ` + shellQuoteForTest(argsPath) + `

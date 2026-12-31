@@ -19,7 +19,7 @@ type trstctlRule struct {
 	Keywords    []string
 }
 
-// trstctlRules are the formats the pinned Gitleaks (v8.27.2) misses in the
+// trstctlRules are the formats the pinned Gitleaks (v8.30.1) misses in the
 // token corpus (token_corpus_test.go): trstctl's own credentials and the
 // tokens of the secret stores it integrates with.
 var trstctlRules = []trstctlRule{

@@ -15,6 +15,13 @@ resources from infrastructure pipelines:
   Pulumi account.
 - `gitlab/trstctl-iac.gitlab-ci.yml` is a GitLab CI template for plan/apply.
 
+The Pulumi workspace is private and is not published as an npm package. Its
+source and lockfile are copyable; run `npm ci` to install the locked dependencies
+in your own build environment. Current trstctl images and program packages do not
+bundle that workspace's `node_modules`. [Reviewed dependency notices](pulumi/trstctl-resources/THIRD_PARTY_NOTICES.md)
+explain the MIT metadata pointer and the SPDX data attribution. If you redistribute
+an installed dependency tree, retain all of its upstream notices.
+
 All examples expect `TRSTCTL_ENDPOINT` and `TRSTCTL_TOKEN` from your CI or
 cluster Secret. Mutations use idempotency keys so retries do not create
 duplicate resources.

@@ -271,6 +271,14 @@ var reviewedExecUses = map[string]map[string]bool{
 	"internal/secretscan/gitleaks.go": {
 		"ScanWithOptions": true,
 	},
+	// Query only the version of the same resolved scanner before it receives
+	// scan input. The argv is fixed; the environment is sanitized, output is
+	// capped at 4 KiB, and the caller-clipped deadline is at most five seconds.
+	// No repository path, config or credential is passed to this metadata query.
+	// The exact file/function and adjacent refusals are pinned by tests.
+	"internal/secretscan/gitleaks_version.go": {
+		"verifyPinnedGitleaksVersion": true,
+	},
 	// P6's `secrets scans move` re-finds one leaked value in the operator's
 	// own checkout. The binary is the pinned gitleaks (resolved like every
 	// scan's); every argv entry is a fixed flag, the scan command ("dir" or

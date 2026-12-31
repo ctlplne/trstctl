@@ -2079,7 +2079,7 @@ func TestSecretSyncStatusReadsExactJobWithoutMutation(t *testing.T) {
 
 func TestSecretScanCommandSendsBodyAndIdempotencyKey(t *testing.T) {
 	var cap capture
-	srv := mockServer(t, 201, `{"run_id":"1f95f7db-4a45-40fe-bb8f-9b7dfc8f6ad8","scanner":"gitleaks","engine_version":"v8.27.2","rules_active":213,"findings_count":1,"findings":[]}`, &cap)
+	srv := mockServer(t, 201, `{"run_id":"1f95f7db-4a45-40fe-bb8f-9b7dfc8f6ad8","scanner":"gitleaks","engine_version":"v8.30.1","rules_active":222,"findings_count":1,"findings":[]}`, &cap)
 	body := `{"path":"."}`
 	code, _, _ := run(t, []string{"secrets", "scans", "run", "-f", "-"}, cli.Env{Server: srv.URL, HTTPClient: srv.Client()}, body)
 	if code != 0 {
