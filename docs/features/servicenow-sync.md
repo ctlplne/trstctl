@@ -262,7 +262,7 @@ with the administrator before enabling another writer.
 
 - Not reachable, or a server error: trstctl waits 30 seconds, then longer each time, at most 15
   minutes.
-- `429 Too Many Requests`: trstctl waits as long as `Retry-After` says.
+- `429 Too Many Requests`: trstctl follows `Retry-After`, up to 24 hours per pause.
 - `401`: the password is wrong or the user is locked. Give the new one with
   `trstctl-cli cmdb-sync credential INSTANCE_ID -f credential.json`, where the file is
   `{"credential": "..."}`.

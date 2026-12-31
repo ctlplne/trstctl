@@ -187,8 +187,8 @@ func (c *client) failure(response *http.Response, raw []byte) error {
 
 // wait is how long the instance asks to be left alone.
 func (c *client) wait(h http.Header) time.Duration {
-	if seconds, err := strconv.Atoi(h.Get("Retry-After")); err == nil && seconds > 0 {
-		return min(time.Duration(seconds)*time.Second, 24*time.Hour)
+	if seconds, err := strconv.ParseInt(h.Get("Retry-After"), 10, 64); err == nil && seconds > 0 {
+		return time.Duration(min(seconds, int64((24*time.Hour)/time.Second))) * time.Second
 	}
 	if reset, err := strconv.ParseInt(h.Get("X-RateLimit-Reset"), 10, 64); err == nil {
 		if d := time.Unix(reset, 0).Sub(c.now()); d > 0 {
