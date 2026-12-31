@@ -71,25 +71,70 @@ targets. The harness neither schedules calls at those rates nor simulates
 concurrent users. Throughput is the number of timed calls divided by elapsed
 seconds. A request error still fails the path regardless of speed.
 
-The direct performance command accepts optional `--observations` data for each
-path. Without an entry for a path, its `queue_saturation`, `projection_lag_events`
-and `error_budget_percent` fields default to zero. The standard CI live run
-supplies no observations file. Use the paired serving and controlled soak
-records for queue and projection evidence. A zero in the live report alone
-cannot establish an empty queue or a caught-up projection.
+Each live result includes a `runtime_budget` with the run timestamp,
+tenant, hot path, phase and start and end times. The serving stack has one
+tenant. The driver checks its identity and projection health because the
+queues and projection checkpoint are shared across a deployment.
+
+The driver samples the serving worker queue and durable projection at both
+ends of each window and every 20 ms while work runs. It records the highest
+observed queue depth divided by capacity and the largest observed event
+stream head minus applied sequence. The driver reads the checkpoint before
+the head, so work arriving between those reads can increase the difference.
+The submitted count covers the entire selected pool. It must include at least
+the expected number of calls. A short spike between readings can go
+unseen. Rejected work or a missing reading fails the check. The replay
+workload submits the projection through the same pool as the running tail.
+
+The live error percentage counts HTTP 5xx responses over all responses,
+including both requests of an issuance. For direct signer and projection
+calls it counts failed calls over attempts. These counts include the warm-up.
+An unexpected response still fails the workload. This short window does
+not establish the five-minute or one-hour alert ratios.
+
+The direct command's `--observations` file can inject test failures.
+It lacks a live tenant, time window and phase, so a live result with an
+injected observation cannot pass. A measured zero includes its counters.
+Missing evidence cannot qualify. Capture a new baseline if an older receipt
+lacks those counters.
 
 The receipt also carries an `event_spine_burst` reference to the CAP-SMALL
 PostgreSQL/JetStream replay and bounded-outbox gate so live review does not lose
 the heavier spine evidence.
 It also carries `issuance_breakdown`, where `api.issuance` spends its time in each
-phase, measured from timestamps only (no profiler runs during the gate, and no
-threshold reads it): for every measured issuance, the wait for a pooled PostgreSQL
+phase, measured from timestamps. It records the wait for a pooled PostgreSQL
 connection, PostgreSQL round trips (a pipelined batch is one), commits, the
 idempotency claim and completion statements, event appends to JetStream, signer RPCs
 (the signer's journal fsyncs are inside them) and the rest (HTTP, JSON and handler
 work), reported as each field's median and the five slowest requests whole; the
 PostgreSQL wait events sampled while the phase's issuances ran; and one timed 8 KiB
 write+fsync on the work disk.
+
+The package test caps the sum of the median PostgreSQL statement,
+commit and idempotency counts at 160 per issuance. This includes concurrent
+product queries. `tail_pg_round_trips` identifies statements carrying the projection
+worker's context. `untagged_pg_round_trips` includes foreground work
+and any background cleanup that lost its context. The two counts split
+each request's product SQL. Their separate medians need not add up to the
+budget total. Only the new measurement probes have a separate
+`observer_pg_round_trips` count. Their elapsed cost remains in the live
+timing. A passing timing report alone cannot verify this guard.
+
+The projection worker can use one shared admission for up to eight
+deliveries. Each fetch requests one event. The worker finishes the
+checkpoint and confirms the acknowledgment before fetching another.
+The first fetch requests up to 250 ms. Additional fetches can request
+only the time left in the first 100 ms. These figures bound the requested
+wait. Transport delays, processing and acknowledgment can extend the
+elapsed time. An exclusive retry handles just one delivery.
+
+After an empty fetch, an idle worker checks the actual stream head every
+50 ms without taking another PostgreSQL admission. This costs up to
+20 metadata requests per second per idle worker. It still forces a fetch
+after five seconds even if the head is unchanged, so generation changes
+and an unacknowledged delivery can be noticed. The fetch, checkpoint and
+confirmed-acknowledgment rules above remain the same.
+
 The live profile is still a local eval-stack receipt, not a promise that one vendor
 SKU will satisfy every production tenant shape; customer capacity reviews should run
 the same profile against their chosen datastore, signer placement, and connector mix.
@@ -116,6 +161,9 @@ PERF_LIVE_BASELINE=/path/on/this/host/live-baseline.json \
 Keep the candidate and baseline in separate files. The comparison target refuses
 an output path that points to the baseline, including a symbolic or hard link.
 The first command stamps the receipt only after the absolute SLOs pass.
+The comparison checks each row against the recorded `hot_path_slos`
+from the Go contract. The candidate must start after the baseline ends.
+Copying or re-stamping an earlier run cannot establish a new measurement.
 A failed run can still leave an unstamped JSON report for diagnosis.
 Both receipts carry a hashed machine fingerprint. The second command fails on a
 different host, incompatible phase/sample set, or an absolute SLO failure, and
@@ -166,6 +214,13 @@ consumer checkpoint. Outbox lag counts this tenant’s pending and processing jo
 Storage includes PostgreSQL database bytes and JetStream bytes. Signer restarts
 come from the supervisor of the child that signs the certificates. RSS is the
 operating system’s resident memory reading for the control process.
+Open file counts measure numeric descriptors, including files, sockets and pipes.
+Linux reads `/proc/<pid>/fd`; other hosts require `lsof` and use its descriptor
+fields within a two-second command deadline. Working directories, executable text
+and memory mappings are excluded. An unavailable observation is zero in an
+informational resource report; serving and spine-burst captures fail instead of
+estimating it. `--require-serving-stack` rejects missing, zero or invalid counts
+in either paired series before evaluating the unchanged thresholds.
 Each window names the served routes that supplied its p95 and p99. Its
 `slowest_issuance` field records the longest measured issuance, including
 PostgreSQL round trips, commits, JetStream appends and signer RPCs. Timing

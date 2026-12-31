@@ -30,15 +30,13 @@ func (s *Store) PendingEventKeyDestructionAfter(ctx context.Context, tenantID st
 // whose inline erasure of this tenant is pending its key destruction, or zero.
 func (s *Store) PendingEventKeyDestructionSequence(ctx context.Context, tenantID string) (uint64, error) {
 	var offboard uint64
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT payload,idempotency_key,destination,
+	// Every replayed event needs a fresh witness. Send its SELECT together
+	// with the tenant setup, admission check and commit when the route allows.
+	query := `SELECT payload,idempotency_key,destination,
 			COALESCE(NULLIF(effect_lane,''),destination),required_agent_role,
 			COALESCE(required_agent_id::text,'') FROM outbox
-			WHERE tenant_id=$1 AND destination='`+EventKeyDestructionDestination+`'`, tenantID)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
+			WHERE tenant_id=$1 AND destination='` + EventKeyDestructionDestination + `'`
+	err := s.tenantReads(ctx, tenantID, readStep{TenantRead{sql: query, args: []any{tenantID}}, func(rows pgx.Rows) error {
 		for rows.Next() {
 			var payload []byte
 			var key, destination, lane, role, agent string
@@ -58,6 +56,6 @@ func (s *Store) PendingEventKeyDestructionSequence(ctx context.Context, tenantID
 			offboard = max(offboard, request.OffboardSequence)
 		}
 		return rows.Err()
-	})
+	}})
 	return offboard, err
 }

@@ -225,6 +225,9 @@ func captureOneSoakSample(t time.Time, ops map[string]operation, loadSamples int
 	}
 	host := hostPressureSince(procRoot, hostBefore, hostReadable)
 	rm := captureResourceMetrics(projectionLag)
+	if rm.OpenFDs <= 0 {
+		return SoakSample{}, 0, fmt.Errorf("perf soak: control-plane file descriptor observation unavailable")
+	}
 	rss, _, err := ProcessMemoryBytes(os.Getpid())
 	if err != nil || rss == 0 {
 		return SoakSample{}, 0, fmt.Errorf("perf soak: read control-plane resident memory: bytes=%d error=%v", rss, err)

@@ -1859,7 +1859,7 @@ func (l *Log) TailFromAdmitted(
 const (
 	// tailIdleInterval is how often an idle tail looks at the log's head, and so the
 	// longest it adds to the first event after a pause.
-	tailIdleInterval = 250 * time.Millisecond
+	tailIdleInterval = 50 * time.Millisecond
 	// tailIdleLimit is how long it goes without a fetch. Only a fetch sees a replaced
 	// stream generation, and an event that was applied but not acknowledged.
 	tailIdleLimit = 5 * time.Second
@@ -1975,77 +1975,93 @@ func (l *Log) tailFrom(
 					}
 				}
 
-				batch, err := consumer.Fetch(1, jetstream.FetchMaxWait(250*time.Millisecond))
-				if err != nil {
-					if readCtx.Err() != nil {
-						return readCtx.Err()
-					}
-					if isRecoverableTailConsumerError(err) {
-						return errors.Join(errTailResponderUnavailable, err)
-					}
-					return fmt.Errorf("events: tail fetch: %w", err)
-				}
-				if info := stream.CachedInfo(); info != nil {
-					idle, idleHead = true, info.State.LastSeq
-				}
-				for msg := range batch.Messages() {
-					idle = false
-					md, metadataErr := msg.Metadata()
-					if metadataErr != nil {
-						_ = msg.Nak()
-						return fmt.Errorf("events: tail metadata: %w", metadataErr)
-					}
-					ev, decodeErr := l.decodeStored(msg.Data(), md.Sequence.Stream)
-					if decodeErr != nil {
-						_ = msg.Nak()
-						return decodeErr
-					}
-					if err := l.verifyAuthenticatedPosition(readCtx, ev); err != nil {
-						_ = msg.Nak()
+				// A shared admission can serve a short run of messages. A fresh
+				// admission is required again before a generation can change.
+				// Only fetch the next message after the preceding DoubleAck.
+				window := newTailWindow(admit != nil && readCtx.Value(sharedTailBatchKey{}) == true)
+				for {
+					if err := readCtx.Err(); err != nil {
 						return err
 					}
-					ev, decodeErr = l.openProtectedEvent(readCtx, ev)
-					if decodeErr != nil {
-						_ = msg.Nak()
-						return decodeErr
+					wait := window.next(time.Now())
+					if wait == 0 {
+						break
 					}
-					if l.rejectLegacySchedulerRuns.Load() {
-						unsafe, inspectErr := schedulerhistory.RequiresSanitation(
-							ev.Type, ev.SchemaVersion, ev.Data,
+					batch, err := consumer.Fetch(1, jetstream.FetchMaxWait(wait))
+					if err != nil {
+						if readCtx.Err() != nil {
+							return readCtx.Err()
+						}
+						if isRecoverableTailConsumerError(err) {
+							return errors.Join(errTailResponderUnavailable, err)
+						}
+						return fmt.Errorf("events: tail fetch: %w", err)
+					}
+					if info := stream.CachedInfo(); info != nil {
+						idle, idleHead = true, info.State.LastSeq
+					}
+					for msg := range batch.Messages() {
+						idle = false
+						md, metadataErr := msg.Metadata()
+						if metadataErr != nil {
+							_ = msg.Nak()
+							return fmt.Errorf("events: tail metadata: %w", metadataErr)
+						}
+						ev, decodeErr := l.decodeStored(msg.Data(), md.Sequence.Stream)
+						if decodeErr != nil {
+							_ = msg.Nak()
+							return decodeErr
+						}
+						if err := l.verifyAuthenticatedPosition(readCtx, ev); err != nil {
+							_ = msg.Nak()
+							return err
+						}
+						ev, decodeErr = l.openProtectedEvent(readCtx, ev)
+						if decodeErr != nil {
+							_ = msg.Nak()
+							return decodeErr
+						}
+						if l.rejectLegacySchedulerRuns.Load() {
+							unsafe, inspectErr := schedulerhistory.RequiresSanitation(
+								ev.Type, ev.SchemaVersion, ev.Data,
+							)
+							if inspectErr != nil || unsafe {
+								_ = msg.Nak()
+								return schedulerhistory.ErrSanitationRequired
+							}
+						}
+						// The projection may have committed before a previous consumer
+						// acknowledged this event. Verify and acknowledge that prefix
+						// without applying the same state change a second time.
+						if !haveLastApplied || ev.Sequence > lastApplied {
+							if applyErr := fn(readCtx, ev); applyErr != nil {
+								_ = msg.Nak()
+								return fmt.Errorf("events: tail apply seq %d: %w", ev.Sequence, applyErr)
+							}
+							lastApplied = ev.Sequence
+							haveLastApplied = true
+						}
+						ackCtx, cancelAck := context.WithTimeout(
+							context.WithoutCancel(readCtx), tailAckConfirmationTimeout,
 						)
-						if inspectErr != nil || unsafe {
-							_ = msg.Nak()
-							return schedulerhistory.ErrSanitationRequired
+						ackErr := msg.DoubleAck(ackCtx)
+						cancelAck()
+						if ackErr != nil {
+							return fmt.Errorf("events: tail ack seq %d: %w", ev.Sequence, ackErr)
 						}
 					}
-					// The projection may have committed before a previous consumer
-					// acknowledged this event. Verify and acknowledge that prefix
-					// without applying the same state change a second time.
-					if !haveLastApplied || ev.Sequence > lastApplied {
-						if applyErr := fn(readCtx, ev); applyErr != nil {
-							_ = msg.Nak()
-							return fmt.Errorf("events: tail apply seq %d: %w", ev.Sequence, applyErr)
+					if batchErr := batch.Error(); batchErr != nil && !errors.Is(batchErr, nats.ErrTimeout) {
+						if readCtx.Err() != nil {
+							return readCtx.Err()
 						}
-						lastApplied = ev.Sequence
-						haveLastApplied = true
+						if isRecoverableTailConsumerError(batchErr) {
+							return errors.Join(errTailResponderUnavailable, batchErr)
+						}
+						return fmt.Errorf("events: tail batch: %w", batchErr)
 					}
-					ackCtx, cancelAck := context.WithTimeout(
-						context.WithoutCancel(readCtx), tailAckConfirmationTimeout,
-					)
-					ackErr := msg.DoubleAck(ackCtx)
-					cancelAck()
-					if ackErr != nil {
-						return fmt.Errorf("events: tail ack seq %d: %w", ev.Sequence, ackErr)
+					if idle {
+						break
 					}
-				}
-				if batchErr := batch.Error(); batchErr != nil && !errors.Is(batchErr, nats.ErrTimeout) {
-					if readCtx.Err() != nil {
-						return readCtx.Err()
-					}
-					if isRecoverableTailConsumerError(batchErr) {
-						return errors.Join(errTailResponderUnavailable, batchErr)
-					}
-					return fmt.Errorf("events: tail batch: %w", batchErr)
 				}
 				return nil
 			})

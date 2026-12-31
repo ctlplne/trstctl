@@ -440,6 +440,10 @@ func captureBurstSample(ctx context.Context, state *captureState, cfg profileCon
 	if err != nil || rss == 0 {
 		return perf.SoakSample{}, 0, 0, 0, fmt.Errorf("read burst resident memory: bytes=%d error=%v", rss, err)
 	}
+	fds, err := perf.ProcessOpenFDCount(os.Getpid())
+	if err != nil || fds <= 0 {
+		return perf.SoakSample{}, 0, 0, 0, fmt.Errorf("read burst file descriptors: count=%d error=%v", fds, err)
+	}
 	state.queueRejects += int64(phase.QueueRejects())
 	// The samples lie seconds apart in the report but milliseconds apart in the process, less
 	// than one collection cycle. Without a collection the first one held 67 MiB of garbage on
@@ -453,7 +457,7 @@ func captureBurstSample(ctx context.Context, state *captureState, cfg profileCon
 		RSSBytes:            float64(rss),
 		HeapBytes:           float64(m.HeapInuse),
 		Goroutines:          float64(runtime.NumGoroutine()),
-		OpenFDs:             float64(openFDCount()),
+		OpenFDs:             float64(fds),
 		DBPoolInUse:         float64(dbInUse),
 		DBPoolSize:          state.dbPoolSize,
 		QueueRejects:        float64(state.queueRejects),
@@ -828,16 +832,6 @@ func freePort() (int, error) {
 	}
 	defer func() { _ = l.Close() }()
 	return l.Addr().(*net.TCPAddr).Port, nil
-}
-
-func openFDCount() int {
-	for _, dir := range []string{"/proc/self/fd", "/dev/fd"} {
-		entries, err := os.ReadDir(dir)
-		if err == nil && len(entries) > 0 {
-			return len(entries)
-		}
-	}
-	return 3
 }
 
 func uuidFromInt(n int) string {

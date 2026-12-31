@@ -79,8 +79,8 @@ func leavesFlush(ctx context.Context) bool {
 	return flush != 0
 }
 
-// eventProjectionTxContextKey marks the transaction that WithTenantEvent and
-// WithTenantEventProjection open, and nothing that runs inside it.
+// eventProjectionTxContextKey marks the transaction opened for an event.
+// It does not propagate to the work inside that transaction.
 type eventProjectionTxContextKey struct{}
 
 // leavesTxFlush reports whether the tenant transaction being opened with ctx projects
@@ -93,6 +93,24 @@ func leavesTxFlush(ctx context.Context) bool {
 // publishes one event outside any producer's transaction.
 func (s *Store) WithTenantEventProjection(ctx context.Context, tenantID string, fn func(pgx.Tx) error) error {
 	return s.WithTenantProjection(context.WithValue(ctx, eventProjectionTxContextKey{}, eventTxOfPublication), tenantID, fn)
+}
+
+// WithTenantEventReplay binds one event's owner in a normal tenant
+// transaction. Shared replay can take the commit lock, verify its grant
+// and install the marker together with BEGIN. Keep the RLS role and a
+// synchronous commit even when the caller is inside a delivery.
+func (s *Store) WithTenantEventReplay(ctx context.Context, tenantID string, mode KeyStateAdmissionMode, fn func(context.Context, pgx.Tx) error) error {
+	open := ctx
+	if mode == KeyStateShared {
+		open = context.WithValue(FlushHere(ctx), eventProjectionTxContextKey{}, eventTxOfReplay)
+	}
+	return s.WithTenant(open, tenantID, func(tx pgx.Tx) error {
+		owned, err := s.BindKeyStateOwnerTx(ctx, tx, tenantID, mode)
+		if err != nil {
+			return err
+		}
+		return fn(owned, tx)
+	})
 }
 
 // lossySettings names what is turned off in PostgreSQL although "a commit that waits"

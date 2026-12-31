@@ -127,6 +127,9 @@ func TestPerfLiveLoadHarnessCoversEveryHotPathAndPhase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !reflect.DeepEqual(report.HotPathSLOs, HotPaths()) {
+		t.Fatalf("live receipt dropped the code-owned thresholds: %+v", report.HotPathSLOs)
+	}
 	if report.Profile != "live" {
 		t.Fatalf("profile = %q, want live", report.Profile)
 	}
@@ -176,6 +179,25 @@ func TestPerfLiveLoadHarnessCoversEveryHotPathAndPhase(t *testing.T) {
 		if result.ResourceMetrics == nil || result.ResourceMetrics.Goroutines <= 0 || result.ResourceMetrics.CPUCount <= 0 {
 			t.Fatalf("%s/%s missing resource metrics: %+v", result.HotPath, result.Phase, result.ResourceMetrics)
 		}
+		observedLag := result.ProjectionLagEvents
+		if observedLag < 0 {
+			t.Fatalf("%s/%s reported a negative projection lag: %d", result.HotPath, result.Phase, observedLag)
+			return
+		}
+		budget := result.RuntimeBudget
+		calls := result.Samples + 1
+		if result.HotPath == "api.issuance" {
+			calls *= 2
+		}
+		if budget == nil || budget.TenantID != liveTenantID || budget.Run != report.GeneratedAt ||
+			budget.HotPath != result.HotPath || budget.Phase != result.Phase ||
+			!budget.End.After(budget.Start) || budget.Readings < 2 ||
+			budget.QueueCapacity <= 0 || budget.Submitted < int64(calls) ||
+			budget.Responses != calls || budget.Failed != 0 ||
+			result.QueueSaturation != float64(budget.MaxQueued)/float64(budget.QueueCapacity) ||
+			budget.Head < budget.Applied || uint64(observedLag) != budget.Head-budget.Applied {
+			t.Fatalf("%s/%s lacks a matching served runtime budget: %+v", result.HotPath, result.Phase, budget)
+		}
 		seen[result.HotPath+"/"+result.Phase] = true
 	}
 	for _, slo := range HotPaths() {
@@ -206,6 +228,7 @@ func requireIssuanceRoundTripBudget(t *testing.T, breakdown *IssuanceBreakdown) 
 	for _, phase := range breakdown.Phases {
 		m := phase.Median
 		trips := m.PGRoundTrips + m.PGCommits + m.IdempotencyStatements
+		t.Logf("%s: PG trips include untagged median %d and tail median %d, separate observation median %d", phase.Phase, m.UntaggedPGTrips, m.TailPGTrips, m.ObserverPGTrips)
 		t.Logf("%s: an issuance waited for PostgreSQL %d times (%d of them to commit alone), appended %d events and signed %d times",
 			phase.Phase, trips, m.PGCommits, m.JetStreamAppends, m.SignerRPCs)
 		if phase.Requests == 0 || trips == 0 || trips > issuanceRoundTripBudget {
@@ -225,11 +248,11 @@ func TestPerfLiveMutationHotPathsMeetSLOFromFreshStack(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), timeout)
 			defer cancel()
-			stack, err := startLiveEvalStack(ctx)
+			stack, pools, closeStack, err := startMeasuredStack(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer stack.Close()
+			defer closeStack()
 			ops, _, err := stack.servedHotPaths()
 			if err != nil {
 				t.Fatal(err)
@@ -241,7 +264,11 @@ func TestPerfLiveMutationHotPathsMeetSLOFromFreshStack(t *testing.T) {
 					break
 				}
 			}
-			result := measure(slo, ops[hotPath], 128, Observation{})
+			phase := LoadPhase{Name: "fresh", Samples: 128}
+			result, err := stack.measureLive(ctx, pools, time.Now().UTC().Format(time.RFC3339Nano), phase, slo, ops[hotPath], nil)
+			if err != nil {
+				t.Fatal(err)
+			}
 			t.Logf("fresh served %s: p50=%.2fms p95=%.2fms p99=%.2fms throughput=%.2f/s errors=%d",
 				hotPath, result.P50MS, result.P95MS, result.P99MS, result.ThroughputPerSecond, result.Errors)
 			if result.Errors != 0 {
@@ -365,7 +392,8 @@ func TestPerfLiveSignerBuildCommandIsLiteralArgv(t *testing.T) {
 
 func TestPerfLiveLoadGateFailsInjectedRuntimeBreaches(t *testing.T) {
 	report, err := RunLiveLoadWithObservations("live", 16, map[string]Observation{
-		"api.issuance": {QueueSaturation: 0.81},
+		"api.issuance":  {QueueSaturation: 0.81},
+		"api.inventory": {}, // no time, phase or tenant, even with numeric zeros
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -374,7 +402,11 @@ func TestPerfLiveLoadGateFailsInjectedRuntimeBreaches(t *testing.T) {
 		t.Fatalf("live report unexpectedly passed with injected queue breach: %+v", report.Summary)
 	}
 	found := false
+	denied := 0
 	for _, result := range report.Results {
+		if result.HotPath == "api.inventory" && !result.Met && containsFailure(result.Failures, "unscoped observations") {
+			denied++
+		}
 		if result.HotPath != "api.issuance" {
 			continue
 		}
@@ -385,6 +417,9 @@ func TestPerfLiveLoadGateFailsInjectedRuntimeBreaches(t *testing.T) {
 		if !containsFailure(result.Failures, "queue saturation") {
 			t.Fatalf("api.issuance/%s failures = %v, want queue saturation", result.Phase, result.Failures)
 		}
+	}
+	if denied != 2 {
+		t.Fatalf("unscoped zero injection must not qualify either phase, denied %d", denied)
 	}
 	if !found {
 		t.Fatal("missing api.issuance live result")

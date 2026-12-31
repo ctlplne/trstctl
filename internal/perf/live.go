@@ -27,6 +27,7 @@ import (
 	"trstctl.com/trstctl/internal/app"
 	"trstctl.com/trstctl/internal/auth"
 	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/bulkhead"
 	"trstctl.com/trstctl/internal/config"
 	trstcrypto "trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/kek"
@@ -76,6 +77,8 @@ type liveEvalStack struct {
 	stopLife context.CancelFunc
 	// breakdown records where each measured issuance's time goes (CI-L37).
 	breakdown *issuanceRecorder
+	// Only the serial live driver touches the active HTTP counters.
+	budget *RuntimeBudget
 }
 
 // liveAcceptanceSLO makes issuance throughput informational for v0.7 beta
@@ -85,6 +88,23 @@ func liveAcceptanceSLO(profile string, slo HotPathSLO) HotPathSLO {
 		slo.MinThroughputPerSecond = 0
 	}
 	return slo
+}
+
+func startMeasuredStack(ctx context.Context) (*liveEvalStack, *bulkhead.Set, func(), error) {
+	pools := bulkhead.Default()
+	stack, err := startLiveEvalStack(ctx, func(d *server.Deps) { d.Bulkhead = pools })
+	if err != nil {
+		pools.Close()
+		return nil, nil, nil, err
+	}
+	// Keep the durable checkpoint current, using the same consumer as a soak.
+	tailCtx, stopTail := context.WithCancel(context.Background())
+	tailDone := make(chan struct{})
+	go func() {
+		defer close(tailDone)
+		stack.srv.RunProjectionTail(context.WithValue(tailCtx, liveTailKey{}, true))
+	}()
+	return stack, pools, func() { stopTail(); <-tailDone; stack.Close() }, nil
 }
 
 func RunLiveLoad(profile string, samples int) (Report, error) {
@@ -107,11 +127,11 @@ func RunLiveLoadWithObservations(profile string, samples int, observations map[s
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	stack, err := startLiveEvalStack(ctx)
+	stack, pools, closeStack, err := startMeasuredStack(ctx)
 	if err != nil {
 		return Report{}, err
 	}
-	defer stack.Close()
+	defer closeStack()
 
 	ops, transports, err := stack.servedHotPaths()
 	if err != nil {
@@ -125,12 +145,13 @@ func RunLiveLoadWithObservations(profile string, samples int, observations map[s
 	report := Report{
 		SchemaVersion:       1,
 		Profile:             profile,
-		GeneratedAt:         time.Now().UTC().Format(time.RFC3339),
+		GeneratedAt:         time.Now().UTC().Format(time.RFC3339Nano),
 		MeasurementArtifact: LiveMeasurementArtifact,
 		CapacityTiers:       capacityTierIDs(),
 		ServedStack:         true,
 		StackProfile:        liveStackProfile,
 		LoadPhases:          phases,
+		HotPathSLOs:         HotPaths(),
 		ResourceMetrics:     captureResourceMetrics(0),
 		ComponentResources:  componentResources,
 		EventSpineBurst:     defaultEventSpineBurstEvidence(),
@@ -160,15 +181,17 @@ func RunLiveLoadWithObservations(profile string, samples int, observations map[s
 			acceptance := liveAcceptanceSLO(profile, slo)
 			logBefore := databaseLog.position(ctx)
 			hostBefore, hostReadable := readHostCounters(procRoot)
-			result := measure(acceptance, op, phase.Samples, observations[slo.HotPath])
-			result.Window.Host = hostPressureSince(procRoot, hostBefore, hostReadable)
-			result.Window.DatabaseLog = logBefore.to(databaseLog.position(ctx))
-			result.MinThroughputPerSecond = acceptance.MinThroughputPerSecond
+			result, budgetErr := stack.measureLive(ctx, pools, report.GeneratedAt, phase, acceptance, op, observations)
 			if sampler != nil {
 				waits[phase.Name] = sampler.finish()
 				stack.breakdown.stopPhase()
 			}
-			result.Phase = phase.Name
+			if budgetErr != nil {
+				return Report{}, fmt.Errorf("perf live %s/%s budget: %w", phase.Name, slo.HotPath, budgetErr)
+			}
+			result.Window.Host = hostPressureSince(procRoot, hostBefore, hostReadable)
+			result.Window.DatabaseLog = logBefore.to(databaseLog.position(ctx))
+			result.MinThroughputPerSecond = acceptance.MinThroughputPerSecond
 			result.TargetRatePerSecond = slo.MinThroughputPerSecond * phase.RateMultiplier
 			result.ServedStack = true
 			result.StackProfile = liveStackProfile
@@ -701,7 +724,16 @@ func (s *liveEvalStack) componentResourceMetrics(ctx context.Context, projection
 	if err != nil {
 		return nil, err
 	}
-	signerMetrics, err := captureProcessResourceMetrics(signerPID, projectionLagHint)
+	var signerMetrics *ResourceMetrics
+	if runtime.GOOS == "linux" {
+		fds, observeErr := signerProcessFDCount(ctx, signerPID, s.signer.Client().ProcessFDCount, s.signer.Pid)
+		if observeErr != nil {
+			return nil, fmt.Errorf("perf live: signer process metrics: %w", observeErr)
+		}
+		signerMetrics, err = captureProcessResourceMetricsWithFDObserver(signerPID, projectionLagHint, func(int) (int, error) { return fds, nil })
+	} else {
+		signerMetrics, err = captureProcessResourceMetrics(signerPID, projectionLagHint)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("perf live: signer process metrics: %w", err)
 	}
@@ -710,13 +742,20 @@ func (s *liveEvalStack) componentResourceMetrics(ctx context.Context, projection
 		return nil, fmt.Errorf("perf live: postgres process metrics: %w", err)
 	}
 	selfPID := os.Getpid()
+	selfMetrics, err := captureProcessResourceMetrics(selfPID, projectionLagHint)
+	if err != nil {
+		return nil, fmt.Errorf("perf live: control-plane process metrics: %w", err)
+	}
+	if s.signer.Pid() != signerPID {
+		return nil, fmt.Errorf("perf live: signer process replaced during resource observation")
+	}
 	return []ComponentResourceMetrics{
 		{
 			Component: "control_plane",
 			Kind:      "process",
 			PID:       selfPID,
 			Runtime:   "trstctl-control-plane",
-			Metrics:   captureSelfProcessResourceMetrics(projectionLagHint),
+			Metrics:   selfMetrics,
 		},
 		{
 			Component: "signer",
@@ -737,7 +776,7 @@ func (s *liveEvalStack) componentResourceMetrics(ctx context.Context, projection
 			Kind:      "process",
 			PID:       selfPID,
 			Runtime:   "embedded-jetstream-in-control-plane-process",
-			Metrics:   captureSelfProcessResourceMetrics(projectionLagHint),
+			Metrics:   selfMetrics,
 		},
 	}, nil
 }
@@ -774,6 +813,9 @@ func (s *liveEvalStack) doJSON(ctx context.Context, method, path, idempotencyKey
 	if err != nil {
 		return err
 	}
+	if s.budget != nil {
+		s.budget.countHTTP(resp.StatusCode)
+	}
 	return readLiveResponse(resp, method, path, want, out)
 }
 
@@ -785,6 +827,9 @@ func (s *liveEvalStack) doRaw(ctx context.Context, method, path, idempotencyKey 
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
 		return err
+	}
+	if s.budget != nil {
+		s.budget.countHTTP(resp.StatusCode)
 	}
 	return readLiveResponse(resp, method, path, want, nil)
 }
@@ -965,26 +1010,53 @@ func captureSelfProcessResourceMetrics(projectionLagHint int) *ResourceMetrics {
 	return m
 }
 
+func signerProcessFDCount(ctx context.Context, pid int, observe func(context.Context) (signing.ProcessFDObservation, error), currentPID func() int) (int, error) {
+	sample, err := observe(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if ctx.Err() != nil || pid <= 0 || sample.PID != pid || currentPID() != pid || sample.OpenFDs <= 0 {
+		return 0, fmt.Errorf("signer descriptor observation missing or process identity changed")
+	}
+	return sample.OpenFDs, nil
+}
+
 func captureProcessResourceMetrics(pid int, projectionLagHint int) (*ResourceMetrics, error) {
+	return captureProcessResourceMetricsWithFDObserver(pid, projectionLagHint, ProcessOpenFDCount)
+}
+
+func captureProcessResourceMetricsWithFDObserver(pid int, projectionLagHint int, observeFDs func(int) (int, error)) (*ResourceMetrics, error) {
 	if pid <= 0 {
 		return nil, fmt.Errorf("pid must be positive")
 	}
 	if pid == os.Getpid() {
-		return captureSelfProcessResourceMetrics(projectionLagHint), nil
+		metrics := captureSelfProcessResourceMetrics(projectionLagHint)
+		if metrics.OpenFDs <= 0 {
+			return nil, fmt.Errorf("file descriptor observation for pid %d unavailable", pid)
+		}
+		return metrics, nil
 	}
 	rss, virt, err := ProcessMemoryBytes(pid)
 	if err != nil {
 		return nil, err
 	}
-	if rss == 0 {
-		rss = 1
+	fds, err := observeFDs(pid)
+	if err != nil {
+		return nil, err
 	}
-	if virt < rss {
-		virt = rss
+	if fds <= 0 {
+		return nil, fmt.Errorf("file descriptor observation for pid %d is empty", pid)
+	}
+	return processResourceMetricsFromObservations(rss, virt, fds, projectionLagHint)
+}
+
+func processResourceMetricsFromObservations(rss, virt uint64, fds, projectionLagHint int) (*ResourceMetrics, error) {
+	if rss == 0 || virt < rss || fds <= 0 {
+		return nil, fmt.Errorf("process resource observation is empty or inconsistent")
 	}
 	return &ResourceMetrics{
 		CPUCount:          runtime.NumCPU(),
-		OpenFDs:           processOpenFDCount(pid),
+		OpenFDs:           fds,
 		HeapInuseBytes:    rss,
 		MemorySysBytes:    rss,
 		RSSBytes:          rss,
@@ -1037,38 +1109,8 @@ func ProcessMemoryBytes(pid int) (rss uint64, virt uint64, err error) {
 	return rssKB * 1024, virtKB * 1024, nil
 }
 
-func processOpenFDCount(pid int) int {
-	if pid <= 0 {
-		return 0
-	}
-	if entries, err := os.ReadDir(filepath.Join("/proc", strconv.Itoa(pid), "fd")); err == nil && len(entries) > 0 {
-		return len(entries)
-	}
-	if pid == os.Getpid() {
-		return openFDCount()
-	}
-	out, err := commandOutput("lsof", "-nP", "-p", strconv.Itoa(pid))
-	if err == nil {
-		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-		if len(lines) > 1 {
-			return len(lines) - 1
-		}
-	}
-	return 3
-}
-
 func commandOutput(name string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	return exec.CommandContext(ctx, name, args...).Output() // #nosec G204 -- perf harness building/running the repo's own signer with the go toolchain (CWE-78)
-}
-
-func openFDCount() int {
-	for _, dir := range []string{"/proc/self/fd", "/dev/fd"} {
-		entries, err := os.ReadDir(dir)
-		if err == nil && len(entries) > 0 {
-			return len(entries)
-		}
-	}
-	return 3
 }

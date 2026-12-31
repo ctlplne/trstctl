@@ -140,6 +140,9 @@ func (w *TailWorker) Run(ctx context.Context) error {
 			if retryExclusive {
 				mode = store.KeyStateExclusive
 			}
+			// Never carry an exclusive retry grant into a second delivery,
+			// even if another replica took the original key-state event.
+			batchCtx = events.WithSharedTailBatch(batchCtx, mode == store.KeyStateShared)
 			err := w.proj.store.WithRestoreActivity(batchCtx, store.RestoreControlTenantID, uuid.NewString(),
 				"worker", "projection-tail-batch", func(restored context.Context) error {
 					err := w.proj.store.WithGlobalKeyStateAdmission(restored, mode, read)

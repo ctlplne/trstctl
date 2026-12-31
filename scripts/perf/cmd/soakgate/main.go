@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"time"
@@ -126,6 +127,17 @@ func main() {
 func (sf seriesFile) checkServingCapture(windows, load int) error {
 	if sf.Source != perf.ServingSoakSource || len(sf.ControlledBacklog) == 0 {
 		return fmt.Errorf("capture lacks paired serving-stack and controlled-backlog measurements")
+	}
+	for _, source := range []struct {
+		name    string
+		samples []perf.SoakSample
+	}{{"serving", sf.Samples}, {"controlled", sf.ControlledBacklog}} {
+		for i, sample := range source.samples {
+			count := sample.OpenFDs
+			if count <= 0 || math.IsNaN(count) || math.IsInf(count, 0) || count != math.Trunc(count) {
+				return fmt.Errorf("%s window %d: file descriptor observation must be a positive whole count", source.name, i+1)
+			}
+		}
 	}
 	if windows == 0 && load == 0 {
 		return nil

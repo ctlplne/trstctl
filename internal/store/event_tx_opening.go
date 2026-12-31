@@ -27,6 +27,9 @@ const (
 	// eventTxOfPublication is WithTenantEventProjection's, whose caller already reads the
 	// history under a lock of its session.
 	eventTxOfPublication
+	// eventTxOfReplay uses the ordinary RLS role for a previously published
+	// event. It always keeps the tenant transaction's normal commit flush.
+	eventTxOfReplay
 )
 
 // eventTxOpening is what a transaction holds from its BEGIN on.

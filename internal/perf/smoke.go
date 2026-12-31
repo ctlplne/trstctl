@@ -25,6 +25,7 @@ import (
 )
 
 type Result struct {
+	RuntimeBudget          *RuntimeBudget   `json:"runtime_budget,omitempty"`
 	HotPath                string           `json:"hot_path"`
 	SLOID                  string           `json:"slo_id"`
 	Benchmark              string           `json:"benchmark"`
@@ -59,7 +60,7 @@ type Observation struct {
 type ResourceMetrics struct {
 	Goroutines        int    `json:"goroutines"`
 	CPUCount          int    `json:"cpu_count"`
-	OpenFDs           int    `json:"open_fds"`
+	OpenFDs           int    `json:"open_fds"` // Zero is a missing or empty observation; required captures reject it.
 	HeapAllocBytes    uint64 `json:"heap_alloc_bytes"`
 	HeapInuseBytes    uint64 `json:"heap_inuse_bytes"`
 	StackInuseBytes   uint64 `json:"stack_inuse_bytes"`
@@ -100,6 +101,7 @@ type EventSpineBurstEvidence struct {
 }
 
 type Report struct {
+	HotPathSLOs         []HotPathSLO               `json:"hot_path_slos,omitempty"`
 	SchemaVersion       int                        `json:"schema_version"`
 	Profile             string                     `json:"profile"`
 	GeneratedAt         string                     `json:"generated_at"`
@@ -183,6 +185,9 @@ func LoadSmokeObservations(path string) (map[string]Observation, error) {
 	if err := json.Unmarshal(data, &observations); err != nil {
 		return nil, fmt.Errorf("decode perf observations: %w", err)
 	}
+	if len(observations) == 0 {
+		return nil, fmt.Errorf("perf: empty observations file")
+	}
 	if err := validateObservations(observations); err != nil {
 		return nil, err
 	}
@@ -263,6 +268,11 @@ func measure(slo HotPathSLO, op operation, samples int, observation Observation)
 	if slo.MinThroughputPerSecond > 0 && result.ThroughputPerSecond < slo.MinThroughputPerSecond {
 		result.Failures = append(result.Failures, fmt.Sprintf("throughput %.2f/s below %.2f/s", result.ThroughputPerSecond, slo.MinThroughputPerSecond))
 	}
+	result.checkBudgets(slo)
+	return result
+}
+
+func (result *Result) checkBudgets(slo HotPathSLO) {
 	if result.ErrorBudgetPercent > slo.ErrorBudgetPercent {
 		result.Failures = append(result.Failures, fmt.Sprintf("error budget %.2f%% exceeds %.2f%%", result.ErrorBudgetPercent, slo.ErrorBudgetPercent))
 	}
@@ -273,7 +283,6 @@ func measure(slo HotPathSLO, op operation, samples int, observation Observation)
 		result.Failures = append(result.Failures, fmt.Sprintf("projection lag %d events exceeds %d", result.ProjectionLagEvents, slo.MaxProjectionLagEvents))
 	}
 	result.Met = len(result.Failures) == 0
-	return result
 }
 
 func maxOfSorted(sorted []float64) float64 {

@@ -36,6 +36,9 @@ const (
 	kindIdempotency
 	kindJetStreamAppend
 	kindSignerRPC
+	kindObserverPG
+	kindObserverAcquire
+	kindTailPG
 	numBreakdownKinds
 )
 
@@ -70,7 +73,16 @@ func (m issuanceMarks) path(ordinal int, total time.Duration) SoakIssuancePath {
 // IssuanceRequest reports the wall time and observations that can include
 // concurrent work. Only SoakPath partitions wall time into consecutive stages.
 type IssuanceRequest struct {
-	SoakPath SoakIssuancePath `json:"soak_path,omitzero"`
+	// TailPGTrips and UntaggedPGTrips split each request's product SQL
+	// including commits and idempotency statements. Untagged includes
+	// foreground work and any background cleanup without its original
+	// context. ObserverPGTrips counts only the additional sampling SQL.
+	UntaggedPGTrips   int              `json:"untagged_pg_round_trips,omitempty"`
+	TailPGTrips       int              `json:"tail_pg_round_trips,omitempty"`
+	ObserverPGTrips   int              `json:"observer_pg_round_trips,omitempty"`
+	ObserverPGMS      float64          `json:"observer_pg_ms,omitempty"`
+	ObserverAcquireMS float64          `json:"observer_pool_acquire_ms,omitempty"`
+	SoakPath          SoakIssuancePath `json:"soak_path,omitzero"`
 
 	TotalMS           float64 `json:"total_ms"`
 	PoolAcquireMS     float64 `json:"pool_acquire_ms"`
@@ -123,7 +135,7 @@ type IssuanceBreakdown struct {
 const breakdownMethod = "Timestamps only, recorded while one issuance runs at a time: pgx's tracer times pool acquires, " +
 	"statements and batches (a batch is one round trip; a statement or batch that touches the idempotency table counts as " +
 	"idempotency; a lone COMMIT as commit), the event log times each append, and the signer client times each RPC. " +
-	"http_json_ms is the rest of the request's wall time. Statements other goroutines send during a request are counted in it. " +
+	"http_json_ms is the rest of the request's wall time. Concurrent statements including the projection tail count in the product total. Only the budget sampler is reported separately. " +
 	"The first request of each phase warms the path and is left out, as the gate leaves it out."
 
 // issuanceRecorder gathers one request's timings at a time.
@@ -275,6 +287,10 @@ func (r *issuanceRecorder) begin() {
 }
 
 func (r *issuanceRecorder) add(kind breakdownKind, d time.Duration) {
+	r.addTrace(kind, d, false)
+}
+
+func (r *issuanceRecorder) addTrace(kind breakdownKind, d time.Duration, tail bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if !r.inReq {
@@ -282,6 +298,9 @@ func (r *issuanceRecorder) add(kind breakdownKind, d time.Duration) {
 	}
 	r.d[kind] += d
 	r.n[kind]++
+	if tail {
+		r.n[kindTailPG]++
+	}
 }
 
 func ms(d time.Duration) float64 { return float64(d.Nanoseconds()) / 1e6 }
@@ -299,6 +318,7 @@ func (r *issuanceRecorder) end(total time.Duration, marks issuanceMarks) {
 	}
 	r.requests++
 	req := IssuanceRequest{
+		TailPGTrips: r.n[kindTailPG], ObserverPGTrips: r.n[kindObserverPG], ObserverPGMS: ms(r.d[kindObserverPG]), ObserverAcquireMS: ms(r.d[kindObserverAcquire]),
 		TotalMS: ms(total), PoolAcquireMS: ms(r.d[kindPoolAcquire]), PGRoundTripsMS: ms(r.d[kindPGRoundTrip]),
 		PGCommitMS: ms(r.d[kindPGCommit]), IdempotencyMS: ms(r.d[kindIdempotency]),
 		JetStreamAppendMS: ms(r.d[kindJetStreamAppend]), SignerRPCMS: ms(r.d[kindSignerRPC]),
@@ -306,8 +326,10 @@ func (r *issuanceRecorder) end(total time.Duration, marks issuanceMarks) {
 		IdempotencyStatements: r.n[kindIdempotency], JetStreamAppends: r.n[kindJetStreamAppend], SignerRPCs: r.n[kindSignerRPC],
 	}
 	var accounted time.Duration
-	for _, d := range r.d {
-		accounted += d
+	for kind, d := range r.d {
+		if kind != int(kindObserverPG) && kind != int(kindObserverAcquire) {
+			accounted += d
+		}
 	}
 	if rest := total - accounted; rest > 0 {
 		req.HTTPJSONMS = ms(rest)
@@ -320,6 +342,8 @@ func (r *issuanceRecorder) end(total time.Duration, marks issuanceMarks) {
 		}
 		return
 	}
+	// Split before taking medians. Medians need not add up.
+	req.UntaggedPGTrips = req.PGRoundTrips + req.PGCommits + req.IdempotencyStatements - req.TailPGTrips
 	r.byPhase[r.phase] = append(r.byPhase[r.phase], req)
 }
 
@@ -371,6 +395,11 @@ func medianRequest(reqs []IssuanceRequest) IssuanceRequest {
 		return medianInt(values)
 	}
 	return IssuanceRequest{
+		UntaggedPGTrips:       count(func(r IssuanceRequest) int { return r.UntaggedPGTrips }),
+		TailPGTrips:           count(func(r IssuanceRequest) int { return r.TailPGTrips }),
+		ObserverPGTrips:       count(func(r IssuanceRequest) int { return r.ObserverPGTrips }),
+		ObserverPGMS:          pick(func(r IssuanceRequest) float64 { return r.ObserverPGMS }),
+		ObserverAcquireMS:     pick(func(r IssuanceRequest) float64 { return r.ObserverAcquireMS }),
 		TotalMS:               pick(func(r IssuanceRequest) float64 { return r.TotalMS }),
 		PoolAcquireMS:         pick(func(r IssuanceRequest) float64 { return r.PoolAcquireMS }),
 		PGRoundTripsMS:        pick(func(r IssuanceRequest) float64 { return r.PGRoundTripsMS }),
@@ -413,6 +442,25 @@ type (
 	acquireTraceKey struct{}
 )
 
+// The original request totals include all concurrent product SQL. Keep
+// the real tail in those totals. Only the extra measurement probes are
+// separate, like the pg_stat_activity sampler on its own connection.
+type liveObserverKey struct{}
+type liveTailKey struct{}
+
+func (t *breakdownTracer) addSQL(ctx context.Context, kind breakdownKind, d time.Duration) {
+	if ctx.Value(liveObserverKey{}) == true {
+		if kind == kindPoolAcquire {
+			kind = kindObserverAcquire
+		} else {
+			kind = kindObserverPG
+		}
+		t.rec.add(kind, d)
+		return
+	}
+	t.rec.addTrace(kind, d, kind != kindPoolAcquire && ctx.Value(liveTailKey{}) == true)
+}
+
 func classifySQL(sql string) breakdownKind {
 	s := strings.ToLower(strings.TrimSpace(sql))
 	switch {
@@ -431,7 +479,7 @@ func (t *breakdownTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data
 func (t *breakdownTracer) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryEndData) {
 	if s, ok := ctx.Value(queryTraceKey{}).(tracedStart); ok {
 		d := time.Since(s.at)
-		t.rec.add(s.kind, d)
+		t.addSQL(ctx, s.kind, d)
 		t.rec.addStatement(s.sql, d)
 	}
 }
@@ -471,7 +519,7 @@ func (t *breakdownTracer) TraceBatchQuery(context.Context, *pgx.Conn, pgx.TraceB
 func (t *breakdownTracer) TraceBatchEnd(ctx context.Context, _ *pgx.Conn, _ pgx.TraceBatchEndData) {
 	if s, ok := ctx.Value(batchTraceKey{}).(tracedStart); ok {
 		d := time.Since(s.at)
-		t.rec.add(s.kind, d)
+		t.addSQL(ctx, s.kind, d)
 		t.rec.addStatement(s.sql, d)
 	}
 }
@@ -482,7 +530,7 @@ func (t *breakdownTracer) TraceAcquireStart(ctx context.Context, _ *pgxpool.Pool
 
 func (t *breakdownTracer) TraceAcquireEnd(ctx context.Context, _ *pgxpool.Pool, _ pgxpool.TraceAcquireEndData) {
 	if at, ok := ctx.Value(acquireTraceKey{}).(time.Time); ok {
-		t.rec.add(kindPoolAcquire, time.Since(at))
+		t.addSQL(ctx, kindPoolAcquire, time.Since(at))
 	}
 }
 

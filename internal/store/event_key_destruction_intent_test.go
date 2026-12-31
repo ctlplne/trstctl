@@ -78,6 +78,17 @@ func TestEventKeyDestructionIntentCommitsWithEraseAndSurvivesRetry(t *testing.T)
 	if got := countTenantRows(t, s, tenantB); got != neighborRows {
 		t.Fatal("neighbor tenant changed")
 	}
+	// Only this tenant's events strictly before the offboard can be skipped.
+	for _, check := range []struct {
+		tenant   string
+		sequence uint64
+		skip     bool
+	}{{tenantA, 8, true}, {tenantA, 9, false}, {tenantB, 8, false}} {
+		skip, err := s.PendingEventKeyDestructionAfter(ctx, check.tenant, check.sequence)
+		if err != nil || skip != check.skip {
+			t.Fatalf("replay tenant %s at %d: skip=%v err=%v, want skip=%v", check.tenant, check.sequence, skip, err, check.skip)
+		}
+	}
 	changed := request
 	changed.NotBefore = changed.NotBefore.Add(time.Second)
 	if err := withKeyStateOwnerTenantTx(ctx, s, tenantA, func(owned context.Context, tx pgx.Tx) error {

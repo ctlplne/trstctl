@@ -538,7 +538,11 @@ message SignManagedKeyResponse {
   bool replayed = 2;
 }
 
-message HealthRequest {}
+message HealthRequest {
+  // Opts into one bounded, signer-local descriptor count. Ordinary liveness
+  // requests leave this false and do not inspect the descriptor directory.
+  bool include_process_fds = 1;
+}
 
 message HealthResponse {
   enum Status {
@@ -552,6 +556,9 @@ message HealthResponse {
   // credential comes from a workload identity, whether the signer's token
   // exchange has succeeded since it started (A169-L2). Sorted by provider.
   repeated ManagedKeyProviderReadiness managed_key_providers = 2;
+  // Absent on older signers, unsupported hosts, or an unavailable observation.
+  // Its absence never changes liveness or provider readiness.
+  ProcessFDObservation process_fds = 3;
 }
 
 // ManagedKeyProviderReadiness is one provider's workload identity readiness.
@@ -1024,4 +1031,11 @@ message GetTenantSignReceiptRequest {
 message GetTenantSignReceiptResponse {
   // receipt is the encoded internal/crypto.TenantSignReceipt.
   bytes receipt = 1;
+}
+
+// ProcessFDObservation contains only the reporting process identity and count.
+// It never includes descriptor numbers, paths, link targets, or file contents.
+message ProcessFDObservation {
+  int64 pid = 1;
+  uint64 open_fds = 2;
 }

@@ -36,6 +36,8 @@ type Server struct {
 
 	mu   sync.Mutex
 	keys map[string]*heldKey
+	// At most one opted-in descriptor scan runs per server. It never holds mu.
+	processFDMu sync.Mutex
 	// revocations holds the administrative key revocations of a signer without
 	// a key store; a persistent signer keeps them beside the sealed keys.
 	revocations      map[string]KeyRevocation
@@ -656,7 +658,7 @@ func (s *Server) forgetKey(handle string) *heldKey {
 }
 
 // Health reports whether the server is serving or draining.
-func (s *Server) Health(_ context.Context, _ *signerpb.HealthRequest) (*signerpb.HealthResponse, error) {
+func (s *Server) Health(ctx context.Context, req *signerpb.HealthRequest) (*signerpb.HealthResponse, error) {
 	s.mu.Lock()
 	serving := s.serving
 	s.mu.Unlock()
@@ -664,7 +666,11 @@ func (s *Server) Health(_ context.Context, _ *signerpb.HealthRequest) (*signerpb
 	if !serving {
 		st = signerpb.HealthResponse_STATUS_DRAINING
 	}
-	return &signerpb.HealthResponse{Status: st, ManagedKeyProviders: s.readiness.snapshot()}, nil
+	resp := &signerpb.HealthResponse{Status: st, ManagedKeyProviders: s.readiness.snapshot()}
+	if req.GetIncludeProcessFds() {
+		resp.ProcessFds = s.processFDObservation(ctx)
+	}
+	return resp, nil
 }
 
 // Shutdown marks the server draining and zeroizes every key it holds.

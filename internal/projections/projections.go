@@ -6438,15 +6438,11 @@ func (p *Projector) applyCore(ctx context.Context, e events.Event) error {
 		}
 	}
 	// Domain entity events apply under the tenant's RLS context.
-	return p.store.WithTenant(ctx, storageTenant, func(tx pgx.Tx) error {
-		mode := store.KeyStateShared
-		if isKeyStateMutationEventType(e.Type) {
-			mode = store.KeyStateExclusive
-		}
-		owned, err := p.store.BindKeyStateOwnerTx(ctx, tx, storageTenant, mode)
-		if err != nil {
-			return err
-		}
+	mode := store.KeyStateShared
+	if isKeyStateMutationEventType(e.Type) {
+		mode = store.KeyStateExclusive
+	}
+	return p.store.WithTenantEventReplay(ctx, storageTenant, mode, func(owned context.Context, tx pgx.Tx) error {
 		return p.ApplyTx(owned, tx, e)
 	})
 }

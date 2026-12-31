@@ -225,6 +225,17 @@ implementation detail of gRPC; the signer exposes no general HTTP server.
 The full wire contract is the committed `signer.proto` stub; the salient points
 follow.
 
+Health can optionally report the signer's own process ID and open descriptor
+count. Ordinary liveness requests leave this disabled and do not scan. The Linux
+collector reads only numeric names from fixed `/proc/self/fd`, in batches of 128,
+and excludes its own directory descriptor. It never follows descriptor links or
+reads their targets. One nonblocking sampling permit and a one-second deadline
+(clipped by a shorter caller deadline) bound this observation without limiting
+workload descriptors. Unsupported, failed, canceled, or contended observations
+omit the optional field while preserving liveness and provider readiness. Metric
+clients refuse missing, zero, out-of-range, or mismatched-process observations;
+older signers remain usable for ordinary Health but cannot supply this metric.
+
 ### 5.2 Peer authentication
 
 - **UDS:** the socket is created in a `0700` directory owned by the signer user,
