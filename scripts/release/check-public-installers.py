@@ -114,6 +114,39 @@ def await_setup_file(process, evaluation, deadline):
     raise RuntimeError("standalone server exited before first-administrator setup")
 
 
+def startup_diagnostic(output, process):
+    # Runtime output may contain a setup URL or private deployment details.
+    # Inspect only a bounded private tail and return fixed labels and numbers.
+    fd = output.fileno()
+    body = os.pread(fd, 65536, max(0, os.fstat(fd).st_size - 65536))
+    stage = "no startup milestone observed"
+    for marker, label in (
+        (b"Downloading ", "installer download started"),
+        (b"Verifying the signed build record", "release verification started"),
+        (b"Installed ", "release installed"),
+        (b"Starting trstctl in ", "application startup started"),
+        (b"bundled PostgreSQL ready", "PostgreSQL ready"),
+    ):
+        if marker in body:
+            stage = label
+    code = process.poll()
+    state = "process still running" if code is None else f"process exit {int(code)}"
+    details = [state, "last milestone: " + stage]
+    status = re.search(rb"download https://repo[.]maven[.]apache[.]org/maven2/[^\s]*: HTTP (404|429|500|502|503|504)\b", body)
+    if status:
+        details.append("PostgreSQL download HTTP " + status[1].decode("ascii"))
+    for marker, label in (
+        (b"trstctl install: Could not download ", "installer asset download failed"),
+        (b"trstctl install: SHA-256 mismatch for ", "installer checksum failed"),
+        (b"address already in use", "listener address already in use"),
+        (b"acquire bundled PostgreSQL:", "PostgreSQL archive acquisition failed"),
+        (b"start bundled postgres on port ", "PostgreSQL process startup failed"),
+    ):
+        if marker in body:
+            details.append(label)
+    return " (" + "; ".join(details) + ")"
+
+
 @contextmanager
 def standalone(command, env, home, tag, commit, *, staged=False):
     root = home / ".local/share/trstctl"
@@ -122,7 +155,8 @@ def standalone(command, env, home, tag, commit, *, staged=False):
     service = evaluation / "data/tls/internal-server.crt"
     # In CI the standalone files have already been extracted from this checkout's archive.
     cwd = evaluation if staged else home
-    with subprocess.Popen(command, env=env, cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
+    with tempfile.TemporaryFile() as startup_output, subprocess.Popen(
+            command, env=env, cwd=cwd, stdout=startup_output, stderr=subprocess.STDOUT) as process:
         try:
             deadline = time.monotonic() + 300
             while process.poll() is None and time.monotonic() < deadline:
@@ -135,7 +169,8 @@ def standalone(command, env, home, tag, commit, *, staged=False):
                         break
                 time.sleep(startup_timeout(deadline, 1))
             else:
-                raise RuntimeError("public standalone installation did not reach trusted HTTPS")
+                raise RuntimeError("public standalone installation did not reach trusted HTTPS"
+                                   + startup_diagnostic(startup_output, process))
             version = run([binary, "--version"], env, evaluation, timeout=startup_timeout(deadline, 90))
             if not version.startswith(f"trstctl {tag} (commit {commit},".encode()):
                 raise ValueError("installed binary does not identify the tagged commit")

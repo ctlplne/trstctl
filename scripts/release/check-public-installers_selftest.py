@@ -127,6 +127,45 @@ def trial(work, defect, *, standalone_cli=False):
         assert calls[-1] == "compose"
 
 
+# A stopped installer must identify its safe stage/exit class. Raw runtime
+# output can contain setup links, passwords and terminal controls; none may leak.
+private_detail = b"https://localhost:8443/setup#code=private-startup-fixture password=private-value\x1b[31m"
+process = MagicMock()
+process.__enter__.return_value = process
+process.poll.return_value = 1
+process.returncode = 1
+with tempfile.TemporaryDirectory() as directory:
+    work = Path(directory)
+    def exited(args, **kwargs):
+        assert kwargs["stderr"] == subprocess.STDOUT
+        assert kwargs["stdout"] != subprocess.DEVNULL
+        kwargs["stdout"].write(b"Downloading v1.2.3 for linux_amd64\nVerifying the signed build record\n" + private_detail)
+        kwargs["stdout"].flush()
+        return process
+    with patch("subprocess.Popen", side_effect=exited):
+        try:
+            with checks["standalone"](["server"], {}, work, tag, commit):
+                raise AssertionError("a stopped installer passed")
+        except RuntimeError as error:
+            text = str(error)
+            assert "process exit 1" in text and "release verification started" in text
+            for value in ("private-startup-fixture", "private-value", "https://", "\x1b"):
+                assert value not in text
+    process.terminate.assert_not_called()
+
+with tempfile.TemporaryFile() as output:
+    # Only a known numeric upstream status is retained from an error URL.
+    output.write(b"Starting trstctl in /private/home\nacquire bundled PostgreSQL: download https://repo.maven.apache.org/maven2/pinned.jar?private=unknown: HTTP 429\n" + private_detail)
+    output.flush()
+    message = checks["startup_diagnostic"](output, process)
+    assert "PostgreSQL download HTTP 429" in message and "PostgreSQL archive acquisition failed" in message
+    assert "unknown" not in message and "private-startup-fixture" not in message and "/private/home" not in message
+    # A large private prefix cannot make diagnostic memory unbounded.
+    output.write(b"x" * 70000 + b"\nInstalled v1.2.3\n")
+    output.flush()
+    assert "release installed" in checks["startup_diagnostic"](output, process)
+
+
 # A successful HTTPS response can precede the first-run worker's atomic
 # publication. Use the staged path and the same original startup deadline.
 def first_run(work, outcome):
