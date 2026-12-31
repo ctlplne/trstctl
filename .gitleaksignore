@@ -381,3 +381,8 @@ a56bd26affc5cdbd44808aabd2f6cfdb138d6b58:docs/examples/agent-delegation-vector.j
 # commit/path/rule/line fingerprints are classified; all new matches still fail.
 5aacbb8882cdf14d0d89b978e3b927360aaacf85:internal/api/managedkey_failure_test.go:generic-api-key:80
 5aacbb8882cdf14d0d89b978e3b927360aaacf85:internal/api/managedkey_failure_test.go:generic-api-key:81
+
+# ServiceNow rotation test: a fixed credential accepted only by the owned
+# loopback stand-in, never a vendor or customer account. Only this introducing
+# commit/path/rule/line is classified; every new match remains subject to scanning.
+a0e6af456dd781a2b46ec59f4fa33e7c409df405:internal/cmdbsync/fidelity23_scene_test.go:generic-api-key:179
