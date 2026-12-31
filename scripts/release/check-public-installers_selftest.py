@@ -42,6 +42,9 @@ def trial(work, defect, *, standalone_cli=False):
                 dst = app / "evaluation/data" / file
                 dst.parent.mkdir(parents=True)
                 dst.write_bytes(certificate)
+            publication = app / "evaluation/data/setup/first-admin-link.txt"
+            publication.parent.mkdir()
+            publication.touch(mode=0o600)
             return process
         stack = app / "compose"
         stack.mkdir(parents=True)
@@ -122,6 +125,82 @@ def trial(work, defect, *, standalone_cli=False):
         assert calls == ["start"]
     if defect in ("key", "revision-compose"):
         assert calls[-1] == "compose"
+
+
+# A successful HTTPS response can precede the first-run worker's atomic
+# publication. Use the staged path and the same original startup deadline.
+def first_run(work, outcome):
+    evaluation = work / ".local/share/trstctl/evaluation"
+    publication = evaluation / "data/setup/first-admin-link.txt"
+    publication.parent.mkdir(parents=True)
+    for name in ("tls/internal-server.crt", "ca/issuing-ca.crt"):
+        path = evaluation / "data" / name
+        path.parent.mkdir(parents=True)
+        path.write_bytes(certificate)
+    process = MagicMock()
+    process.__enter__.return_value = process
+    process.poll.return_value = None
+    process.returncode = 0
+    calls = []
+    now = 0
+
+    def execute(args, *, cwd, **kwargs):
+        nonlocal now
+        if args[0] == "curl":
+            assert "--cacert" in args and cwd == work
+            calls.append("health")
+            now = 299.5
+            body = b'{"status":"ok"}'
+        elif args[-1] == "--version":
+            assert cwd == evaluation
+            calls.append("version")
+            body = f"trstctl {tag} (commit {commit}, built today)".encode()
+            if outcome == "claimed":
+                (publication.parent / "claimed").touch(mode=0o600)
+            if outcome == "symlink":
+                publication.symlink_to(evaluation / "absent")
+            if outcome == "unsafe":
+                publication.touch()
+                publication.chmod(0o644)
+        else:
+            assert cwd == evaluation and args[-1] == "setup-link"
+            assert publication.exists(), "called setup-link before first-run delivery"
+            assert 0 < kwargs["timeout"] <= 300 - now
+            calls.append("setup")
+            if outcome == "rejected":
+                return subprocess.CompletedProcess(args, 1, stdout=b"", stderr=link)
+            body = link + b"\n"
+        return subprocess.CompletedProcess(args, 0, stdout=body, stderr=b"")
+
+    def tick(delay):
+        nonlocal now
+        assert calls == ["health", "version"] and 0 < delay <= 300 - now
+        now += delay
+        if outcome in ("ready", "rejected"):
+            publication.touch(mode=0o600)
+        elif outcome == "exited":
+            process.poll.return_value = 1
+        else:
+            assert outcome == "timeout"
+
+    with patch("subprocess.Popen", return_value=process), patch("subprocess.run", side_effect=execute), \
+            patch("time.monotonic", side_effect=lambda: now), patch("time.sleep", side_effect=tick):
+        try:
+            with checks["standalone"](["server"], {}, work, tag, commit, staged=True) as materials:
+                assert outcome == "ready" and materials == (link, certificate, certificate)
+        except RuntimeError as error:
+            assert outcome != "ready" and link.decode() not in str(error)
+        else:
+            assert outcome == "ready"
+    assert calls == ["health", "version"] + (["setup"] if outcome in ("ready", "rejected") else [])
+    assert process.terminate.call_count == int(outcome != "exited")
+    if outcome == "timeout":
+        assert now == 300
+
+
+for outcome in ("ready", "timeout", "exited", "claimed", "unsafe", "symlink", "rejected"):
+    with tempfile.TemporaryDirectory() as directory:
+        first_run(Path(directory), outcome)
 
 
 for defect in (None, "installer", "revision-evaluation", "revision-compose", "link", "key", "skip-start",

@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import tarfile
 import tempfile
@@ -88,6 +89,31 @@ def first_certificate(env, home, link, trust, issuer, modules, *, schedule_mode=
         raise RuntimeError("missing or conflicting report scheduling evidence from the browser")
 
 
+def startup_timeout(deadline, limit):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise RuntimeError("standalone startup deadline exceeded")
+    return min(limit, remaining)
+
+
+def await_setup_file(process, evaluation, deadline):
+    # HTTPS proves liveness. The first-run worker separately publishes the
+    # default link by atomic rename. Leave all link reading to setup-link.
+    path = evaluation / "data/setup/first-admin-link.txt"
+    while process.poll() is None:
+        if (path.parent / "claimed").exists():
+            raise RuntimeError("fresh installation is already claimed")
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            time.sleep(startup_timeout(deadline, 0.2))
+            continue
+        if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600 or info.st_uid != os.geteuid():
+            raise RuntimeError("expected a private first-administrator link file")
+        return
+    raise RuntimeError("standalone server exited before first-administrator setup")
+
+
 @contextmanager
 def standalone(command, env, home, tag, commit, *, staged=False):
     root = home / ".local/share/trstctl"
@@ -104,16 +130,17 @@ def standalone(command, env, home, tag, commit, *, staged=False):
                     health = subprocess.run([
                         "curl", "-qfsS", "--ipv4", "--max-time", "2", "--cacert", service,
                         "https://localhost:8443/healthz",
-                    ], env=env, cwd=home, capture_output=True)
+                    ], env=env, cwd=home, capture_output=True, timeout=startup_timeout(deadline, 90))
                     if health.returncode == 0 and json.loads(health.stdout).get("status") == "ok":
                         break
-                time.sleep(1)
+                time.sleep(startup_timeout(deadline, 1))
             else:
                 raise RuntimeError("public standalone installation did not reach trusted HTTPS")
-            version = run([binary, "--version"], env, evaluation)
+            version = run([binary, "--version"], env, evaluation, timeout=startup_timeout(deadline, 90))
             if not version.startswith(f"trstctl {tag} (commit {commit},".encode()):
                 raise ValueError("installed binary does not identify the tagged commit")
-            setup = run([binary, "setup-link"], env, evaluation)
+            await_setup_file(process, evaluation, deadline)
+            setup = run([binary, "setup-link"], env, evaluation, timeout=startup_timeout(deadline, 90))
             yield setup.splitlines()[0], service.read_bytes(), (evaluation / "data/ca/issuing-ca.crt").read_bytes()
         finally:
             if process.poll() is None:
