@@ -410,6 +410,7 @@ export function EndpointBindingWorkflow({
     const request = { ...bindingPlan(values, issuer, confirmed), preview_fingerprint: resumed?.fingerprint ?? preview.request_fingerprint };
     try {
       const binding = await api.createEndpointBinding(request, requestKey);
+      setActionError(null);
       forgetPendingBinding(scope, requestKey);
       setApprovalPending(false);
       setCompleted(binding);

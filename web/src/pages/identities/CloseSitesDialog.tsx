@@ -30,6 +30,8 @@ export function CloseSitesDialog({ sites, onClose, onChanged }: { sites: SiteToC
   const [done, setDone] = useState<IdentityCloseResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [approval, setApproval] = useState<RevocationApproval | null>(null);
+  const [approvalChanged, setApprovalChanged] = useState(false);
+  const lastApprovalId = useRef<string | null>(null);
   const [busy, setBusy] = useState(false);
   const confirmRef = useRef<HTMLButtonElement>(null);
 
@@ -53,10 +55,15 @@ export function CloseSitesDialog({ sites, onClose, onChanged }: { sites: SiteToC
       const result = await api.closeIdentities({ identity_ids: ids }, command.keyFor(signature));
       command.renew();
       setApproval(null);
+      setApprovalChanged(false);
+      lastApprovalId.current = null;
       setDone(result);
       onChanged();
     } catch (err) {
       const waiting = revocationApproval(err);
+      const changedReview = waiting && lastApprovalId.current !== null && lastApprovalId.current !== waiting.requestId;
+      if (waiting) lastApprovalId.current = waiting.requestId;
+      setApprovalChanged((changed) => Boolean(waiting && !waiting.closed && (changed || changedReview)));
       setApproval(waiting);
       setError(waiting ? null : apiProblemMessage(err, t("closeSites.failed")));
     } finally {
@@ -112,13 +119,23 @@ export function CloseSitesDialog({ sites, onClose, onChanged }: { sites: SiteToC
         </Button>
       )}
       {!done && (
-        <RevocationApprovalWait
-          approval={approval}
-          onAskAgain={() => {
-            command.renew();
-            setApproval(null);
-          }}
-        />
+        <>
+          {approvalChanged && (
+            <p role="status" className="mt-3 text-status-warning">
+              {t("closeSites.approval.changed")}
+            </p>
+          )}
+          <RevocationApprovalWait
+            command="closeSites"
+            approval={approval}
+            onAskAgain={() => {
+              command.renew();
+              setApproval(null);
+              setApprovalChanged(false);
+              lastApprovalId.current = null;
+            }}
+          />
+        </>
       )}
       <div className="mt-4 flex flex-wrap gap-2">
         {!done && (

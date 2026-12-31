@@ -883,10 +883,7 @@ describe("dedicated approvals inbox", () => {
     expect(within(history).getByText(/9ad5d227-ce22-56e3-9296-baf4d0f591e6/)).toBeInTheDocument();
     expect(within(history).getByText("2/2")).toBeInTheDocument();
     expect(within(history).getByText("Consumed")).toBeInTheDocument();
-    expect(within(history).getByRole("link", { name: "Audit trail" })).toHaveAttribute(
-      "href",
-      "/audit?q=9ad5d227-ce22-56e3-9296-baf4d0f591e6+sha256%3A8ec59a9c",
-    );
+    expect(within(history).getByRole("link", { name: "Audit trail" })).toHaveAttribute("href", "/audit?q=9ad5d227-ce22-56e3-9296-baf4d0f591e6");
     expect(apiMock.approvalRequestHistory).toHaveBeenCalledWith({ cursor: "", limit: 100 });
     expect(within(history).getByRole("button", { name: "Load older decisions" })).toBeEnabled();
   });
@@ -994,7 +991,7 @@ describe("dedicated approvals inbox", () => {
     // S-C18: the quorum renders structured have/need plus what is still
     // outstanding, so the raw "1/2" string is now split across elements.
     expect(within(dialog).getByText("1/2")).toBeInTheDocument();
-    expect(within(dialog).getByRole("link", { name: /audit trail/i })).toHaveAttribute("href", "/audit?q=approval-request-1+sha256%3A8ec59a9c");
+    expect(within(dialog).getByRole("link", { name: /audit trail/i })).toHaveAttribute("href", "/audit?q=approval-request-1");
 
     await user.click(within(dialog).getByRole("button", { name: "Approve request" }));
 
@@ -1023,7 +1020,7 @@ describe("dedicated approvals inbox", () => {
     expect(screen.getByText(/current credential stays unchanged until execution/i)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Review request" }));
     const dialog = screen.getByRole("dialog", { name: "Review request" });
-    expect(within(dialog).getByRole("link", { name: /audit trail/i })).toHaveAttribute("href", "/audit?q=rotation-request-1+sha256%3Arotate");
+    expect(within(dialog).getByRole("link", { name: /audit trail/i })).toHaveAttribute("href", "/audit?q=rotation-request-1");
 
     await user.click(within(dialog).getByRole("button", { name: "Approve request" }));
 

@@ -687,10 +687,10 @@ describe("discovery control-plane surface", () => {
     expect(await screen.findByText("321")).toBeInTheDocument();
   });
 
-  it("counts the loaded rows when the server gives no totals", async () => {
+  it.each(["omitted", "rejected"])("counts the loaded rows when the totals are %s", async (mode) => {
     const seeded = await apiMock.discoveryFindings();
     apiMock.discoveryFindings.mockReset().mockImplementation(async (options?: { totals?: boolean }) => {
-      if (options?.totals) throw new Error("older server");
+      if (options?.totals && mode === "rejected") throw new Error("older server");
       return { items: seeded.items, next_cursor: "next" };
     });
     renderDiscovery();

@@ -479,6 +479,54 @@ rows select a logical profile name but cannot add a root, executable, or argumen
 }
 ```
 
+For an Apache instance with a configuration file other than the program's default,
+use a host-owned adapter. The Apache connector requests `apachectl
+configtest`, then `apachectl graceful`. A local action's fixed `args` come before
+those words, so adding `["-f", "/srv/payments/httpd.conf"]` produces `apachectl -f
+/srv/payments/httpd.conf configtest`, which is not the one-word command form.
+
+The [Apache 2.4 manual](https://httpd.apache.org/docs/2.4/programs/apachectl.html)
+describes forwarding extra arguments after `configtest`, but installed scripts can
+differ: the Homebrew 2.4.68 script's `configtest` branch ignores them. Reordering
+those words can therefore check the default file instead of your instance. Pin the
+actual resolved `httpd` executable and the same configuration file for both actions:
+
+```sh
+#!/bin/sh
+set -eu
+[ "$#" -eq 1 ] || exit 64
+case "$1" in
+  configtest) exec /usr/sbin/httpd -f /srv/payments/httpd.conf -t ;;
+  graceful) exec /usr/sbin/httpd -f /srv/payments/httpd.conf -k graceful ;;
+  *) exit 64 ;;
+esac
+```
+
+Save this example as `/usr/local/libexec/trstctl-payments-apache`. Replace the two
+`httpd` paths with the real executable for your installation and both configuration
+paths with the file that your running instance uses. That file must work with the
+direct `httpd` invocation; give any required fixed environment through the action's
+`env`. Keep the adapter and configuration writable only by the host administrator.
+The adapter must be a regular executable file, not a symbolic link.
+
+```json
+{
+  "allowed_roots": ["/srv/payments/tls"],
+  "actions": [{
+    "logical_name": "apachectl",
+    "command": "/usr/local/libexec/trstctl-payments-apache",
+    "pass_args": true,
+    "timeout_seconds": 15
+  }]
+}
+```
+
+Run the adapter's `configtest` against the existing configuration before restarting
+the agent with this profile. An unknown command or extra argument must be refused.
+Run the destination preview, then use the normal delivery path. Keep the failed
+receipt and independently check the served certificate after recovery; a successful
+syntax check alone does not prove that Apache loaded the replacement.
+
 For Caddy, the agent requests `reload --force`. With a plain reload, Caddy
 can accept the same Caddyfile and keep the previous certificate in memory.
 Pin the configuration file on the host. For example, use this action with

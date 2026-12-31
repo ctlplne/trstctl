@@ -255,14 +255,68 @@ func TestCodeSigningRequestDoesNotDispatchSignerOrUnrelatedRows(t *testing.T) {
 		t.Fatalf("enqueue unrelated row: %v", err)
 	}
 
-	requestCtx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	// Observe the durable command before canceling. A short wall deadline can
+	// end during admission under -race and never reach the worker boundary this
+	// test needs to prove.
+	requestCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	_, err = h.srv.codeSign.SignCode(requestCtx, h.tenant, "codesign-no-inline-dispatch", api.CodeSigningRequest{
-		Principal: "release-bot", KeyID: "release-key", ArtifactType: "blob",
-		Digest: crypto.SHA256Sum([]byte("queued only")),
-	})
-	if err == nil || (!strings.Contains(err.Error(), "pending") && !errors.Is(err, context.DeadlineExceeded)) {
-		t.Fatalf("request without worker error = %v, want pending/deadline", err)
+	requestDone := make(chan error, 1)
+	go func() {
+		_, requestErr := h.srv.codeSign.SignCode(requestCtx, h.tenant, "codesign-no-inline-dispatch", api.CodeSigningRequest{
+			Principal: "release-bot", KeyID: "release-key", ArtifactType: "blob",
+			Digest: crypto.SHA256Sum([]byte("queued only")),
+		})
+		requestDone <- requestErr
+	}()
+	projectionCtx, stopProjectionWait := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stopProjectionWait()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	var command store.CodeSigningOperation
+	for {
+		var found bool
+		command, found, err = h.store.CodeSigningOperationByIdempotency(projectionCtx, h.tenant, "codesign-no-inline-dispatch")
+		if err != nil {
+			t.Fatalf("queued command lookup: %v", err)
+		}
+		if found {
+			break
+		}
+		select {
+		case requestErr := <-requestDone:
+			t.Fatalf("request returned before its command was projected: %v", requestErr)
+		case <-projectionCtx.Done():
+			t.Fatalf("request did not publish its queued command: %v", projectionCtx.Err())
+		case <-ticker.C:
+		}
+	}
+	if command.Status != "queued" || command.CommandOutboxID <= 0 {
+		t.Fatalf("command before worker dispatch status=%q outbox_id=%d, want queued with an outbox row", command.Status, command.CommandOutboxID)
+	}
+	// Keep the original 150 millisecond no-inline observation after durable
+	// admission, instead of spending it on variable database startup/work.
+	observation := time.NewTimer(150 * time.Millisecond)
+	defer observation.Stop()
+	select {
+	case requestErr := <-requestDone:
+		t.Fatalf("queued request returned without a worker: %v", requestErr)
+	case <-observation.C:
+	}
+	commandRow, err := h.srv.outbox.Get(projectionCtx, h.tenant, command.CommandOutboxID)
+	if err != nil {
+		t.Fatalf("load queued command outbox row: %v", err)
+	}
+	if commandRow.Status != "pending" || commandRow.Attempts != 0 {
+		t.Fatalf("request dispatched its own command: status=%q attempts=%d", commandRow.Status, commandRow.Attempts)
+	}
+	cancel()
+	select {
+	case requestErr := <-requestDone:
+		if !errors.Is(requestErr, context.Canceled) {
+			t.Fatalf("queued request after cancellation error = %v, want canceled", requestErr)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("queued request did not stop after cancellation")
 	}
 	if got := signer.calls.Load(); got != 0 {
 		t.Fatalf("request goroutine invoked signer %d times; only outbox worker may sign", got)

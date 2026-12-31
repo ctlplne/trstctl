@@ -62,8 +62,8 @@ export function requesterMatchesPrincipal(row: ApprovalQueueRow, user: Me | null
 }
 
 export function approvalAuditHref(row: ApprovalQueueRow): string {
-  const q = new URLSearchParams({
-    q: `${row.id} ${row.intent_digest}`,
-  });
+  // Audit q matches a contiguous substring; the ID and digest are separate
+  // event fields. The request ID finds both the request and its decisions.
+  const q = new URLSearchParams({ q: row.id });
   return `/audit?${q.toString()}`;
 }

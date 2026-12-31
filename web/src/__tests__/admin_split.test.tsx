@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { axe } from "vitest-axe";
@@ -184,7 +184,7 @@ describe("C-A1 /admin split + permanent /platform redirects", () => {
   });
 
   it("answers plan and license first, guides safe installation, and defers expert evidence", async () => {
-    apiMock.editions.mockResolvedValue({
+    const editionInfo = {
       tier: "enterprise",
       state: "active",
       customer: "Acme Robotics",
@@ -205,7 +205,12 @@ describe("C-A1 /admin split + permanent /platform redirects", () => {
         non_production_slots_remaining: 2,
       },
       fips: { module_active: false, required: false, self_test_passed: true },
+    };
+    let finishLicenseRead!: (value: typeof editionInfo) => void;
+    const licenseRead = new Promise<typeof editionInfo>((resolve) => {
+      finishLicenseRead = resolve;
     });
+    apiMock.editions.mockReturnValue(licenseRead);
     apiMock.activeActiveIssuance.mockResolvedValue({
       served: true,
       evidence_scope: "reference_architecture",
@@ -222,7 +227,14 @@ describe("C-A1 /admin split + permanent /platform redirects", () => {
 
     expect(await screen.findByRole("heading", { level: 1, name: "Plan and license" })).toBeInTheDocument();
     expect(screen.getByText("Which features are enabled and when the signed license expires.")).toBeInTheDocument();
+    await waitFor(() => expect(apiMock.editions).toHaveBeenCalled());
     expect(screen.getByRole("button", { name: "Add license" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Enterprise plan is active" })).not.toBeInTheDocument();
+    // Control both observed phases instead of racing the fulfilled license read.
+    await act(async () => {
+      finishLicenseRead(editionInfo);
+      await licenseRead;
+    });
     expect(await screen.findByRole("heading", { name: "Enterprise plan is active" })).toBeInTheDocument();
     // With a license in place there is nothing to add; the same guide replaces it.
     expect(screen.queryByRole("button", { name: "Add license" })).not.toBeInTheDocument();

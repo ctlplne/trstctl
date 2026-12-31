@@ -12,6 +12,115 @@ export type PaidMessageKey = keyof typeof import("@paid-console").paidMessageSou
 export type MessageValues = Record<string, number | string>;
 
 export const messages = {
+  "cmdbSync.form.ownerChoice": { defaultMessage: "Add an existing owner to the scope", description: "Choose a known owner without retyping its ID." },
+  "cmdbSync.form.ownerChoose": { defaultMessage: "Choose an owner", description: "Choose a known owner without retyping its ID." },
+  "cmdbSync.form.edit": { defaultMessage: "Edit settings", description: "Configure or edit a ServiceNow reconciliation destination." },
+  "cmdbSync.form.save": { defaultMessage: "Save settings", description: "Configure or edit a ServiceNow reconciliation destination." },
+  "cmdbSync.form.cancel": { defaultMessage: "Cancel editing", description: "Configure or edit a ServiceNow reconciliation destination." },
+  "cmdbSync.form.connection": { defaultMessage: "Connect to the instance", description: "Configure or edit a ServiceNow reconciliation destination." },
+  "cmdbSync.form.connectionWhy": {
+    defaultMessage: "Choose the address, authentication and trust for this destination. Saving keeps it off.",
+    description: "Configure or edit a ServiceNow reconciliation destination.",
+  },
+  "cmdbSync.form.records": { defaultMessage: "Choose certificate records", description: "Configure or edit a ServiceNow reconciliation destination." },
+  "cmdbSync.form.recordsWhy": {
+    defaultMessage: "Choose the table, certificate scope and columns that this destination may change.",
+    description: "Configure or edit a ServiceNow reconciliation destination.",
+  },
+  "cmdbSync.form.review": { defaultMessage: "Review the settings", description: "Configure or edit a ServiceNow reconciliation destination." },
+  "cmdbSync.form.auth": { defaultMessage: "Authentication method", description: "Configure or edit a ServiceNow reconciliation destination." },
+  "cmdbSync.form.basic": { defaultMessage: "User and password", description: "Configure or edit a ServiceNow reconciliation destination." },
+  "cmdbSync.form.apiKey": { defaultMessage: "API key", description: "Configure or edit a ServiceNow reconciliation destination." },
+  "cmdbSync.form.bearer": { defaultMessage: "Bearer token", description: "Configure or edit a ServiceNow reconciliation destination." },
+  "cmdbSync.form.api": { defaultMessage: "Write API", description: "Configure or edit a ServiceNow reconciliation destination." },
+  "cmdbSync.form.instanceAPI": { defaultMessage: "CMDB Instance API", description: "Configure or edit a ServiceNow reconciliation destination." },
+  "cmdbSync.form.tableAPI": { defaultMessage: "Table API", description: "Configure or edit a ServiceNow reconciliation destination." },
+  "cmdbSync.form.class": { defaultMessage: "Certificate table or class", description: "Configure or edit a ServiceNow reconciliation destination." },
+  "cmdbSync.form.relation": {
+    defaultMessage: "Replacement relationship type (optional)",
+    description: "Configure or edit a ServiceNow reconciliation destination.",
+  },
+  "cmdbSync.form.relationHelp": {
+    defaultMessage: "Use its 32-character sys_id only with new records and the CMDB Instance API. Leave empty to create no links.",
+    description: "Configure or edit a ServiceNow reconciliation destination.",
+  },
+  "cmdbSync.form.issuer": {
+    defaultMessage: "Only certificates whose issuer contains (optional)",
+    description: "Configure or edit a ServiceNow reconciliation destination.",
+  },
+  "cmdbSync.form.owners": {
+    defaultMessage: "Only these owner IDs, separated by commas (optional)",
+    description: "Configure or edit a ServiceNow reconciliation destination.",
+  },
+  "cmdbSync.form.imported": { defaultMessage: "Include imported certificates", description: "Configure or edit a ServiceNow reconciliation destination." },
+  "cmdbSync.form.customHelp": {
+    defaultMessage: "Used with the default mapping. A custom mapping below owns the whole list instead.",
+    description: "Configure or edit a ServiceNow reconciliation destination.",
+  },
+  "cmdbSync.form.mapping": {
+    defaultMessage: "Custom field mapping, JSON (optional)",
+    description: "Configure or edit a ServiceNow reconciliation destination.",
+  },
+  "cmdbSync.form.mappingHelp": {
+    defaultMessage:
+      "Give the complete list of column, value and ownership. Ownership is trstctl, customer or nobody. Omitted columns are not written. Leave empty for the default mapping and protected columns.",
+    description: "Configure or edit a ServiceNow reconciliation destination.",
+  },
+  "cmdbSync.form.minutes": { defaultMessage: "Minutes between checks (5–1440)", description: "Configure or edit a ServiceNow reconciliation destination." },
+  "cmdbSync.form.rate": {
+    defaultMessage: "Maximum records written per minute (1–600)",
+    description: "Configure or edit a ServiceNow reconciliation destination.",
+  },
+  "cmdbSync.form.exact": { defaultMessage: "Review scope, fields and limits", description: "Configure or edit a ServiceNow reconciliation destination." },
+  "cmdbSync.form.noWrite": {
+    defaultMessage: "Saving these settings writes nothing to ServiceNow. Preview them and get a different person’s approval before switching on writes.",
+    description: "Configure or edit a ServiceNow reconciliation destination.",
+  },
+  "cmdbSync.form.credentialHelp": {
+    defaultMessage:
+      "Enter the password or token issued for this sign-in. Password spaces and Unicode are kept exactly. API keys and bearer tokens must use the format accepted by the destination.",
+    description: "Explain exact credential text handling without promising vendor authentication compatibility.",
+  },
+  "cmdbSync.form.credentialEdit": {
+    defaultMessage:
+      "Leave empty to keep the stored credential. A changed address, authentication, user, CA or private network needs it again. New text is kept exactly; use the password or token issued for this sign-in.",
+    description: "Configure or edit a ServiceNow reconciliation destination.",
+  },
+  "cmdbSync.form.minutesError": {
+    defaultMessage: "Use a whole number from 5 to 1440.",
+    description: "Configure or edit a ServiceNow reconciliation destination.",
+  },
+  "cmdbSync.form.rateError": { defaultMessage: "Use a whole number from 1 to 600.", description: "Configure or edit a ServiceNow reconciliation destination." },
+  "cmdbSync.form.urlError": {
+    defaultMessage: "Use an HTTPS instance address without a path, query, fragment or embedded sign-in.",
+    description: "Configure or edit a ServiceNow reconciliation destination.",
+  },
+  "cmdbSync.form.userError": {
+    defaultMessage: "Basic authentication needs an integration user without a colon.",
+    description: "Configure or edit a ServiceNow reconciliation destination.",
+  },
+  "cmdbSync.form.credentialRequired": {
+    defaultMessage: "Give the credential for this destination and sign-in before continuing.",
+    description: "Configure or edit a ServiceNow reconciliation destination.",
+  },
+  "cmdbSync.form.credentialError": {
+    defaultMessage: "Use valid Unicode text without control characters or unpaired surrogates.",
+    description: "Configure or edit a ServiceNow reconciliation destination.",
+  },
+  "cmdbSync.form.classError": {
+    defaultMessage: "Use a CMDB class with the CMDB Instance API, or choose the Table API.",
+    description: "Configure or edit a ServiceNow reconciliation destination.",
+  },
+  "cmdbSync.form.relationError": {
+    defaultMessage: "Use a 32-character lowercase sys_id with link mode and the CMDB Instance API.",
+    description: "Configure or edit a ServiceNow reconciliation destination.",
+  },
+  "cmdbSync.form.ownerError": { defaultMessage: "Each owner ID must be a UUID.", description: "Configure or edit a ServiceNow reconciliation destination." },
+  "cmdbSync.form.mappingError": {
+    defaultMessage: "Use unique valid columns, at least one trstctl field and supported values. Leave correlation_id and sys_ columns to the system.",
+    description: "Configure or edit a ServiceNow reconciliation destination.",
+  },
+
   "rehearsalCopy.text": {
     defaultMessage:
       "This is a rehearsal copy. It shows the data of a backup. It sends nothing and refuses changes. Pages that would ask an outside system say that they cannot.",
@@ -30072,9 +30181,9 @@ export const messages = {
   "cmdbSync.reason": { defaultMessage: "Why you switch this on", description: "One ServiceNow record page." },
   "cmdbSync.enable": { defaultMessage: "Switch on", description: "One ServiceNow record page." },
   "cmdbSync.enabled": { defaultMessage: "Switched on. Check the records to see which changes reached ServiceNow.", description: "One ServiceNow record page." },
-  "cmdbSync.newCredential": { defaultMessage: "New password for {name}", description: "One ServiceNow record page." },
-  "cmdbSync.saveCredential": { defaultMessage: "Save password", description: "One ServiceNow record page." },
-  "cmdbSync.credentialSaved": { defaultMessage: "Password saved.", description: "One ServiceNow record page." },
+  "cmdbSync.newCredential": { defaultMessage: "New credential for {name}", description: "One ServiceNow record page." },
+  "cmdbSync.saveCredential": { defaultMessage: "Save credential", description: "One ServiceNow record page." },
+  "cmdbSync.credentialSaved": { defaultMessage: "Credential saved.", description: "One ServiceNow record page." },
   "cmdbSync.show": { defaultMessage: "Show", description: "One ServiceNow record page." },
   "cmdbSync.status.all": { defaultMessage: "All", description: "One ServiceNow record page." },
   "cmdbSync.status.synced": { defaultMessage: "Up to date", description: "One ServiceNow record page." },
@@ -30109,7 +30218,7 @@ export const messages = {
   "cmdbSync.networks": { defaultMessage: "Private networks of the instance, as CIDR (optional)", description: "One ServiceNow record page." },
   "cmdbSync.authority": { defaultMessage: "Certificate authority of the instance, PEM (optional)", description: "One ServiceNow record page." },
   "cmdbSync.more.settings": {
-    defaultMessage: "Other settings, such as another table, the Table API or a relationship type, are set with the command line.",
+    defaultMessage: "These settings are also available with the command line.",
     description: "One ServiceNow record page.",
   },
   "cmdbSync.addDo": { defaultMessage: "Add", description: "One ServiceNow record page." },
@@ -55277,6 +55386,24 @@ export const messages = {
   "closeSites.approvalFirst": {
     defaultMessage: "One other person approves the revocation first. Nothing happens until they do.",
     description: "Close dialog when a second person must approve.",
+  },
+  "closeSites.approval.waiting": {
+    defaultMessage: "A second person must approve taking these sites out of service.",
+    description: "Closing sites while the current review is waiting for another person.",
+  },
+  "closeSites.approval.closed": {
+    defaultMessage: "This approval request ended without permission to close the sites. Choose Ask again, then submit the closing request for a new review.",
+    description: "Closing sites whose review was denied, expired or otherwise ended.",
+  },
+  "closeSites.approval.finishHelp": {
+    defaultMessage:
+      "After that request is approved, choose Finish closing. The server checks the current sites and certificates again and may require a new review.",
+    description: "Retry the closing command after review without promising that a previous review still covers current state.",
+  },
+  "closeSites.approval.changed": {
+    defaultMessage:
+      "A new review is needed before these sites can close. The server returned a different approval request, so the earlier review does not cover this attempt. This attempt has not closed the sites. Open the new request below for review.",
+    description: "A closing retry returned a different pending review; no cause is inferred from the changed request ID.",
   },
   "closeSites.stepsWill": { defaultMessage: "What happens", description: "Close dialog list heading before the request runs." },
   "closeSites.stepsDone": { defaultMessage: "What was done", description: "Close dialog list heading after the request ran." },

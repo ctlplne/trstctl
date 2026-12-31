@@ -73,7 +73,23 @@ trstctl-cli cmdb-sync create -f production.json
 Note the `id` in the answer. Delete the file afterwards: it holds the password. trstctl keeps the
 password encrypted and never shows it again. Nothing is written to ServiceNow yet.
 
-In the console, the same is under **ServiceNow sync**.
+In the console, open **ServiceNow sync**. Choose the address, authentication
+and trust first, then the certificate scope, table, field ownership and limits.
+Review the complete settings before saving the draft. Saving sends no writes to
+ServiceNow; preview and independent approval are still required.
+
+Credential text is kept exactly: passwords may contain spaces, quotes, backslashes
+and valid Unicode. Control characters and unpaired UTF-16 surrogates are rejected.
+Use the API key or bearer token issued by the destination, with its required
+format and access policy. Accepting text here does not prove the destination
+accepts that password or token; preview checks the connection before approval.
+
+To correct an existing destination, switch it off and choose **Edit settings**.
+Its current settings are filled in. Keep the stored credential by leaving the
+credential blank; give it again when changing the address, authentication, user,
+CA or private networks. Saving requires a fresh preview and approval before
+writing resumes. A custom JSON field mapping gives the whole list, including
+ownership, so omitted columns stay unwritten.
 
 These settings are optional:
 

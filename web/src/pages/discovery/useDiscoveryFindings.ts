@@ -59,7 +59,7 @@ export function useDiscoveryFindings(
     queryKey: ["discovery-finding-totals", ...scope, { runId, fingerprint, view: viewed }],
     enabled: findingId === null,
     queryFn: async () =>
-      (await api.discoveryFindings({ limit: 1, totals: true, ...viewed, ...(runId ? { runId } : {}), ...(fingerprint ? { fingerprint } : {}) })).totals,
+      (await api.discoveryFindings({ limit: 1, totals: true, ...viewed, ...(runId ? { runId } : {}), ...(fingerprint ? { fingerprint } : {}) })).totals ?? null,
     retry: false,
     staleTime: 0,
   });
@@ -67,7 +67,7 @@ export function useDiscoveryFindings(
   const rootsQuery = useQuery({
     queryKey: ["discovery-trust-store-roots", ...scope],
     enabled: findingId === null,
-    queryFn: async () => (await api.discoveryFindings({ limit: 1, totals: true, kind: trustStoreKind })).totals?.findings,
+    queryFn: async () => (await api.discoveryFindings({ limit: 1, totals: true, kind: trustStoreKind })).totals?.findings ?? null,
     retry: false,
     staleTime: 0,
   });
@@ -93,8 +93,8 @@ export function useDiscoveryFindings(
 
   return {
     findings,
-    totals: totalsQuery.isError ? undefined : totalsQuery.data,
-    trustStoreRoots: rootsQuery.isError ? undefined : rootsQuery.data,
+    totals: totalsQuery.isError ? undefined : (totalsQuery.data ?? undefined),
+    trustStoreRoots: rootsQuery.isError ? undefined : (rootsQuery.data ?? undefined),
     sort,
     setSort,
     loading: findingId !== "" && result.isPending,

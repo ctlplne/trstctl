@@ -75,10 +75,12 @@ export interface CmdbSyncItem {
 const one = (id: string) => `${base}/${encodeURIComponent(id)}`;
 
 export const cmdbSyncApi = {
+  ownerChoices: (cursor = "") =>
+    req<{ items: { id: string; name: string }[]; next_cursor?: string }>(`/api/v1/owners?limit=100&cursor=${encodeURIComponent(cursor)}`),
   list: () => req<{ items: CmdbSyncInstance[] }>(base),
   get: (id: string) => req<CmdbSyncInstance>(one(id)),
   create: (body: CmdbSyncSettings & { credential: string }) => mutate<CmdbSyncInstance>("POST", base, body),
-  update: (id: string, body: CmdbSyncSettings) => mutate<CmdbSyncInstance>("PUT", one(id), body),
+  update: (id: string, body: CmdbSyncSettings & { credential?: string }) => mutate<CmdbSyncInstance>("PUT", one(id), body),
   credential: (id: string, credential: string) => mutate<CmdbSyncInstance>("PUT", `${one(id)}/credential`, { credential }),
   remove: (id: string) => mutate<CmdbSyncInstance>("DELETE", one(id)),
   preview: (id: string) => mutate<CmdbSyncPreview>("POST", `${one(id)}/preview`),

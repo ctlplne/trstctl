@@ -5,11 +5,12 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { RbacProvider } from "@/components/rbac";
 import { MemoryRouter } from "react-router-dom";
-import { CmdbSync } from "../pages/CmdbSync";
-import { cmdbSyncApi } from "../lib/cmdbSyncApi";
+import { CmdbSync } from "@/pages/CmdbSync";
+import { cmdbSyncApi } from "@/lib/cmdbSyncApi";
 
-vi.mock("../lib/cmdbSyncApi", () => ({
+vi.mock("@/lib/cmdbSyncApi", () => ({
   cmdbSyncApi: {
+    ownerChoices: vi.fn(),
     list: vi.fn(),
     create: vi.fn(),
     update: vi.fn(),
@@ -49,7 +50,10 @@ const instance = {
 };
 
 describe("the ServiceNow sync page", () => {
-  beforeEach(() => vi.resetAllMocks());
+  beforeEach(() => {
+    vi.resetAllMocks();
+    api.ownerChoices.mockResolvedValue({ items: [] });
+  });
 
   it("creates the draft with protected columns in the first and only save", async () => {
     api.list.mockResolvedValue({ items: [] });
@@ -61,8 +65,10 @@ describe("the ServiceNow sync page", () => {
     await user.type(screen.getByLabelText("Instance address"), "https://example.service-now.com");
     await user.type(screen.getByLabelText("Integration user"), "sync");
     await user.type(screen.getByLabelText("Password of the integration user"), "fixture");
-    await user.type(screen.getByLabelText(/Columns that are yours/), "state, name state u_team");
-    await user.click(screen.getByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.type(await screen.findByLabelText(/Columns that are yours/), "state, name state u_team");
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(await screen.findByRole("button", { name: "Add" }));
     expect(api.create).toHaveBeenCalledOnce();
     expect(api.update).not.toHaveBeenCalled();
     const fields = api.create.mock.calls[0][0].fields ?? [];

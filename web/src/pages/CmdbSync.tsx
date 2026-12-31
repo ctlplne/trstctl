@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 /* eslint-disable jsx-a11y/no-noninteractive-tabindex -- The named table overflow regions need keyboard focus for horizontal scrolling. */
 
+import { CMDBInstanceForm, invalidCredentialText } from "@/pages/cmdb/CMDBInstanceForm";
+import { AppQueryProvider, useHasAppQueryProvider, useApiQuery, useQueryClient } from "@/lib/query";
 import { Can } from "@/components/rbac";
 import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
 import { ErrorState, LoadingState } from "@/components/StatePrimitives";
@@ -12,7 +14,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { formatDateTime } from "@/i18n/format";
-import { cmdbSyncApi, type CmdbSyncInstance, type CmdbSyncItem, type CmdbSyncPreview, type CmdbSyncSettings } from "../lib/cmdbSyncApi";
+import { cmdbSyncApi, type CmdbSyncInstance, type CmdbSyncItem, type CmdbSyncPreview } from "../lib/cmdbSyncApi";
 
 function message(err: unknown): string {
   const text = err instanceof Error ? err.message : String(err);
@@ -69,6 +71,16 @@ function Field({ label, children }: { label: string; children: (id: string) => R
 }
 
 export function CmdbSync() {
+  return useHasAppQueryProvider() ? (
+    <CmdbSyncPage />
+  ) : (
+    <AppQueryProvider>
+      <CmdbSyncPage />
+    </AppQueryProvider>
+  );
+}
+
+function CmdbSyncPage() {
   const { t } = useTranslation();
   return (
     <>
@@ -82,23 +94,20 @@ export function CmdbSync() {
 
 function Instances() {
   const { t } = useTranslation();
-  const [instances, setInstances] = useState<CmdbSyncInstance[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const reload = useCallback(() => {
-    cmdbSyncApi
-      .list()
-      .then(async (page) => {
-        // The waiting count is read for one instance at a time.
-        const full = await Promise.all(page.items.map((i) => (i.state === "enabled" ? cmdbSyncApi.get(i.id) : Promise.resolve(i))));
-        setInstances(full);
-        setError(null);
-      })
-      .catch((err: unknown) => {
-        setInstances(null);
-        setError(message(err));
-      });
-  }, []);
-  useEffect(reload, [reload]);
+  const queryClient = useQueryClient();
+  const reading = useApiQuery(["cmdb-sync-instances"], async () => {
+    const page = await cmdbSyncApi.list();
+    return Promise.all(page.items.map((i) => (i.state === "enabled" ? cmdbSyncApi.get(i.id) : Promise.resolve(i))));
+  });
+  const instances = reading.data;
+  const error = reading.error ? message(reading.error) : null;
+  const reload = (saved?: CmdbSyncInstance) => {
+    if (saved)
+      queryClient.setQueryData<CmdbSyncInstance[]>(["cmdb-sync-instances"], (prior) =>
+        prior?.some((item) => item.id === saved.id) ? prior.map((item) => (item.id === saved.id ? saved : item)) : [...(prior ?? []), saved],
+      );
+    void queryClient.invalidateQueries({ queryKey: ["cmdb-sync-instances"] });
+  };
   return (
     <div className="grid gap-6">
       <Outcome error={error} />
@@ -109,7 +118,7 @@ function Instances() {
       ))}
       {instances ? (
         <div>
-          <Button size="sm" variant="outline" onClick={reload}>
+          <Button size="sm" variant="outline" onClick={() => reload()}>
             {t("cmdbSync.reload")}
           </Button>
         </div>
@@ -119,14 +128,17 @@ function Instances() {
   );
 }
 
-function Instance({ instance, onChange }: { instance: CmdbSyncInstance; onChange: () => void }) {
+function Instance({ instance, onChange }: { instance: CmdbSyncInstance; onChange: (saved?: CmdbSyncInstance) => void }) {
   const { locale, timeZone, t } = useTranslation();
   const act = useAct();
   const [preview, setPreview] = useState<CmdbSyncPreview | null>(null);
   const [reason, setReason] = useState("");
   const [password, setPassword] = useState("");
+  const [credentialEntryError, setCredentialEntryError] = useState(false);
+  const credentialErrorID = useId();
   const [records, setRecords] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [editing, setEditing] = useState(false);
   const s = instance.settings;
   const at = (value?: string) => (value ? formatDateTime(value, { locale, timeZone }) : t("cmdbSync.never"));
   const change = (work: () => Promise<string | void>) =>
@@ -136,6 +148,12 @@ function Instance({ instance, onChange }: { instance: CmdbSyncInstance; onChange
       return done;
     });
   const enabled = instance.state === "enabled";
+  const rejectCredentialInsertion = (text: string, event: { preventDefault(): void }) => {
+    if (invalidCredentialText(text)) {
+      event.preventDefault();
+      setCredentialEntryError(true);
+    }
+  };
   return (
     <section className="grid gap-3 rounded-md border p-4" aria-label={s.name}>
       <h2 className="text-body font-semibold">{s.name}</h2>
@@ -194,6 +212,9 @@ function Instance({ instance, onChange }: { instance: CmdbSyncInstance; onChange
             </>
           ) : (
             <>
+              <Button type="button" size="sm" variant="outline" onClick={() => setEditing(!editing)}>
+                {t("cmdbSync.form.edit")}
+              </Button>
               <Can permission="certs:read">
                 <Button
                   size="sm"
@@ -227,6 +248,20 @@ function Instance({ instance, onChange }: { instance: CmdbSyncInstance; onChange
         </Can>
       </div>
       <Outcome error={act.error} done={act.done} />
+      <Can permission="connectors:write">
+        {editing && !enabled ? (
+          <CMDBInstanceForm
+            instance={instance}
+            onCancel={() => setEditing(false)}
+            onSaved={(saved) => {
+              setEditing(false);
+              setPreview(null);
+              setReason("");
+              onChange(saved);
+            }}
+          />
+        ) : null}
+      </Can>
       <Can permission="connectors:write">
         <Can permission="certs:read">
           {preview && !enabled ? (
@@ -280,6 +315,10 @@ function Instance({ instance, onChange }: { instance: CmdbSyncInstance; onChange
           className="flex flex-wrap items-end gap-2"
           onSubmit={(event) => {
             event.preventDefault();
+            if (credentialEntryError || invalidCredentialText(password)) {
+              setCredentialEntryError(true);
+              return;
+            }
             void change(async () => {
               await cmdbSyncApi.credential(instance.id, password);
               setPreview(null);
@@ -290,8 +329,29 @@ function Instance({ instance, onChange }: { instance: CmdbSyncInstance; onChange
           }}
         >
           <Field label={t("cmdbSync.newCredential", { name: s.name })}>
-            {(id) => <Input id={id} type="password" autoComplete="off" required value={password} onChange={(e) => setPassword(e.target.value)} />}
+            {(id) => (
+              <Input
+                id={id}
+                type="password"
+                autoComplete="off"
+                required
+                value={password}
+                aria-invalid={credentialEntryError || undefined}
+                aria-describedby={credentialEntryError ? credentialErrorID : undefined}
+                onPaste={(event) => rejectCredentialInsertion(event.clipboardData.getData("text"), event)}
+                onDrop={(event) => rejectCredentialInsertion(event.dataTransfer.getData("text"), event)}
+                onChange={(event) => {
+                  setPassword(event.target.value);
+                  setCredentialEntryError(invalidCredentialText(event.target.value));
+                }}
+              />
+            )}
           </Field>
+          {credentialEntryError ? (
+            <p id={credentialErrorID} role="alert">
+              {t("cmdbSync.form.credentialError")}
+            </p>
+          ) : null}
           <Button type="submit" size="sm" variant="outline">
             {t("cmdbSync.saveCredential")}
           </Button>
@@ -433,110 +493,23 @@ function Needs({ instance, item, onDone }: { instance: string; item: CmdbSyncIte
   );
 }
 
-// Match cmdbsync.DefaultFields when sending an explicit mapping. Keeping
-// exclusions in the create request prevents a partial save from widening it.
-const certificateColumns = [
-  "name",
-  "fingerprint",
-  "fingerprint_algorithm",
-  "serial_number",
-  "subject_common_name",
-  "subject_distinguished_name",
-  "issuer_distinguished_name",
-  "valid_from",
-  "valid_to",
-  "signature_algorithm",
-  "key_size",
-  "state",
-  "discovery_source",
-];
-
-function draftFields(columns: string[]): CmdbSyncSettings["fields"] {
-  if (!columns.length) return undefined;
-  const customer = new Set(columns);
-  return Array.from(new Set([...certificateColumns, ...customer]), (column) =>
-    customer.has(column) ? { column, ownership: "customer" as const } : { column, value: column, ownership: "trstctl" as const },
-  );
-}
-
-function Add({ onDone }: { onDone: () => void }) {
+function Add({ onDone }: { onDone: (saved?: CmdbSyncInstance) => void }) {
   const { t } = useTranslation();
-  const act = useAct();
-  const empty = {
-    name: "",
-    url: "",
-    user: "",
-    password: "",
-    source: "trstctl",
-    mode: "update",
-    suffixes: "",
-    custom: "",
-    networks: "",
-    authority: "",
-  };
-  const [form, setForm] = useState(empty);
-  const set = (name: keyof typeof empty) => (event: { target: { value: string } }) => setForm({ ...form, [name]: event.target.value });
-  const words = (text: string) => text.split(/[\s,]+/).filter(Boolean);
-  const submit = () =>
-    act.run(async () => {
-      const settings: CmdbSyncSettings = {
-        name: form.name,
-        url: form.url,
-        auth: "basic",
-        username: form.user,
-        class: "cmdb_ci_certificate",
-        api: "cmdb_instance",
-        source: form.source,
-        mode: form.mode as "update" | "link",
-        scope: { name_suffixes: words(form.suffixes) },
-        fields: draftFields(words(form.custom)),
-        private_egress_cidrs: words(form.networks),
-        ca_pem: form.authority || undefined,
-      };
-      const created = await cmdbSyncApi.create({
-        ...settings,
-        credential: form.password,
-      });
-      setForm(empty);
-      onDone();
-      return t("cmdbSync.added", { name: created.settings.name });
-    });
+  const [generation, setGeneration] = useState(0);
+  const [added, setAdded] = useState("");
   return (
-    <form
-      className="grid max-w-2xl gap-3"
-      aria-label={t("cmdbSync.add")}
-      onSubmit={(event) => {
-        event.preventDefault();
-        void submit();
-      }}
-    >
+    <section className="grid gap-3">
       <h2 className="text-body font-semibold">{t("cmdbSync.add")}</h2>
-      <Field label={t("cmdbSync.name")}>{(id) => <Input id={id} required maxLength={100} value={form.name} onChange={set("name")} />}</Field>
-      <Field label={t("cmdbSync.address")}>{(id) => <Input id={id} type="url" required value={form.url} onChange={set("url")} />}</Field>
-      <Field label={t("cmdbSync.user")}>{(id) => <Input id={id} required autoComplete="off" value={form.user} onChange={set("user")} />}</Field>
-      <Field label={t("cmdbSync.password")}>
-        {(id) => <Input id={id} type="password" required autoComplete="off" value={form.password} onChange={set("password")} />}
-      </Field>
-      <Field label={t("cmdbSync.source")}>{(id) => <Input id={id} required value={form.source} onChange={set("source")} />}</Field>
-      <Field label={t("cmdbSync.mode")}>
-        {(id) => (
-          <Select id={id} value={form.mode} onChange={set("mode")}>
-            <option value="update">{t("cmdbSync.mode.update")}</option>
-            <option value="link">{t("cmdbSync.mode.link")}</option>
-          </Select>
-        )}
-      </Field>
-      <Field label={t("cmdbSync.suffixes")}>{(id) => <Input id={id} value={form.suffixes} onChange={set("suffixes")} />}</Field>
-      <Field label={t("cmdbSync.custom")}>{(id) => <Input id={id} value={form.custom} onChange={set("custom")} />}</Field>
-      <Field label={t("cmdbSync.networks")}>{(id) => <Input id={id} value={form.networks} onChange={set("networks")} />}</Field>
-      <Field label={t("cmdbSync.authority")}>{(id) => <Textarea id={id} rows={4} value={form.authority} onChange={set("authority")} />}</Field>
+      <CMDBInstanceForm
+        key={generation}
+        onSaved={(saved) => {
+          setAdded(saved.settings.name);
+          setGeneration((value) => value + 1);
+          onDone(saved);
+        }}
+      />
       <p className="text-caption text-muted-foreground">{t("cmdbSync.more.settings")}</p>
-      <Outcome error={act.error} done={act.done} />
-      <div>
-        <Button type="submit" size="sm" loading={act.busy}>
-          {t("cmdbSync.addDo")}
-        </Button>
-      </div>
-    </form>
+      {added ? <p role="status">{t("cmdbSync.added", { name: added })}</p> : null}
+    </section>
   );
 }

@@ -18,6 +18,17 @@ import (
 	"trstctl.com/trstctl/internal/tenantseal"
 )
 
+// sealedIngressAuthenticationError keeps the public refusal free of custody,
+// ciphertext, AAD and transport details while retaining the cause for internal
+// deadline and retry classification. Authentication still fails closed.
+type sealedIngressAuthenticationError struct{ cause error }
+
+func (*sealedIngressAuthenticationError) Error() string {
+	return "server: sealed event ingress candidate failed current tenant authentication"
+}
+
+func (e *sealedIngressAuthenticationError) Unwrap() error { return e.cause }
+
 // validateSealedIngressCandidate runs inside the common Append admission, after
 // the current key-state A/B grants and before NATS publication. A value sealed
 // before a completed rewrap cannot be published as a fresh current event.
@@ -28,7 +39,7 @@ func validateSealedIngressCandidate(ctx context.Context, access tenantseal.Acces
 		}
 		verified, err := tenantseal.VerifyRewrapPair(ctx, access, event.TenantID, sealed, sealed, aad)
 		if err != nil || !verified {
-			return fmt.Errorf("server: sealed event ingress candidate failed current tenant authentication")
+			return &sealedIngressAuthenticationError{cause: err}
 		}
 		return nil
 	}

@@ -4,6 +4,7 @@ package cmdbsync
 
 import (
 	"context"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"log/slog"
@@ -13,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -166,17 +168,27 @@ func (s *Service) client(ctx context.Context, tenantID string, i Instance) (conn
 // Credential is a write secret as a request carries it.
 type Credential []byte
 
-// UnmarshalJSON keeps the secret in bytes.
+// UnmarshalJSON preserves JSON string values in wipeable byte memory.
 func (c *Credential) UnmarshalJSON(raw []byte) error {
-	if len(raw) < 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
-		return errors.New("credential must be a string")
+	previous := *c
+	*c = nil
+	defer secret.Wipe(previous)
+	var decoded secret.JSONBytes
+	if !json.Valid(raw) {
+		return errors.New("credential must be a valid JSON string")
 	}
-	for _, b := range raw[1 : len(raw)-1] {
-		if b == '\\' || b < 0x21 || b > 0x7e {
-			return errors.New("credential must be printable characters without spaces")
+	if err := decoded.UnmarshalJSON(raw); err != nil {
+		return errors.New("credential must be a valid JSON string")
+	}
+	for remaining := decoded; len(remaining) > 0; {
+		value, size := utf8.DecodeRune(remaining)
+		if unicode.IsControl(value) {
+			secret.Wipe(decoded)
+			return errors.New("credential must not contain control characters")
 		}
+		remaining = remaining[size:]
 	}
-	*c = append(Credential(nil), raw[1:len(raw)-1]...)
+	*c = Credential(decoded)
 	return nil
 }
 

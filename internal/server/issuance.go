@@ -1225,7 +1225,9 @@ func (d *issuanceDispatcher) executeRenewal(ctx context.Context, m orchestrator.
 		}
 		deployMaterial.destroyKey()
 		deployMaterial = material
-		deployCertPEM = material.CertPEM
+		// Deploy the same leaf-first public chain that was just recorded.
+		// Reusing only CertPEM loses the issuer chain on every renewal.
+		deployCertPEM = successor.CertificatePEM
 		deployKeyPEM = material.KeyPEM
 		deployFingerprint = recorded.Fingerprint
 		run.SuccessorFingerprint = recorded.Fingerprint

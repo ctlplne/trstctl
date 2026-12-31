@@ -72,7 +72,7 @@ function repoScanPostureFixture() {
     capability: "CAP-SCAN-01",
     served: true,
     generated_at: "2026-06-29T00:00:00Z",
-    scanner: "gitleaks v8.27.2",
+    scanner: "gitleaks v8.30.1",
     minimum_rules_active: 140,
     providers: [
       {
@@ -130,7 +130,7 @@ function thirdPartyScanPostureFixture() {
     capability: "CAP-SCAN-04",
     served: true,
     generated_at: "2026-06-29T00:00:00Z",
-    scanner: "gitleaks v8.27.2",
+    scanner: "gitleaks v8.30.1",
     minimum_rules_active: 140,
     providers: [
       {
@@ -425,7 +425,7 @@ describe("WIRE-09 secret scanning and sync wiring", () => {
       queued: true,
       status: "queued",
       outbox_destination: "discovery.run",
-      scanner: "gitleaks v8.27.2",
+      scanner: "gitleaks v8.30.1",
       discovery_run_path: "/api/v1/discovery/runs/66666666-6666-6666-6666-666666666666",
     });
     apiMock.cloudSecretManagers.mockResolvedValue(cloudSecretManagerFixture());
@@ -463,8 +463,8 @@ describe("WIRE-09 secret scanning and sync wiring", () => {
       target_path: "github.com/example/payments",
       mode: "workspace",
       custom_rules: false,
-      scanner: "gitleaks v8.27.2",
-      rules_active: 213,
+      scanner: "gitleaks v8.30.1",
+      rules_active: 222,
       capabilities: ["pattern-rules", "entropy-rules", "default-rules-100-plus", "workspace"],
       required_permission: "secrets:write",
       request_fingerprint: "sha256:reviewed-f39",

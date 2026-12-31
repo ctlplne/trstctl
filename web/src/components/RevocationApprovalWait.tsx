@@ -9,6 +9,11 @@ const copy = {
     closed: "revocationApproval.closed",
     finishHelp: "revocationApproval.finishHelp",
   },
+  closeSites: {
+    waiting: "closeSites.approval.waiting",
+    closed: "closeSites.approval.closed",
+    finishHelp: "closeSites.approval.finishHelp",
+  },
   handOver: {
     waiting: "handOver.approval.waiting",
     closed: "handOver.approval.closed",
@@ -26,7 +31,7 @@ export function RevocationApprovalWait({
 }: {
   approval: RevocationApproval | null;
   onAskAgain: () => void;
-  /** A hand-over is approved in the same way and says so in its own words. */
+  /** Lifecycle commands use the same approval controls with their own instructions. */
   command?: keyof typeof copy;
 }) {
   const { t } = useTranslation();

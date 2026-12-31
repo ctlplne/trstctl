@@ -1,6 +1,6 @@
 import { ApiError } from "@/lib/api";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { IntlProvider } from "@/i18n/I18nProvider";
@@ -894,6 +894,73 @@ describe("connector deployment disclosure surface", () => {
     await waitFor(() => expect(apiMock.createEndpointBinding).toHaveBeenCalledTimes(2));
     expect(apiMock.createEndpointBinding.mock.calls[1]).toEqual(first);
     expect(await screen.findByRole("heading", { name: "Work authorized" })).toBeInTheDocument();
+  });
+
+  it("clears the waiting banner when the exact approved endpoint request finishes automatically", async () => {
+    const user = userEvent.setup();
+    const base = await apiMock.previewEndpointBinding.getMockImplementation()?.();
+    const binding = await apiMock.createEndpointBinding.getMockImplementation()?.();
+    apiMock.getIdentity.mockResolvedValue(binding.identity);
+    apiMock.previewEndpointBinding.mockResolvedValue({
+      ...base,
+      subject_key_algorithm: "ML-DSA-65",
+      approval_required: true,
+      issuance: { profile_name: "mail-short-life", profile_version: 3, requested_ttl_seconds: 2592000, effective_ttl_seconds: 720 },
+    });
+    let observeAutomaticAttempt!: () => void;
+    const automaticAttempt = new Promise<void>((resolve) => {
+      observeAutomaticAttempt = resolve;
+    });
+    const waitingDetail =
+      "Waiting for approval. Another person with the right to decide it can do so on the Approvals page (request 11111111-1111-4111-8111-111111111111).";
+    apiMock.createEndpointBinding.mockRejectedValueOnce(
+      new ApiError(
+        403,
+        JSON.stringify({
+          detail: waitingDetail,
+          approval_request_id: "11111111-1111-4111-8111-111111111111",
+          code: "identity_approval_required",
+          approval_status: "pending",
+        }),
+      ),
+    );
+    apiMock.createEndpointBinding.mockImplementationOnce(async () => {
+      observeAutomaticAttempt();
+      return binding;
+    });
+    renderConnectors();
+    await screen.findByRole("heading", { name: "Where credentials are installed" });
+    await user.click(screen.getByText("Destinations and safe actions", { exact: true }));
+    await screen.findByRole("heading", { name: "Name the endpoint" });
+    await user.selectOptions(screen.getByLabelText("Destination"), "target-1");
+    await user.selectOptions(screen.getByLabelText("Owner"), "owner-1");
+    await user.type(screen.getByLabelText("Enrollment reason"), "approve exact mail enrollment");
+    await user.click(screen.getByRole("button", { name: "Choose CA" }));
+    await user.selectOptions(await screen.findByLabelText("Issuing CA"), "external:corporate-digicert");
+    await user.selectOptions(screen.getByLabelText("Certificate key algorithm"), "ML-DSA-65");
+    await user.click(screen.getByRole("button", { name: "Build safe preview" }));
+    expect(await screen.findByText("mail-short-life · version 3")).toBeInTheDocument();
+    expect(screen.getByText("Requested certificate lifetime (CA may issue shorter)")).toBeInTheDocument();
+    expect(screen.getByText("12 minutes")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Authorize issuance and deployment" }));
+    await screen.findByRole("button", { name: "Check again" });
+    expect(await screen.findAllByText("Waiting for approval")).not.toHaveLength(0);
+    expect(screen.queryByRole("heading", { name: "Ready to authorize — nothing changed" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open approvals in another tab" })).toHaveAttribute("target", "_blank");
+    expect(apiMock.previewEndpointBinding).toHaveBeenCalledWith(expect.objectContaining({ subject_key_algorithm: "ML-DSA-65" }));
+    const first = apiMock.createEndpointBinding.mock.calls[0];
+    expect(first?.[0]).toEqual(expect.objectContaining({ subject_key_algorithm: "ML-DSA-65" }));
+    expect(first?.[1]).toEqual(expect.any(String));
+    expect(first?.[1].length).toBeGreaterThan(10);
+    await act(async () => {
+      await automaticAttempt;
+    });
+    await waitFor(() => expect(apiMock.createEndpointBinding).toHaveBeenCalledTimes(2));
+    expect(apiMock.createEndpointBinding.mock.calls[1]).toEqual(first);
+    expect(await screen.findByRole("heading", { name: "Work authorized" })).toBeInTheDocument();
+    expect(screen.queryAllByText("Waiting for approval")).toHaveLength(0);
+    expect(screen.queryByText(waitingDetail, { exact: false })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Open the request" })).not.toBeInTheDocument();
   });
 
   it("finishes an approved request after the page was closed and opened again", async () => {
