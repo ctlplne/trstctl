@@ -29,16 +29,22 @@ units = load("go_test_units", "go-test-units.py")
 shard = load("go_test_shard", "go-test-shard.py")
 
 # A fake `go`: `test -c` writes a program that is this same script with the package's name, and logs the build and
-# whether another was going on. A program lists its tests or runs them; so does `go test`. A run records which tests
-# it ran (by its pattern, or all), writes an atomic profile, and fails when FAKE_FAIL names one of them.
+# whether another was going on. A program lists its tests or runs them; so does `go test`. The fake test2json tool
+# forwards named JSON outcomes from its controlled binary. A run records selected names, writes atomic coverage,
+# and can expose skips, a native failure, or a zero-exit incomplete/failed result independently.
 FAKE_GO = r'''
-import os, re, shutil, sys, time
+import json, os, re, shutil, subprocess, sys, time
 from pathlib import Path
 args = sys.argv[1:]
 log = os.environ["FAKE_LOG"]
 tests = {"example/big": ["TestA", "TestB", "TestC", "TestD", "TestE", "ExampleF"], "example/large": ["TestL", "TestM"],
          "example/small": ["TestS"], "example/other": ["TestO"]}
 me = Path(sys.argv[0])
+if args[:2] == ["tool", "test2json"]:
+    assert args[2:4] == ["-t", "-p"] and "-test.v=test2json" in args[6:]
+    with open(log + ".wrappers", "a") as f:
+        f.write(json.dumps(args) + "\n")
+    sys.exit(subprocess.call(args[5:]))
 if args[:2] == ["test", "-c"]:
     out = Path(args[args.index("-o") + 1])
     busy = Path(log + ".building")
@@ -63,6 +69,7 @@ if "-test.list" in args:
     print("\n".join(tests[args[-1]]))
     sys.exit(0)
 if args[:1] == ["test"]:
+    assert "-json" in args, "plain test output must expose named outcomes"
     Path(log + ".toolexec").write_text("".join(a.split("=", 1)[1] for a in args if a.startswith("-toolexec=")))
 pattern = next((a.split("=", 1)[1] for a in args if a.startswith("-test.run=")), None)
 profile = next(a.split("=", 1)[1] for a in args if a.startswith(("-coverprofile=", "-test.coverprofile=")))
@@ -76,13 +83,30 @@ if me.name.endswith(".test"):
 ran = []
 for pkg in pkgs:
     ran += [pkg + "." + t for t in tests[pkg] if pattern is None or re.fullmatch(pattern, t)]
+if os.environ.get("FAKE_ZERO_RUN") == "1":
+    ran = []
 with open(log, "a") as f:
     f.write(" ".join(ran) + "\n")
 if os.environ.get("FAKE_NO_PROFILE") != "1":
     with open(profile, "w") as f:
         f.write("mode: atomic\n" + "".join(r + ".go:1.1,2.2 1 1\n" for r in ran))
 failing = os.environ.get("FAKE_FAIL", "")
-sys.exit(1 if failing and any(r.endswith("." + failing) for r in ran) else 0)
+failed = bool(failing and any(r.endswith("." + failing) for r in ran))
+for pkg in pkgs:
+    print(json.dumps({"Action": "start", "Package": pkg}))
+    for selected in ran:
+        selected_pkg, name = selected.rsplit(".", 1)
+        if selected_pkg != pkg or name == os.environ.get("FAKE_HIDE_OUTCOME"):
+            continue
+        print(json.dumps({"Action": "run", "Package": pkg, "Test": name}))
+        action = "fail" if name in (failing, os.environ.get("FAKE_FAILED_OUTCOME")) else "skip" if name == os.environ.get("FAKE_SKIP") else "pass"
+        if action == "skip":
+            print(json.dumps({"Action": "output", "Package": pkg, "Test": name, "Output": "    fixture_test.go:42: native fixture unavailable\n"}))
+        print(json.dumps({"Action": action, "Package": pkg, "Test": name}))
+        if name == os.environ.get("FAKE_REPEAT_OUTCOME"):
+            print(json.dumps({"Action": action, "Package": pkg, "Test": name}))
+    print(json.dumps({"Action": "fail" if failed else "pass", "Package": pkg}))
+sys.exit(1 if failed else 0)
 '''
 
 
@@ -138,6 +162,8 @@ class UnitsTests(unittest.TestCase):
             self.builds = builds.read_text().splitlines() if builds.exists() else []
             toolexec = Path(str(log) + ".toolexec")
             self.toolexec = toolexec.read_text() if toolexec.exists() else ""
+            wrappers = Path(str(log) + ".wrappers")
+            self.wrappers = [json.loads(line) for line in wrappers.read_text().splitlines()] if wrappers.exists() else []
             return result, ran, out.read_text() if out.exists() else None
 
     def test_slices_run_every_test_once_beside_the_plain_packages(self):
@@ -154,6 +180,44 @@ class UnitsTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(sorted(self.builds), ["example/big", "example/large"])
         self.assertEqual(len(ran), 8)
+        self.assertEqual(len(self.wrappers), 4)
+        self.assertTrue(all(argv[:4] == ["tool", "test2json", "-t", "-p"] and "-test.v=test2json" in argv for argv in self.wrappers))
+
+    def test_plain_and_sliced_skips_are_named_with_their_reason(self):
+        for unit, name, package in [("example/small", "TestS", "example/small"), ("example/big#2/3", "TestB", "example/big")]:
+            with self.subTest(unit=unit):
+                result, _, profile = self.run_lane([unit], {"FAKE_SKIP": name})
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                events = [json.loads(line) for line in result.stdout.splitlines() if line.startswith("{")]
+                self.assertTrue(any(event.get("Action") == "skip" and event.get("Test") == name and event.get("Package") == package for event in events))
+                self.assertTrue(any("native fixture unavailable" in event.get("Output", "") and event.get("Test") == name for event in events))
+                self.assertIsNotNone(profile)
+
+    def test_an_all_skipped_selected_slice_keeps_its_explicit_skip(self):
+        result, _, profile = self.run_lane(["example/large#0/2"], {"FAKE_SKIP": "TestL"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("named outcomes pass=0 skip=1", result.stdout)
+        self.assertIsNotNone(profile)
+
+    def test_zero_exit_sliced_execution_without_selected_outcomes_fails(self):
+        result, _, profile = self.run_lane(["example/big#2/3"], {"FAKE_ZERO_RUN": "1"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("did not report every selected test", result.stdout)
+        self.assertIsNone(profile)
+
+    def test_zero_exit_failed_or_incomplete_or_repeated_slice_is_not_a_pass(self):
+        for control in ["FAKE_FAILED_OUTCOME", "FAKE_HIDE_OUTCOME", "FAKE_REPEAT_OUTCOME"]:
+            with self.subTest(control=control):
+                result, _, profile = self.run_lane(["example/big#2/3"], {control: "TestB"})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("FAIL: package lane", result.stdout)
+                self.assertIsNone(profile)
+
+    def test_a_lane_with_only_empty_slices_is_not_a_full_pass(self):
+        result, _, profile = self.run_lane(["example/large#2/3"])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("empty slices are not a full pass", result.stdout)
+        self.assertIsNone(profile)
 
     def test_the_plain_packages_link_one_at_a_time(self):
         result, _, _ = self.run_lane(["example/small", "example/other"])
