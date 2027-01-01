@@ -3,12 +3,18 @@
 package docs
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"go/ast"
+	"go/format"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -3837,23 +3843,24 @@ func TestSignerChannelDocumentedHonestly(t *testing.T) {
 	// socket type/mode, and authenticates the peer uid via SO_PEERCRED for the
 	// default/sidecar path.
 	serve := read(t, "../internal/signing/serve.go")
+	requireSignerDescriptorSources(t, "signer documented channel", serve)
 	requireOrderedTokens(t, "signer UDS unsupported-platform fail-closed gate", serve,
 		"func listenUDS(socketPath string, opts ServeOptions) (net.Listener, error) {",
 		"if !peerCredentialsSupported() && !opts.AllowInsecureDevNonLinux {",
 		"ErrUnsupportedHardening",
-		"dir := filepath.Dir(socketPath)",
+		"root, err := openSocketDir(filepath.Dir(socketPath), true, 0o700)",
 		"ln, err := listenPrivateUnixSocket(socketPath)",
 	)
 	requireOrderedTokens(t, "signer UDS setup", serve,
 		"ln, err := listenPrivateUnixSocket(socketPath)",
-		"if err := enforceExactSocketMode(socketPath, 0o600, os.Chmod); err != nil {",
+		"if err := enforceExactSocketMode(root, name, 0o600, root.Chmod); err != nil {",
 		"_ = ln.Close()",
 		"return nil, err",
 		"return newPeerAuthListener(ln, os.Geteuid(), opts.AllowInsecureDevNonLinux), nil",
 	)
 	for _, want := range []string{
 		"listenPrivateUnixSocket(socketPath)",
-		"enforceExactSocketMode(socketPath, 0o600, os.Chmod)",
+		"enforceExactSocketMode(root, name, 0o600, root.Chmod)",
 		"newPeerAuthListener(ln, os.Geteuid(), opts.AllowInsecureDevNonLinux)",
 	} {
 		if !strings.Contains(serve, want) {
@@ -3871,11 +3878,11 @@ func TestSignerChannelDocumentedHonestly(t *testing.T) {
 	)
 	requireOrderedTokens(t, "signer exact socket-mode enforcement", serve,
 		"func enforceExactSocketMode(",
-		"info, err := os.Lstat(socketPath)",
+		"info, err := root.Lstat(name)",
 		"if info.Mode()&os.ModeSocket == 0 {",
 		"if info.Mode().Perm() == want.Perm() {",
-		"if err := chmod(socketPath, want.Perm()); err != nil {",
-		"info, err = os.Lstat(socketPath)",
+		"if err := chmod(name, want.Perm()); err != nil {",
+		"info, err = root.Lstat(name)",
 		"if info.Mode()&os.ModeSocket == 0 || info.Mode().Perm() != want.Perm() {",
 		"return nil",
 	)
@@ -3910,6 +3917,352 @@ func TestSignerChannelDocumentedHonestly(t *testing.T) {
 	}
 	if strings.Contains(low, "always enabled") {
 		t.Error("configuration.md frames the signer mTLS channel as always enabled (false; the default is UDS, mTLS is opt-in cross-node)")
+	}
+}
+
+// signerDescriptorSourceFailures checks the reviewed rooted implementation, not
+// the former pathname spellings. Parse without comments and inspect each named
+// function separately: a comment or a guard in an unrelated helper cannot satisfy
+// a live-path anchor. This is a structural source guard, not a control-flow proof;
+// the independent native filesystem, peer and child-process tests remain required.
+// Rooted inspection/removal/correction do not make net.Listen descriptor-relative:
+// the Unix bind still uses socketPath. No all-ancestor-rename/TOCTOU proof is claimed.
+func signerDescriptorSourceFailures(source string) []string {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "serve.go", source, 0)
+	if err != nil {
+		return []string{"serve.go: cannot parse signer source"}
+	}
+	functions := make(map[string]string)
+	calls := make(map[string]map[string]bool)
+	conditions := make(map[string]map[string]bool)
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Recv != nil || fn.Body == nil {
+			continue
+		}
+		if _, duplicate := functions[fn.Name.Name]; duplicate {
+			return []string{"serve.go: duplicate signer function"}
+		}
+		// Canonicalize literal spelling before rendering. A raw string that
+		// contains source text is data, not a set of filesystem operations.
+		badLiteral := false
+		ast.Inspect(fn.Body, func(node ast.Node) bool {
+			literal, ok := node.(*ast.BasicLit)
+			if !ok || literal.Kind != token.STRING {
+				return true
+			}
+			value, err := strconv.Unquote(literal.Value)
+			if err != nil {
+				badLiteral = true
+				return false
+			}
+			literal.Value = strconv.Quote(value)
+			return true
+		})
+		if badLiteral {
+			return []string{"serve.go: invalid signer source literal"}
+		}
+		actualCalls, actualConditions := make(map[string]bool), make(map[string]bool)
+		badNode := false
+		ast.Inspect(fn.Body, func(node ast.Node) bool {
+			var expression ast.Node
+			var target map[string]bool
+			switch typed := node.(type) {
+			case *ast.CallExpr:
+				expression, target = typed, actualCalls
+			case *ast.IfStmt:
+				expression, target = typed.Cond, actualConditions
+			default:
+				return true
+			}
+			var rendered bytes.Buffer
+			if err := format.Node(&rendered, fset, expression); err != nil {
+				badNode = true
+				return false
+			}
+			target[rendered.String()] = true
+			return true
+		})
+		if badNode {
+			return []string{"serve.go: cannot format signer expression"}
+		}
+		calls[fn.Name.Name], conditions[fn.Name.Name] = actualCalls, actualConditions
+		var body bytes.Buffer
+		if err := format.Node(&body, fset, fn.Body); err != nil {
+			return []string{"serve.go: cannot format signer function"}
+		}
+		functions[fn.Name.Name] = body.String()
+	}
+	var failures []string
+	requireNodes := func(name string, wantedCalls, wantedConditions []string) {
+		for _, want := range wantedCalls {
+			if !calls[name][want] {
+				failures = append(failures, name+": missing actual AST call "+want)
+			}
+		}
+		for _, want := range wantedConditions {
+			if !conditions[name][want] {
+				failures = append(failures, name+": missing actual AST condition "+want)
+			}
+		}
+	}
+	requireNodes("listenUDS", []string{
+		`unixsock.CheckPath("the signer's --socket", socketPath)`,
+		"openSocketDir(filepath.Dir(socketPath), true, 0o700)",
+		"root.Close()", "filepath.Base(socketPath)", "root.Remove(name)",
+		"listenPrivateUnixSocket(socketPath)",
+		"enforceExactSocketMode(root, name, 0o600, root.Chmod)", "ln.Close()",
+		"newPeerAuthListener(ln, os.Geteuid(), opts.AllowInsecureDevNonLinux)",
+	}, []string{"!peerCredentialsSupported() && !opts.AllowInsecureDevNonLinux"})
+	requireNodes("openSocketDir", []string{
+		"filepath.Abs(dir)", "os.OpenRoot(ancestor)", "parent.Close()",
+		"parent.Lstat(name)", "parent.MkdirAll(name, 0o700)", "parent.OpenRoot(name)",
+		`root.Stat(".")`, "os.SameFile(info, opened)", "root.Close()",
+		"enforceSocketDirMode(root, dir, want)",
+	}, []string{
+		"ancestor == dir && filepath.IsAbs(dir)",
+		"!create || !os.IsNotExist(err) || filepath.Dir(ancestor) == ancestor",
+		"os.IsNotExist(err) && create", "info.Mode()&os.ModeSymlink != 0",
+		"!info.IsDir()", "err != nil || !os.SameFile(info, opened)",
+	})
+	requireNodes("enforceExactSocketDirMode", []string{
+		"openSocketDir(dir, false, want)", "root.Close()",
+	}, nil)
+	requireNodes("enforceSocketDirMode", []string{
+		`root.Stat(".")`, "fileOwnerUID(info)", `root.Chmod(".", want.Perm())`,
+	}, []string{
+		"info.Mode().Perm() == want.Perm()", "ok && int(uid) != os.Geteuid()",
+		"info.Mode()&os.ModeSticky != 0", "info.Mode().Perm()&0o002 != 0",
+		"!info.IsDir() || info.Mode().Perm() != want.Perm()",
+	})
+	requireNodes("enforceExactSocketMode", []string{
+		"root.Lstat(name)", "chmod(name, want.Perm())",
+	}, []string{
+		"info.Mode()&os.ModeSocket == 0", "info.Mode().Perm() == want.Perm()",
+		"info.Mode()&os.ModeSocket == 0 || info.Mode().Perm() != want.Perm()",
+	})
+	ordered := func(name string, wants ...string) {
+		body, ok := functions[name]
+		if !ok {
+			failures = append(failures, name+": missing function")
+			return
+		}
+		offset := 0
+		for _, want := range wants {
+			at := strings.Index(body[offset:], want)
+			if at < 0 {
+				failures = append(failures, fmt.Sprintf("%s: missing ordered guard %q", name, want))
+				return
+			}
+			offset += at + len(want)
+		}
+	}
+	ordered("listenUDS",
+		`if err := unixsock.CheckPath("the signer's --socket", socketPath); err != nil {`,
+		"return nil, err",
+		"if !peerCredentialsSupported() && !opts.AllowInsecureDevNonLinux {",
+		"return nil, fmt.Errorf(\"%w: UDS peer credentials are unavailable; pass the explicit development override only for local non-Linux testing\", ErrUnsupportedHardening)",
+		"root, err := openSocketDir(filepath.Dir(socketPath), true, 0o700)",
+		"if err != nil {\n\t\treturn nil, err\n\t}",
+		"defer func() { _ = root.Close() }()",
+		"name := filepath.Base(socketPath)",
+		"if err := root.Remove(name); err != nil && !os.IsNotExist(err) {",
+		`return nil, fmt.Errorf("remove stale socket: %w", err)`,
+		"ln, err := listenPrivateUnixSocket(socketPath)",
+		"if err != nil {",
+		`return nil, fmt.Errorf("listen unix: %w", err)`,
+		"if err := enforceExactSocketMode(root, name, 0o600, root.Chmod); err != nil {\n\t\t_ = ln.Close()\n\t\treturn nil, err\n\t}",
+		"return newPeerAuthListener(ln, os.Geteuid(), opts.AllowInsecureDevNonLinux), nil",
+	)
+	ordered("openSocketDir",
+		"absDir, err := filepath.Abs(dir)",
+		"dir = absDir",
+		"ancestor := filepath.Dir(dir)",
+		"name := filepath.Base(dir)",
+		"if ancestor == dir && filepath.IsAbs(dir) {",
+		`return nil, fmt.Errorf("socket dir must be a private directory, not the filesystem root")`,
+		"parent, err = os.OpenRoot(ancestor)",
+		"if !create || !os.IsNotExist(err) || filepath.Dir(ancestor) == ancestor {",
+		`return nil, fmt.Errorf("open socket dir parent: %w", err)`,
+		"defer func() { _ = parent.Close() }()",
+		"info, err := parent.Lstat(name)",
+		"if os.IsNotExist(err) && create {",
+		"if err := parent.MkdirAll(name, 0o700); err != nil {",
+		`return nil, fmt.Errorf("create socket dir: %w", err)`,
+		"info, err = parent.Lstat(name)",
+		"if err != nil {",
+		`return nil, fmt.Errorf("inspect socket dir: %w", err)`,
+		"if info.Mode()&os.ModeSymlink != 0 {",
+		`return nil, fmt.Errorf("inspect socket dir: %s is a symlink; refusing to place the signer socket "+`,
+		"if !info.IsDir() {",
+		`return nil, fmt.Errorf("inspect socket dir: %s is not a directory", dir)`,
+		"root, err := parent.OpenRoot(name)",
+		"if err != nil {",
+		`return nil, fmt.Errorf("open socket dir: %w", err)`,
+		`opened, err := root.Stat(".")`,
+		"if err != nil || !os.SameFile(info, opened) {\n\t\t_ = root.Close()",
+		`return nil, fmt.Errorf("socket dir changed while opening its directory handle")`,
+		"if err := enforceSocketDirMode(root, dir, want); err != nil {\n\t\t_ = root.Close()\n\t\treturn nil, err\n\t}",
+		"return root, nil",
+	)
+	ordered("enforceExactSocketDirMode",
+		"root, err := openSocketDir(dir, false, want)",
+		"if err != nil {\n\t\treturn err\n\t}",
+		"return root.Close()",
+	)
+	ordered("enforceSocketDirMode",
+		`info, err := root.Stat(".")`,
+		"if err != nil {",
+		`return fmt.Errorf("inspect socket dir: %w", err)`,
+		"if info.Mode().Perm() == want.Perm() {\n\t\treturn nil\n\t}",
+		"if uid, ok := fileOwnerUID(info); ok && int(uid) != os.Geteuid() {",
+		`return fmt.Errorf("socket dir %s is owned by uid %d, not the signer's uid %d; refusing to change its mode", dir, uid, os.Geteuid())`,
+		"if info.Mode()&os.ModeSticky != 0 {",
+		`return fmt.Errorf("socket dir %s is shared (sticky, like /tmp); refusing to change its mode, choose a private directory", dir)`,
+		"if info.Mode().Perm()&0o002 != 0 {",
+		`return fmt.Errorf("socket dir %s is world-writable (%04o); refusing to change its mode, "+`,
+		`if err := root.Chmod(".", want.Perm()); err != nil {`,
+		`return fmt.Errorf("chmod socket dir: %w", err)`,
+		`info, err = root.Stat(".")`,
+		"if err != nil {",
+		`return fmt.Errorf("reinspect socket dir: %w", err)`,
+		"if !info.IsDir() || info.Mode().Perm() != want.Perm() {",
+		`return fmt.Errorf("socket dir mode = %s, want exact %04o directory", info.Mode(), want.Perm())`,
+		"return nil",
+	)
+	ordered("enforceExactSocketMode",
+		"info, err := root.Lstat(name)",
+		"if err != nil {",
+		`return fmt.Errorf("inspect socket mode: %w", err)`,
+		"if info.Mode()&os.ModeSocket == 0 {",
+		`return fmt.Errorf("inspect socket mode: %s is not a Unix socket", name)`,
+		"if info.Mode().Perm() == want.Perm() {\n\t\treturn nil\n\t}",
+		"if err := chmod(name, want.Perm()); err != nil {",
+		`return fmt.Errorf("chmod socket: %w", err)`,
+		"info, err = root.Lstat(name)",
+		"if err != nil {",
+		`return fmt.Errorf("reinspect socket mode: %w", err)`,
+		"if info.Mode()&os.ModeSocket == 0 || info.Mode().Perm() != want.Perm() {",
+		`return fmt.Errorf("socket mode = %s, want exact %04o Unix socket", info.Mode(), want.Perm())`,
+		"return nil",
+	)
+	for _, name := range []string{"listenUDS", "openSocketDir", "enforceExactSocketDirMode", "enforceSocketDirMode", "enforceExactSocketMode"} {
+		for _, forbidden := range []string{"os.MkdirAll(", "os.Chmod(", "os.Lstat(", "os.Remove("} {
+			if strings.Contains(functions[name], forbidden) {
+				failures = append(failures, name+": unrooted filesystem operation "+forbidden)
+			}
+		}
+	}
+	return failures
+}
+
+func requireSignerDescriptorSources(t *testing.T, label, source string) {
+	t.Helper()
+	for _, failure := range signerDescriptorSourceFailures(source) {
+		t.Errorf("%s: %s", label, failure)
+	}
+}
+
+func TestSignerDescriptorSourcesAcceptReviewedImplementation(t *testing.T) {
+	source := read(t, "../internal/signing/serve.go")
+	requireSignerDescriptorSources(t, "rooted signer source", source)
+}
+
+func TestSignerDescriptorSourcesRejectRegressions(t *testing.T) {
+	source := read(t, "../internal/signing/serve.go")
+	unsupported := "\tif !peerCredentialsSupported() && !opts.AllowInsecureDevNonLinux {\n\t\treturn nil, fmt.Errorf(\"%w: UDS peer credentials are unavailable; pass the explicit development override only for local non-Linux testing\", ErrUnsupportedHardening)\n\t}\n"
+	open := "\troot, err := openSocketDir(filepath.Dir(socketPath), true, 0o700)\n"
+	cases := []struct{ name, old, replacement, function string }{
+		{"unsupported-after-filesystem", unsupported + open, open + unsupported, "listenUDS"},
+		{"unsupported-error-swallowed", "return nil, fmt.Errorf(\"%w: UDS peer credentials are unavailable; pass the explicit development override only for local non-Linux testing\", ErrUnsupportedHardening)", "return nil, nil", "listenUDS"},
+		{"directory-mode-widened", "openSocketDir(filepath.Dir(socketPath), true, 0o700)", "openSocketDir(filepath.Dir(socketPath), true, 0o755)", "listenUDS"},
+		{"directory-root-not-closed", "defer func() { _ = root.Close() }()", "defer func() {}()", "listenUDS"},
+		{"stale-removal-unrooted", "root.Remove(name)", "os.Remove(socketPath)", "listenUDS"},
+		{"socket-mode-widened", "enforceExactSocketMode(root, name, 0o600, root.Chmod)", "enforceExactSocketMode(root, name, 0o666, root.Chmod)", "listenUDS"},
+		{"listener-not-closed-on-verification-failure", "\t\t_ = ln.Close()\n\t\treturn nil, err", "\t\treturn nil, err", "listenUDS"},
+		{"verification-error-swallowed", "\t\t_ = ln.Close()\n\t\treturn nil, err", "\t\t_ = ln.Close()\n\t\treturn nil, nil", "listenUDS"},
+		{"peer-filter-removed", "return newPeerAuthListener(ln, os.Geteuid(), opts.AllowInsecureDevNonLinux), nil", "return ln, nil", "listenUDS"},
+		{"creation-mode-widened", "parent.MkdirAll(name, 0o700)", "parent.MkdirAll(name, 0o755)", "openSocketDir"},
+		{"directory-follows-symlink", "info, err := parent.Lstat(name)", "info, err := parent.Stat(name)", "openSocketDir"},
+		{"symlink-refusal-inverted", "if info.Mode()&os.ModeSymlink != 0 {", "if info.Mode()&os.ModeSymlink == 0 {", "openSocketDir"},
+		{"non-directory-refusal-inverted", "if !info.IsDir() {", "if info.IsDir() {", "openSocketDir"},
+		{"identity-check-only-in-comment", "if err != nil || !os.SameFile(info, opened) {", "// if err != nil || !os.SameFile(info, opened) {\n\tif err != nil {", "openSocketDir"},
+		{"identity-check-in-unrelated-function", "if err != nil || !os.SameFile(info, opened) {", "if err != nil {", "openSocketDir"},
+		{"owner-refusal-inverted", "ok && int(uid) != os.Geteuid()", "ok && int(uid) == os.Geteuid()", "enforceSocketDirMode"},
+		{"shared-directory-refusal-inverted", "if info.Mode()&os.ModeSticky != 0 {", "if info.Mode()&os.ModeSticky == 0 {", "enforceSocketDirMode"},
+		{"world-write-refusal-inverted", "if info.Mode().Perm()&0o002 != 0 {", "if info.Mode().Perm()&0o002 == 0 {", "enforceSocketDirMode"},
+		{"directory-correction-unrooted", "root.Chmod(\".\", want.Perm())", "os.Chmod(dir, want.Perm())", "enforceSocketDirMode"},
+		{"directory-correction-unverified", "if !info.IsDir() || info.Mode().Perm() != want.Perm() {", "if !info.IsDir() {", "enforceSocketDirMode"},
+		{"socket-inspection-follows-symlink", "info, err := root.Lstat(name)", "info, err := root.Stat(name)", "enforceExactSocketMode"},
+		{"socket-type-refusal-inverted", "if info.Mode()&os.ModeSocket == 0 {", "if info.Mode()&os.ModeSocket != 0 {", "enforceExactSocketMode"},
+		{"socket-correction-error-swallowed", "return fmt.Errorf(\"chmod socket: %w\", err)", "return nil", "enforceExactSocketMode"},
+		{"socket-correction-not-reinspected", "info, err = root.Lstat(name)", "info, err = root.Stat(name)", "enforceExactSocketMode"},
+		{"socket-correction-mode-unverified", "if info.Mode()&os.ModeSocket == 0 || info.Mode().Perm() != want.Perm() {", "if info.Mode()&os.ModeSocket == 0 {", "enforceExactSocketMode"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if strings.Count(source, tc.old) != 1 {
+				t.Fatalf("fixture requires exactly one mutation site for %q", tc.old)
+			}
+			mutated := strings.Replace(source, tc.old, tc.replacement, 1)
+			if tc.name == "identity-check-in-unrelated-function" {
+				mutated += "\nfunc unrelatedIdentityGuard(info, opened os.FileInfo, err error) { if err != nil || !os.SameFile(info, opened) {} }\n"
+			}
+			// Invalid Go is a fixture bug, not evidence that the guard can detect
+			// a validly parsed but weakened implementation.
+			if _, err := parser.ParseFile(token.NewFileSet(), "mutated.go", mutated, 0); err != nil {
+				t.Fatalf("mutation does not parse: %v", err)
+			}
+			failures := signerDescriptorSourceFailures(mutated)
+			if len(failures) == 0 || !strings.Contains(strings.Join(failures, "\n"), tc.function+":") {
+				t.Fatalf("checker accepted weakened %s guard: %v", tc.function, failures)
+			}
+		})
+	}
+
+	// A syntactically valid literal can contain every old ordered token while
+	// executing none of the reviewed operations. It must fail on actual nodes.
+	t.Run("literal-only-live-body", func(t *testing.T) {
+		fset := token.NewFileSet()
+		file, err := parser.ParseFile(fset, "serve.go", source, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start, end := -1, -1
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if ok && fn.Recv == nil && fn.Name.Name == "listenUDS" && fn.Body != nil {
+				start = fset.Position(fn.Body.Pos()).Offset
+				end = fset.Position(fn.Body.End()).Offset
+			}
+		}
+		if start < 0 || end <= start || strings.Contains(source[start:end], "`") {
+			t.Fatal("literal-shadow fixture no longer selects one usable live body")
+		}
+		mutated := source[:start] + "{\n_ = `" + source[start:end] + "`\nreturn nil, nil\n}" + source[end:]
+		if _, err := parser.ParseFile(token.NewFileSet(), "literal-shadow.go", mutated, 0); err != nil {
+			t.Fatalf("literal-shadow control is not valid Go: %v", err)
+		}
+		failures := signerDescriptorSourceFailures(mutated)
+		if !strings.Contains(strings.Join(failures, "\n"), "listenUDS: missing actual AST call ") {
+			t.Fatalf("literal data satisfied the live filesystem guard: %v", failures)
+		}
+	})
+}
+
+func TestSignerDescriptorNativeProofsStayRequired(t *testing.T) {
+	for _, name := range []string{
+		"TestSignerSocketRootCreatesNestedConfiguredDirectory",
+		"TestSignerSocketRootAcceptsRelativeConfiguredDirectory",
+		"TestSignerSocketRootValidationStaysInRenamedDirectory",
+		"TestSignerSocketRootCreateRefusesFinalSymlink",
+		"TestSignerSocketRootRejectsEscapingSocketNameBeforeChmod",
+		"TestSignerSocketRootAcceptsParentConfiguredDirectory",
+	} {
+		if !anyTestDeclaresUnder(t, "../internal/signing", name) {
+			t.Errorf("rooted signer filesystem proof no longer declares %s", name)
+		}
 	}
 }
 

@@ -20,6 +20,7 @@ import (
 
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/cli"
+	"trstctl.com/trstctl/internal/secretscan"
 )
 
 // TestEveryAPIOperationHasACLICommand is the S7.1 acceptance: every core API
@@ -2706,6 +2707,10 @@ func fakeGitleaksBinary(t *testing.T, reportJSON string) string {
 	path := filepath.Join(t.TempDir(), "gitleaks")
 	script := `#!/bin/sh
 set -eu
+if [ "$#" -eq 1 ] && [ "$1" = "version" ]; then
+  printf '%s\n' '` + secretscan.GitleaksPinnedVersion + `'
+  exit 0
+fi
 report=""
 while [ "$#" -gt 0 ]; do
   if [ "$1" = "--report-path" ]; then

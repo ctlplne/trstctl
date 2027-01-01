@@ -3290,6 +3290,7 @@ func TestSignerIsolationAndCustodyStrengthGuardsStayRequired(t *testing.T) {
 	}
 
 	serveGo := read(t, "../internal/signing/serve.go")
+	requireSignerDescriptorSources(t, "SIGNER-005", serveGo)
 	for _, want := range []string{
 		"const maxMessageBytes = 1 << 20",
 		"const maxConcurrentStreams = 256",
@@ -3303,9 +3304,9 @@ func TestSignerIsolationAndCustodyStrengthGuardsStayRequired(t *testing.T) {
 		"signerpb.RegisterSignerServiceServer(srv, svc)",
 		"srv.GracefulStop()",
 		"svc.Shutdown()",
-		"os.MkdirAll(dir, 0o700)",
+		"parent.MkdirAll(name, 0o700)",
 		"listenPrivateUnixSocket(socketPath)",
-		"enforceExactSocketMode(socketPath, 0o600, os.Chmod)",
+		"enforceExactSocketMode(root, name, 0o600, root.Chmod)",
 		"newPeerAuthListener(ln, os.Geteuid(), opts.AllowInsecureDevNonLinux)",
 	} {
 		if !strings.Contains(serveGo, want) {
@@ -3316,12 +3317,12 @@ func TestSignerIsolationAndCustodyStrengthGuardsStayRequired(t *testing.T) {
 		"func listenUDS(socketPath string, opts ServeOptions) (net.Listener, error) {",
 		"if !peerCredentialsSupported() && !opts.AllowInsecureDevNonLinux {",
 		"ErrUnsupportedHardening",
-		"dir := filepath.Dir(socketPath)",
+		"root, err := openSocketDir(filepath.Dir(socketPath), true, 0o700)",
 		"ln, err := listenPrivateUnixSocket(socketPath)",
 	)
 	requireOrderedTokens(t, "SIGNER-005 serve.go fail-closed UDS setup", serveGo,
 		"ln, err := listenPrivateUnixSocket(socketPath)",
-		"if err := enforceExactSocketMode(socketPath, 0o600, os.Chmod); err != nil {",
+		"if err := enforceExactSocketMode(root, name, 0o600, root.Chmod); err != nil {",
 		"_ = ln.Close()",
 		"return nil, err",
 		"return newPeerAuthListener(ln, os.Geteuid(), opts.AllowInsecureDevNonLinux), nil",
@@ -3338,11 +3339,11 @@ func TestSignerIsolationAndCustodyStrengthGuardsStayRequired(t *testing.T) {
 	)
 	requireOrderedTokens(t, "SIGNER-005 serve.go exact UDS mode enforcement", serveGo,
 		"func enforceExactSocketMode(",
-		"info, err := os.Lstat(socketPath)",
+		"info, err := root.Lstat(name)",
 		"if info.Mode()&os.ModeSocket == 0 {",
 		"if info.Mode().Perm() == want.Perm() {",
-		"if err := chmod(socketPath, want.Perm()); err != nil {",
-		"info, err = os.Lstat(socketPath)",
+		"if err := chmod(name, want.Perm()); err != nil {",
+		"info, err = root.Lstat(name)",
 		"if info.Mode()&os.ModeSocket == 0 || info.Mode().Perm() != want.Perm() {",
 		"return nil",
 	)
@@ -5069,19 +5070,19 @@ func TestWireStrengthGuardsStayRequired(t *testing.T) {
 	)
 
 	signingServe := read(t, "../internal/signing/serve.go")
+	requireSignerDescriptorSources(t, "WIRE PROTECT", signingServe)
 	check("internal/signing/serve.go UDS and mTLS transport", signingServe,
 		"func ServeServerMTLS(",
 		"mtls.SignerServerCredentials(tlsCfg)",
 		"grpc.Creds(creds)",
-		"os.MkdirAll(dir, 0o700)",
-		// The bare os.Chmod(dir, 0o700) this used to anchor followed symlinks, so
-		// a symlink planted at the socket directory path had the signer chmod the
-		// attacker's target and then create its socket inside it. The directory
-		// now gets the same Lstat-based scrutiny the socket itself always had.
-		"enforceExactSocketDirMode(dir, 0o700)",
+		"parent.MkdirAll(name, 0o700)",
+		// Directory creation, identity inspection and mode correction are rooted.
+		// The Unix bind still uses socketPath; these checks do not prove that
+		// every ancestor-rename or TOCTOU case is eliminated.
+		"enforceSocketDirMode(root, dir, want)",
 		"os.ModeSymlink",
 		"listenPrivateUnixSocket(socketPath)",
-		"enforceExactSocketMode(socketPath, 0o600, os.Chmod)",
+		"enforceExactSocketMode(root, name, 0o600, root.Chmod)",
 		"newPeerAuthListener(ln, os.Geteuid(), opts.AllowInsecureDevNonLinux)",
 	)
 	signingSocketMode := read(t, "../internal/signing/socket_mode_unix.go")
@@ -5096,18 +5097,18 @@ func TestWireStrengthGuardsStayRequired(t *testing.T) {
 	)
 	requireOrderedTokens(t, "WIRE PROTECT: internal/signing/serve.go exact UDS mode enforcement", signingServe,
 		"func enforceExactSocketMode(",
-		"info, err := os.Lstat(socketPath)",
+		"info, err := root.Lstat(name)",
 		"if info.Mode()&os.ModeSocket == 0 {",
 		"if info.Mode().Perm() == want.Perm() {",
-		"if err := chmod(socketPath, want.Perm()); err != nil {",
-		"info, err = os.Lstat(socketPath)",
+		"if err := chmod(name, want.Perm()); err != nil {",
+		"info, err = root.Lstat(name)",
 		"if info.Mode()&os.ModeSocket == 0 || info.Mode().Perm() != want.Perm() {",
 	)
 	requireOrderedTokens(t, "WIRE PROTECT: internal/signing/serve.go unsupported-platform fail-closed gate", signingServe,
 		"func listenUDS(socketPath string, opts ServeOptions) (net.Listener, error) {",
 		"if !peerCredentialsSupported() && !opts.AllowInsecureDevNonLinux {",
 		"ErrUnsupportedHardening",
-		"dir := filepath.Dir(socketPath)",
+		"root, err := openSocketDir(filepath.Dir(socketPath), true, 0o700)",
 		"ln, err := listenPrivateUnixSocket(socketPath)",
 	)
 	peerAuth := read(t, "../internal/signing/peer.go")

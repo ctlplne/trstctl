@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4571 annotated sites across 38 rules. Each row is
+4578 annotated sites across 38 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -2157,13 +2157,13 @@ not this file.
 | `docs/ai_surface_placement_test.go:27` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/console_menu_names_test.go:64` | repository documentation (CWE-22) |
 | `docs/deferred_wipe_guard_test.go:47` | walking the repo's own tree (CWE-22) |
-| `docs/docs_test.go:2666` | test walks the repo's own checkout; no hostile symlink exposure (CWE-367) |
+| `docs/docs_test.go:2672` | test walks the repo's own checkout; no hostile symlink exposure (CWE-367) |
 | `docs/embedded_postgres_teardown_test.go:46` | walks this repository's own test sources (CWE-22) |
 | `docs/est_differential_test.go:190` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/protect_guards_completeness_test.go:293` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/protect_guards_test.go:966` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/protect_guards_test.go:1032` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
-| `docs/protect_guards_test.go:5249` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
+| `docs/protect_guards_test.go:5250` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/provenance/authorship_test.go:103` | test walks the repo's own checkout; no hostile symlink exposure (CWE-22, CWE-367) |
 | `docs/retired_names_test.go:50` | the walk stays inside the fixed source folders of this repository (CWE-22). |
 | `internal/agent/discovery/mcpconfig.go:136` | the agent inventories operator-configured roots; reading discovered paths is the product function (CWE-22, CWE-367) |
@@ -2274,7 +2274,7 @@ not this file.
 | `ee/whitelabel/email.go:126` | raster image data URI with a decodable base64 payload (CWE-79) |
 | `internal/assurance/customer_render.go:200` | the logo matched logoDataURI: a base64 PNG, JPEG, GIF or WebP data URI, never script-capable SVG or another scheme (CWE-79). |
 
-### G204 — CWE-78 OS command injection (557 sites)
+### G204 — CWE-78 OS command injection (561 sites)
 
 | Location | Reason |
 |---|---|
@@ -2451,7 +2451,11 @@ not this file.
 | `internal/ca/vaultpki/stock_test.go:28` | fixed Docker test-harness operations bounded by a context deadline (CWE-78) |
 | `internal/cli/access_tunnel_cap_cr037_test.go:88` | fixed stock-client command and this test's private kubeconfig (CWE-78) |
 | `internal/cli/cbom_scan.go:101` | the operator names the scanner and its arguments; running it is the command's purpose (CWE-78) |
-| `internal/cli/cli_test.go:2695` | test executes a fixed local tool or fixture it built itself (CWE-78) |
+| `internal/cli/cli_test.go:2696` | test executes a fixed local tool or fixture it built itself (CWE-78) |
+| `internal/cli/secret_scan_fixture_test.go:20` | test-owned fixture script queried only for its version without a shell (CWE-78) |
+| `internal/cli/secret_scan_fixture_test.go:30` | test-owned fixture script and literal argument vectors, without a shell (CWE-78) |
+| `internal/cli/secret_scan_fixture_test.go:37` | test-owned fixture script writes the report in this test's temporary directory (CWE-78) |
+| `internal/cli/secret_scan_fixture_test.go:89` | test operator's configured scanner queried only for its version without a shell (CWE-78) |
 | `internal/cli/ssh_krl_host_job_test.go:94` | the repository's own script, with settings in a test directory |
 | `internal/cli/ssh_krl_host_job_test.go:194` | the repository's own script, with settings in a test directory |
 | `internal/connector/localops.go:763` | operator-configured local-ops action command; running it is the feature (CWE-78) |
@@ -2994,11 +2998,11 @@ not this file.
 | `internal/server/report_schedule_name_conflict_served_test.go:33` | owner execute is required to traverse this private test directory. |
 | `internal/server/tenant_baseline_served_test.go:61` | owner execute is required to traverse this private test directory. |
 | `internal/signing/legacy_audit_migration_test.go:171` | intentionally writable file proves the refusal (CWE-732) |
-| `internal/signing/serve.go:247` | 0700 on a directory: the execute bit is required to traverse it (CWE-276) |
+| `internal/signing/serve.go:295` | 0700 on a directory: the execute bit is required to traverse it (CWE-276) |
 | `internal/signing/socket_dir_symlink_test.go:61` | deliberately widened so enforceExactSocketDirMode has something to tighten (CWE-276) |
 | `internal/signing/socket_dir_symlink_test.go:79` | the world-writable mode is the case this test proves is refused (CWE-276) |
-| `internal/signing/socket_mode_unix_test.go:207` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
-| `internal/signing/socket_mode_unix_test.go:245` | the test needs a group-readable directory to prove it is refused (CWE-276) |
+| `internal/signing/socket_mode_unix_test.go:209` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
+| `internal/signing/socket_mode_unix_test.go:247` | the test needs a group-readable directory to prove it is refused (CWE-276) |
 | `internal/tsa/http_test.go:112` | test reads its own fixture/tempdir path (CWE-22, CWE-276) |
 | `tools/dodcensus/proof/artifact_watch_linux_test.go:97` | adversarial mutation fixture (CWE-276) |
 | `tools/dodcensus/proof/proof_test.go:1024` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
@@ -3014,7 +3018,7 @@ not this file.
 | `tools/dodcensus/substrate_broker_test.go:166` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 | `tools/dodcensus/substrate_broker_test.go:293` | fixture mode in a test tempdir; the mode is part of the fixture (CWE-276) |
 
-### G304 — CWE-22 Path traversal (file inclusion via variable) (1129 sites)
+### G304 — CWE-22 Path traversal (file inclusion via variable) (1130 sites)
 
 | Location | Reason |
 |---|---|
@@ -3248,7 +3252,7 @@ not this file.
 | `docs/protect_guards_completeness_test.go:293` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/protect_guards_test.go:966` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/protect_guards_test.go:1032` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
-| `docs/protect_guards_test.go:5249` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
+| `docs/protect_guards_test.go:5250` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/provenance/authorship_test.go:38` | fixed sibling path inside the package's own directory (CWE-22) |
 | `docs/provenance/authorship_test.go:103` | test walks the repo's own checkout; no hostile symlink exposure (CWE-22, CWE-367) |
 | `docs/rego_examples_test.go:38` | a page of this repository's documentation (CWE-22) |
@@ -3543,7 +3547,7 @@ not this file.
 | `internal/cli/cli.go:137` | the operator names their own token file (CWE-22) |
 | `internal/cli/cli.go:700` | the operator explicitly names the public trust-bundle path (CWE-22) |
 | `internal/cli/cli.go:1318` | operator-passed local file argument on their own command line (CWE-22) |
-| `internal/cli/cli_test.go:2237` | test reads its own fixture/tempdir path (CWE-22) |
+| `internal/cli/cli_test.go:2238` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/cli/doctor/doctor_test.go:98` | test reads its own tempdir receipt (CWE-22) |
 | `internal/cli/doctor/probes_objectstore_test.go:50` | test reads its own tempdir receipt (CWE-22) |
 | `internal/cli/evaluate/cmd.go:93` | operator-named token file (CWE-22) |
@@ -3571,6 +3575,7 @@ not this file.
 | `internal/cli/revocation_compare.go:151` | operator-named local file (CWE-22) |
 | `internal/cli/revocation_compare.go:248` | operator-named local file (CWE-22) |
 | `internal/cli/saved_answer_test.go:178` | the test's own temporary file (CWE-22) |
+| `internal/cli/secret_scan_fixture_test.go:38` | reads the report this test just created in its owned temporary directory (CWE-22) |
 | `internal/cli/secret_scan_hook_test_cmd.go:48` | the operator names their own secret file (CWE-22) |
 | `internal/cli/secret_scan_hook_test_cmd.go:57` | the operator names their own payload file (CWE-22) |
 | `internal/cli/ssh_krl_host_job.go:67` | fixed names in the folder that the operator names (CWE-22, CWE-276) |
@@ -4148,7 +4153,7 @@ not this file.
 | `tools/trstctllint/upsertarbiter/upsertarbiter.go:287` | migration files under the repository store package (CWE-22) |
 | `tools/trstctllint/upsertarbiter/upsertarbiter_test.go:66` | test-only baseline dump to a path the operator chose via UPSERTARBITER_BASELINE_OUT (CWE-22) |
 
-### G306 — CWE-276 Incorrect default permissions (file write) (192 sites)
+### G306 — CWE-276 Incorrect default permissions (file write) (193 sites)
 
 | Location | Reason |
 |---|---|
@@ -4229,7 +4234,8 @@ not this file.
 | `internal/cli/access_tunnel_cap_cr037_test.go:24` | intentionally public old file proves the new kubeconfig is replaced with private mode (CWE-732) |
 | `internal/cli/cbom_scan_test.go:70` | the stand-in scanner must be executable (CWE-276) |
 | `internal/cli/cbom_scan_test.go:87` | executable stand-in (CWE-276) |
-| `internal/cli/cli_test.go:2725` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
+| `internal/cli/cli_test.go:2730` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
+| `internal/cli/secret_scan_fixture_test.go:60` | executable fixture in an owned test directory (CWE-276) |
 | `internal/cli/secret_scan_local.go:137` | a git hook must be executable; 0755 is the working minimum (CWE-276) |
 | `internal/config/known_env_names_test.go:96` | a tracked source file, not a secret (CWE-732) |
 | `internal/connector/localops_test.go:252` | fixture file in a test tempdir; the mode is part of the fixture (CWE-276) |
@@ -4523,7 +4529,7 @@ not this file.
 |---|---|
 | `internal/server/pam_discovery_mssql_lab_test.go:36` | fixed statements that set this lab up (CWE-89) |
 
-### G702 — CWE-78 OS command injection (taint) (68 sites)
+### G702 — CWE-78 OS command injection (taint) (69 sites)
 
 | Location | Reason |
 |---|---|
@@ -4535,6 +4541,7 @@ not this file.
 | `ee/enterpriseauth/cr071_ldap_distrust_test.go:25` | this test reruns its own fixed binary with a fixed test selector, no shell or untrusted argument (CWE-78) |
 | `internal/agent/discovery/pkcs11_softhsm_real_test.go:41` | fixed test-harness invocation of the OpenSC tool; the module path, token label and PIN come from the container harness environment, not from a request (CWE-78) |
 | `internal/agent/sessionobserve/observer_linux_test.go:101` | the proof's own traffic script, named by the proof runner (CWE-78) |
+| `internal/cli/secret_scan_fixture_test.go:89` | test operator's configured scanner queried only for its version without a shell (CWE-78) |
 | `internal/crypto/secret/protected_darwin_test.go:61` | execute this test binary with a fixed test selector and no shell |
 | `internal/crypto/ssh_signin_report_windows_test.go:33` | the fixed report script this test proves, run on the test host (CWE-78) |
 | `internal/crypto/windependents/rotation_native_windows_test.go:279` | exact compiler-output digest verified by the parent; absolute regular lab binary, fixed argv, no shell or credential argument (CWE-78) |
@@ -4596,7 +4603,7 @@ not this file.
 | `tools/dodcensus/proof/proof_test.go:1457` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `tools/dodcensus/runtime_runner.go:1036` | developer tool running fixed toolchain commands over the repo (CWE-78) |
 
-### G703 — CWE-22 Path traversal (taint) (250 sites)
+### G703 — CWE-22 Path traversal (taint) (251 sites)
 
 | Location | Reason |
 |---|---|
@@ -4678,6 +4685,7 @@ not this file.
 | `internal/cli/certificate_key_attestation_test.go:90` | test writes under t.TempDir (CWE-22) |
 | `internal/cli/pcas_succession_approval_test.go:59` | test writes under t.TempDir |
 | `internal/cli/pcas_succession_approval_test.go:130` | test writes under t.TempDir |
+| `internal/cli/secret_scan_fixture_test.go:85` | metadata-only check of the test operator's scanner path, required below to be an absolute regular executable (CWE-22) |
 | `internal/config/config.go:6199` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/config/config.go:6218` | operator-configured local file path from deployment config (CWE-22) |
 | `internal/connector/wasm/host/gen/main.go:37` | a developer tool reading the module the make target just built (CWE-22). |
