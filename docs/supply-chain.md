@@ -39,7 +39,7 @@ dependencies in the operator's environment.
 Unknown or denied metadata fails the applicable gate. Two reviewed Pulumi entries
 and the console's build-time caniuse-lite data package are bound to their exact
 package path, version, URL, archive integrity and original metadata, plus hashed
-local license evidence and [attribution notices](../deploy/iac/pulumi/trstctl-resources/THIRD_PARTY_NOTICES.md).
+local license evidence and [attribution notices](https://github.com/ctlplne/trstctl/blob/dev/deploy/iac/pulumi/trstctl-resources/THIRD_PARTY_NOTICES.md).
 The tail-file license file is MIT; spdx-exceptions contains SPDX identifier data
 under its declared CC-BY-3.0 terms. This grants no blanket exception for `SEE LICENSE`
 or Creative Commons licenses. The caniuse.com attribution and unchanged CC-BY-4.0
