@@ -44,7 +44,9 @@ func run(pass *analysis.Pass) (interface{}, error) {
 		body := string(bodyBytes)
 		isEE := isEEPath(sourcePath) || strings.HasPrefix(pass.Pkg.Path(), modulePath+"/ee")
 		isClient := !isEE && (isClientPath(sourcePath) || strings.HasPrefix(pass.Pkg.Path(), modulePath+"/clients/"))
-		checkSPDX(pass, file, sourcePath, isEE, isClient, body)
+		if !isCgoAuxiliaryFile(filename) {
+			checkSPDX(pass, file, sourcePath, isEE, isClient, body)
+		}
 		if !isEE {
 			checkCoreImports(pass, file, sourcePath)
 		}
@@ -212,4 +214,18 @@ func isRepoGoFile(filename, pkgPath string) bool {
 		}
 	}
 	return true
+}
+
+// isCgoAuxiliaryFile identifies the two Go compiler inputs produced by cgo.
+// Package loading ignores underscore-prefixed source names, so these are not
+// repository Go source. Only their repository SPDX check is inapplicable:
+// imports still pass through checkCoreImports. In particular, .cgo1.go files
+// retain the original source's header and are not exempt.
+func isCgoAuxiliaryFile(filename string) bool {
+	switch filepath.Base(filename) {
+	case "_cgo_gotypes.go", "_cgo_import.go":
+		return true
+	default:
+		return false
+	}
 }
