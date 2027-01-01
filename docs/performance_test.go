@@ -248,7 +248,7 @@ func TestMakeTestBoundsMainGraphAndSerializesRealPerformancePackages(t *testing.
 	// atomic first-party coverage and the lane's package parallelism.
 	runner := read(t, "../scripts/ci/go-test-units.py")
 	for _, want := range []string{
-		`base = [args.go, "test", "-race", "-count=1", f"-timeout={args.timeout}", "-covermode=atomic", f"-coverpkg={args.coverpkg}"]`,
+		`base = [args.go, "test", "-json", "-race", "-count=1", f"-timeout={args.timeout}", "-covermode=atomic", f"-coverpkg={args.coverpkg}"]`,
 		`base + [f"-p={args.parallelism}", f"-toolexec={ONE_LINK}", f"-coverprofile={profile}"] + plain`,
 	} {
 		if !strings.Contains(runner, want) {
