@@ -49,10 +49,5 @@ func freeProtected(region []byte) error {
 		return nil
 	}
 	Wipe(region)
-	unlockErr := unix.Munlock(region)
-	unmapErr := unix.Munmap(region)
-	if unlockErr != nil {
-		return unlockErr
-	}
-	return unmapErr
+	return completePhysicalRelease(func() error { return unix.Munlock(region) }, func() error { return unix.Munmap(region) })
 }

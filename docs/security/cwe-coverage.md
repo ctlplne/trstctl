@@ -60,7 +60,7 @@ coverage ledger applies to assets, applied to weaknesses.
 | CWE-190 | 740 | [cwe-register.md](cwe-register.md) |
 | CWE-78 | 630 | [cwe-register.md](cwe-register.md) |
 | CWE-276 | 361 | [cwe-register.md](cwe-register.md) |
-| CWE-? | 110 | [cwe-register.md](cwe-register.md) |
+| CWE-? | 113 | [cwe-register.md](cwe-register.md) |
 | CWE-918 | 95 | [cwe-register.md](cwe-register.md) |
 | CWE-200 | 77 | [cwe-register.md](cwe-register.md) |
 | CWE-1004 | 61 | [cwe-register.md](cwe-register.md) |

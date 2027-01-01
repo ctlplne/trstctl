@@ -3428,18 +3428,16 @@ func TestSignerIsolationAndCustodyStrengthGuardsStayRequired(t *testing.T) {
 	secretBuffer := read(t, "../internal/crypto/secret/buffer.go")
 	for _, want := range []string{
 		"Buffer holds secret material in locked, non-dumpable, zeroizable memory",
-		"region  []byte",
-		"data    []byte",
 		"func NewFrom(src []byte)",
 		"func (b *Buffer) Destroy()",
 		"Wipe(b.region)",
-		"_ = free(b.region)",
 		"runtime.KeepAlive(b)",
 	} {
 		if !strings.Contains(secretBuffer, want) {
 			t.Errorf("SIGNER-006: secret/buffer.go no longer contains %q; locked buffer zeroization proof weakened", want)
 		}
 	}
+	requireSecretBufferLifecycleSource(t, "SIGNER-006", secretBuffer)
 	secretLinux := read(t, "../internal/crypto/secret/mem_linux.go")
 	for _, want := range []string{
 		"unix.Mmap",

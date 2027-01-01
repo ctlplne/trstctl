@@ -82,11 +82,7 @@ func free(region []byte) error {
 	}
 	Wipe(region)
 	addr := uintptr(unsafe.Pointer(&region[0])) // #nosec G103 -- the address VirtualAlloc returned for this region (CWE-242)
-	unlockErr := windows.VirtualUnlock(addr, uintptr(len(region)))
-	if err := windows.VirtualFree(addr, 0, windows.MEM_RELEASE); err != nil {
-		return err
-	}
-	return unlockErr
+	return completePhysicalRelease(func() error { return windows.VirtualUnlock(addr, uintptr(len(region))) }, func() error { return windows.VirtualFree(addr, 0, windows.MEM_RELEASE) })
 }
 
 func roundUpToPage(n int) int {

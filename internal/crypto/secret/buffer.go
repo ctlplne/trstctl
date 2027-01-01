@@ -6,6 +6,7 @@ import (
 	"errors"
 	"runtime"
 	"sync"
+	"sync/atomic"
 )
 
 // ErrInvalidSize is returned by New when the requested size is not positive.
@@ -14,26 +15,32 @@ var ErrInvalidSize = errors.New("secret: size must be positive")
 // ErrDestroyed is returned by Use when the buffer has already been destroyed.
 var ErrDestroyed = errors.New("secret: buffer has been destroyed")
 
-// Buffer holds secret material in locked, non-dumpable, zeroizable memory. The
-// zero value is not usable; create buffers with New or NewFrom. Destroy is safe
-// to call multiple times and from multiple goroutines; callers must not use the
-// slice returned by Bytes after Destroy.
+// ErrReleaseIncomplete means an exclusive cleanup attempt could not complete.
+// The original owner remains revoked and retained; a later attempt may retry.
+var ErrReleaseIncomplete = errors.New("secret: physical release incomplete")
+
+// Buffer holds secret material in locked, non-dumpable, zeroizable memory when
+// its backend supports protection. New/NewFrom may use a heap fallback: it is
+// wiped and references dropped, without OS unmapping or locking. The zero value
+// is unusable. Create with New/NewFrom; Destroy is safe repeatedly/concurrently.
 //
-// Lifetime (AN-8): Destroy wipes AND releases the backing region — on Linux that
-// ends in munmap, so a slice handed out by Bytes becomes a dangling pointer the
-// instant Destroy returns. Any caller that may race a Destroy must read the
-// secret inside Use, which holds the read side of mu for the whole borrow and
-// therefore makes Destroy wait rather than unmap memory out from under it.
+// Lifetime (AN-8): TryDestroy checks backend cleanup; mapped/VirtualFree backends
+// confirm physical release. Heap cleanup does not mean an OS release occurred.
+// Every Bytes view is invalid after revocation, including failed cleanup.
+// Use guards admitted borrows; retain this Buffer until TryDestroy succeeds.
+// Logical closure or a void Destroy call cannot confirm backend completion.
 type Buffer struct {
-	mu      sync.RWMutex
-	region  []byte // full page-rounded backing region, released by free
-	data    []byte // user-facing view into region (region[:size])
-	release func([]byte) error
-	freed   bool
+	mu        sync.RWMutex
+	region    []byte // full backend-owned backing; page-rounded on native paths
+	data      []byte // user-facing view into region (region[:size])
+	release   func([]byte) error
+	freed     bool
+	revoked   atomic.Bool
+	completed atomic.Bool
 }
 
-// New allocates a zeroed Buffer of the given size in locked, non-dumpable
-// memory.
+// New allocates a zeroed Buffer using its platform backend. Protection requires
+// backend support; an ordinary heap fallback is not OS-locked or non-dumpable.
 func New(size int) (*Buffer, error) {
 	if size <= 0 {
 		return nil, ErrInvalidSize
@@ -59,8 +66,8 @@ func NewProtected(size int) (*Buffer, error) {
 	return &Buffer{region: region, data: region[:size:size], release: freeProtected}, nil
 }
 
-// NewFrom copies src into a new Buffer. src is not modified; callers that want
-// the source wiped should Wipe it themselves once the Buffer is created.
+// NewFrom copies src into a Buffer with New's backend guarantees; it leaves src
+// unchanged. Callers wipe src themselves when it is no longer needed.
 func NewFrom(src []byte) (*Buffer, error) {
 	b, err := New(len(src))
 	if err != nil {
@@ -78,8 +85,14 @@ func NewFrom(src []byte) (*Buffer, error) {
 // Destroy is possible — every key custodied by the signer, which serves both
 // Sign and DestroyKey — use Use instead.
 func (b *Buffer) Bytes() []byte {
+	if b.revoked.Load() {
+		return nil
+	}
 	b.mu.RLock()
 	defer b.mu.RUnlock()
+	if b.revoked.Load() {
+		return nil
+	}
 	return b.data
 }
 
@@ -92,9 +105,12 @@ func (b *Buffer) Bytes() []byte {
 // Use on the same Buffer: sync.RWMutex is not reentrant and does not starve
 // writers, so a nested borrow behind a queued Destroy deadlocks.
 func (b *Buffer) Use(fn func([]byte) error) error {
+	if b.revoked.Load() {
+		return ErrDestroyed
+	}
 	b.mu.RLock()
 	defer b.mu.RUnlock()
-	if b.freed {
+	if b.freed || b.revoked.Load() {
 		return ErrDestroyed
 	}
 	err := fn(b.data)
@@ -102,33 +118,77 @@ func (b *Buffer) Use(fn func([]byte) error) error {
 	return err
 }
 
-// Len returns the size of the secret in bytes (0 once destroyed).
+// Len returns the logical secret size (0 after revocation, not a physical-release proof).
 func (b *Buffer) Len() int {
+	if b.revoked.Load() {
+		return 0
+	}
 	b.mu.RLock()
 	defer b.mu.RUnlock()
+	if b.revoked.Load() {
+		return 0
+	}
 	return len(b.data)
 }
 
-// Destroy zeroizes the buffer and releases its backing memory. It is idempotent.
-// It takes the write side of mu, so it BLOCKS until every in-flight Use borrow
-// has returned; that wait is what makes "the region is gone" a true postcondition
-// instead of a use-after-free for whoever is still reading it. The wait is bounded
-// by one in-process private-key operation — there is no I/O inside a borrow.
+// Destroy revokes admission, waits for Use callbacks, and attempts backend cleanup.
+// Mapped/VirtualFree backends report physical release; heap fallback is wiped
+// and references dropped. Failure retains the original region for a later retry.
+// Completion-sensitive lifecycles retain this Buffer and check TryDestroy;
+// neither a void Destroy call nor heap cleanup alone proves physical unmapping.
 func (b *Buffer) Destroy() {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.freed {
+	b.revoked.Store(true)
+	if b.completed.Load() {
 		return
 	}
-	Wipe(b.region)
-	if b.release != nil {
-		_ = b.release(b.region)
-	} else {
-		_ = free(b.region)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	_ = b.destroyLocked()
+}
+
+// TryDestroy revokes admission and attempts exclusive backend cleanup without joining.
+// Nil confirms backend cleanup: heap fallback is wiped and references dropped, not OS-unmapped/locked;
+// mapped/VirtualFree backends confirm physical release. A live borrow or concurrent attempt returns ErrReleaseIncomplete.
+// Safe inside Use: it does not wait; the borrow must finish before wipe. Cleanup retry never reopens admission.
+func (b *Buffer) TryDestroy() error {
+	if b == nil || b.completed.Load() {
+		return nil
 	}
-	b.region = nil
+	b.revoked.Store(true)
+	if !b.mu.TryLock() {
+		if b.completed.Load() {
+			return nil
+		}
+		return ErrReleaseIncomplete
+	}
+	defer b.mu.Unlock()
+	return b.destroyLocked()
+}
+
+// A release callback reports backend cleanup: heap free is a no-op after wipe;
+// native unmap/VirtualFree success is physical release. Errors retain the region for retry.
+func (b *Buffer) destroyLocked() error {
+	if len(b.region) == 0 {
+		b.data = nil
+		b.freed = true
+		b.completed.Store(true)
+		return nil
+	}
+	Wipe(b.region)
 	b.data = nil
 	b.freed = true
+	var releaseErr error
+	if b.release != nil {
+		releaseErr = b.release(b.region)
+	} else {
+		releaseErr = free(b.region)
+	}
+	if releaseErr != nil {
+		return ErrReleaseIncomplete
+	}
+	b.region = nil
+	b.completed.Store(true)
+	return nil
 }
 
 // Wipe sets every byte of b to zero. runtime.KeepAlive prevents the compiler

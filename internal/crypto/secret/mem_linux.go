@@ -39,11 +39,7 @@ func free(region []byte) error {
 		return nil
 	}
 	_ = unix.Madvise(region, unix.MADV_DODUMP)
-	if err := unix.Munlock(region); err != nil {
-		_ = unix.Munmap(region)
-		return err
-	}
-	return unix.Munmap(region)
+	return completePhysicalRelease(func() error { return unix.Munlock(region) }, func() error { return unix.Munmap(region) })
 }
 
 func roundUpToPage(n int) int {

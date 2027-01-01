@@ -60,7 +60,7 @@ golangci-lint results do not replace that evidence.
 
 ## Waivers (accepted or false-positive, in-source, reasoned)
 
-4578 annotated sites across 38 rules. Each row is
+4581 annotated sites across 38 rules. Each row is
 generated from the `#nosec` comment at that exact line; edit the source,
 not this file.
 
@@ -1150,7 +1150,7 @@ not this file.
 | `internal/netconfine/netconfine_linux_test.go:165` | the outside listener answers on every address so the test proves the confined command reaches none of them |
 | `internal/server/spire_jwt_authorities_container_test.go:262` | the test's containers reach the served API through the Docker host gateway (CWE-200) |
 
-### G103 — CWE-? (unmapped rule) (86 sites)
+### G103 — CWE-? (unmapped rule) (89 sites)
 
 | Location | Reason |
 |---|---|
@@ -1167,6 +1167,9 @@ not this file.
 | `internal/crypto/secret/mem_windows.go:84` | the address VirtualAlloc returned for this region (CWE-242) |
 | `internal/crypto/secret/mem_windows_test.go:38` | reads the address of the region alloc returned, to check its alignment (CWE-242) |
 | `internal/crypto/secret/mem_windows_test.go:45` | the region's address, to query its lock and release state (CWE-242) |
+| `internal/crypto/secret/release_completion_darwin_test.go:42` | known owned public-fixture mapping address, used only for metadata. |
+| `internal/crypto/secret/release_completion_darwin_test.go:89` | known owned public-fixture mapping address, used only for metadata. |
+| `internal/crypto/secret/release_completion_darwin_test.go:151` | exact owned synthetic mapping address for metadata only; no retired bytes are accessed. |
 | `internal/crypto/winaccounts/native_windows.go:54` | synchronous native buffer-size query; raw is owned by NetAPI until the caller frees it (CWE-242) |
 | `internal/crypto/winaccounts/native_windows.go:61` | borrowed read-only view uses NetApiBufferSize-confirmed length, capped at 1 MiB; caller retains and frees the allocation (CWE-242) |
 | `internal/crypto/winaccounts/native_windows.go:67` | borrowed nonempty NetAPI buffer base; offset arithmetic never becomes a new pointer (CWE-242) |
@@ -2163,7 +2166,7 @@ not this file.
 | `docs/protect_guards_completeness_test.go:293` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/protect_guards_test.go:966` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/protect_guards_test.go:1032` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
-| `docs/protect_guards_test.go:5250` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
+| `docs/protect_guards_test.go:5248` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/provenance/authorship_test.go:103` | test walks the repo's own checkout; no hostile symlink exposure (CWE-22, CWE-367) |
 | `docs/retired_names_test.go:50` | the walk stays inside the fixed source folders of this repository (CWE-22). |
 | `internal/agent/discovery/mcpconfig.go:136` | the agent inventories operator-configured roots; reading discovered paths is the product function (CWE-22, CWE-367) |
@@ -3252,7 +3255,7 @@ not this file.
 | `docs/protect_guards_completeness_test.go:293` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/protect_guards_test.go:966` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/protect_guards_test.go:1032` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
-| `docs/protect_guards_test.go:5250` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
+| `docs/protect_guards_test.go:5248` | test reads its own fixture/tempdir path (CWE-22, CWE-367) |
 | `docs/provenance/authorship_test.go:38` | fixed sibling path inside the package's own directory (CWE-22) |
 | `docs/provenance/authorship_test.go:103` | test walks the repo's own checkout; no hostile symlink exposure (CWE-22, CWE-367) |
 | `docs/rego_examples_test.go:38` | a page of this repository's documentation (CWE-22) |
