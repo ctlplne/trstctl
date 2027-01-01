@@ -44,7 +44,7 @@ func TestPrivateUnixSocketCreatedWithExactModeBeforeChmod(t *testing.T) {
 	}
 
 	chmodCalled := false
-	err = enforceExactSocketMode(socketPath, 0o600, func(string, os.FileMode) error {
+	err = enforceExactSocketMode(socketModeTestRoot(t, socketPath), filepath.Base(socketPath), 0o600, func(string, os.FileMode) error {
 		chmodCalled = true
 		return unix.EINVAL
 	})
@@ -77,7 +77,7 @@ func TestExactSocketModeFailsClosedWhenCorrectionIsUnsupported(t *testing.T) {
 	t.Cleanup(func() { _ = ln.Close() })
 
 	chmodErr := errors.New("filesystem rejects socket chmod")
-	err = enforceExactSocketMode(socketPath, 0o600, func(string, os.FileMode) error { return chmodErr })
+	err = enforceExactSocketMode(socketModeTestRoot(t, socketPath), filepath.Base(socketPath), 0o600, func(string, os.FileMode) error { return chmodErr })
 	if !errors.Is(err, chmodErr) {
 		t.Fatalf("enforce loose socket mode error = %v, want chmod failure", err)
 	}
@@ -129,7 +129,7 @@ func TestExactSocketModeRejectsNonSocketsWithoutChmod(t *testing.T) {
 
 	for _, path := range []string{regularPath, symlinkPath} {
 		chmodCalled := false
-		err := enforceExactSocketMode(path, 0o600, func(string, os.FileMode) error {
+		err := enforceExactSocketMode(socketModeTestRoot(t, path), filepath.Base(path), 0o600, func(string, os.FileMode) error {
 			chmodCalled = true
 			return nil
 		})
@@ -146,10 +146,11 @@ func TestExactSocketModeCorrectsLooseSocketAndRechecks(t *testing.T) {
 	socketPath, ln := listenLooseUnixSocket(t)
 	t.Cleanup(func() { _ = ln.Close() })
 
+	root := socketModeTestRoot(t, socketPath)
 	chmodCalls := 0
-	err := enforceExactSocketMode(socketPath, 0o600, func(path string, mode os.FileMode) error {
+	err := enforceExactSocketMode(root, filepath.Base(socketPath), 0o600, func(name string, mode os.FileMode) error {
 		chmodCalls++
-		return os.Chmod(path, mode)
+		return root.Chmod(name, mode)
 	})
 	if err != nil {
 		t.Fatalf("correct loose socket mode: %v", err)
@@ -170,7 +171,7 @@ func TestExactSocketModeFailsWhenCorrectionDoesNotTakeEffect(t *testing.T) {
 	socketPath, ln := listenLooseUnixSocket(t)
 	t.Cleanup(func() { _ = ln.Close() })
 
-	if err := enforceExactSocketMode(socketPath, 0o600, func(string, os.FileMode) error { return nil }); err == nil {
+	if err := enforceExactSocketMode(socketModeTestRoot(t, socketPath), filepath.Base(socketPath), 0o600, func(string, os.FileMode) error { return nil }); err == nil {
 		t.Fatal("mode correction that reported success without changing the socket passed exact recheck")
 	}
 }
@@ -179,11 +180,12 @@ func TestExactSocketModeRejectsTypeSwapDuringCorrection(t *testing.T) {
 	socketPath, ln := listenLooseUnixSocket(t)
 	t.Cleanup(func() { _ = ln.Close() })
 
-	err := enforceExactSocketMode(socketPath, 0o600, func(path string, mode os.FileMode) error {
-		if err := os.Remove(path); err != nil {
+	root := socketModeTestRoot(t, socketPath)
+	err := enforceExactSocketMode(root, filepath.Base(socketPath), 0o600, func(name string, mode os.FileMode) error {
+		if err := root.Remove(name); err != nil {
 			return err
 		}
-		return os.WriteFile(path, nil, mode)
+		return root.WriteFile(name, nil, mode)
 	})
 	if err == nil {
 		t.Fatal("socket replaced by a regular file during correction passed the type recheck")
@@ -267,4 +269,16 @@ func TestC0121CheckSocketOwnerRejectsNonSocket(t *testing.T) {
 	if err := checkSocketOwner(sp); err != nil {
 		t.Fatalf("own socket rejected: %v", err)
 	}
+}
+
+// socketModeTestRoot gives correction callbacks the same descriptor boundary as
+// startup; fixtures never use the supplied relative name as an ambient path.
+func socketModeTestRoot(t *testing.T, socketPath string) *os.Root {
+	t.Helper()
+	root, err := os.OpenRoot(filepath.Dir(socketPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	return root
 }

@@ -175,21 +175,20 @@ func listenUDS(socketPath string, opts ServeOptions) (net.Listener, error) {
 	if !peerCredentialsSupported() && !opts.AllowInsecureDevNonLinux {
 		return nil, fmt.Errorf("%w: UDS peer credentials are unavailable; pass the explicit development override only for local non-Linux testing", ErrUnsupportedHardening)
 	}
-	dir := filepath.Dir(socketPath)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("create socket dir: %w", err)
-	}
-	if err := enforceExactSocketDirMode(dir, 0o700); err != nil {
+	root, err := openSocketDir(filepath.Dir(socketPath), true, 0o700)
+	if err != nil {
 		return nil, err
 	}
-	if err := os.Remove(socketPath); err != nil && !os.IsNotExist(err) {
+	defer func() { _ = root.Close() }()
+	name := filepath.Base(socketPath)
+	if err := root.Remove(name); err != nil && !os.IsNotExist(err) {
 		return nil, fmt.Errorf("remove stale socket: %w", err)
 	}
 	ln, err := listenPrivateUnixSocket(socketPath)
 	if err != nil {
 		return nil, fmt.Errorf("listen unix: %w", err)
 	}
-	if err := enforceExactSocketMode(socketPath, 0o600, os.Chmod); err != nil {
+	if err := enforceExactSocketMode(root, name, 0o600, root.Chmod); err != nil {
 		_ = ln.Close()
 		return nil, err
 	}
@@ -198,34 +197,83 @@ func listenUDS(socketPath string, opts ServeOptions) (net.Listener, error) {
 
 type socketChmodFunc func(string, os.FileMode) error
 
-// enforceExactSocketMode accepts the atomically-created mode without issuing a
-// redundant chmod. Some bind filesystems (notably Docker Desktop fakeowner)
-// reject mode-changing chmod on a Unix socket even though they honor umask at
-// bind time. A filesystem that did not honor the creation mask gets one strict
-// chmod attempt, followed by an exact type/mode recheck; it never gets a
-// permissions-only fallback.
-// enforceExactSocketDirMode gives the socket's directory the same scrutiny the
-// socket itself gets below, which it previously did not have.
-//
-// The old code called os.MkdirAll and then os.Chmod and trusted both. MkdirAll is
-// a no-op when the path already exists, and os.Chmod FOLLOWS SYMLINKS — so a
-// pre-existing symlink at the socket directory path meant this chmod'd the
-// attacker's target directory to 0700 and then created the signer's socket
-// inside it. That is the AN-4 isolated signer, the one process holding CA private
-// keys; its socket directory is precisely what must not be attacker-controlled.
-// Lstat is what makes the check symlink-safe, exactly as enforceExactSocketMode
-// already did for the socket.
-func enforceExactSocketDirMode(dir string, want os.FileMode) error {
-	info, err := os.Lstat(dir)
+// openSocketDir pins the actual socket directory. The temporary ancestor root
+// only bootstraps missing parents; socket inspection and mutation use the final
+// directory descriptor. OpenRoot alone follows a final symlink, so compare its
+// opened directory with the preceding no-follow inspection before trusting it.
+func openSocketDir(dir string, create bool, want os.FileMode) (*os.Root, error) {
+	absDir, err := filepath.Abs(dir)
 	if err != nil {
-		return fmt.Errorf("inspect socket dir: %w", err)
+		return nil, fmt.Errorf("resolve socket dir: %w", err)
+	}
+	dir = absDir
+	ancestor := filepath.Dir(dir)
+	name := filepath.Base(dir)
+	if ancestor == dir && filepath.IsAbs(dir) {
+		return nil, fmt.Errorf("socket dir must be a private directory, not the filesystem root")
+	}
+	var parent *os.Root
+	for {
+		var err error
+		parent, err = os.OpenRoot(ancestor)
+		if err == nil {
+			break
+		}
+		if !create || !os.IsNotExist(err) || filepath.Dir(ancestor) == ancestor {
+			return nil, fmt.Errorf("open socket dir parent: %w", err)
+		}
+		name = filepath.Join(filepath.Base(ancestor), name)
+		ancestor = filepath.Dir(ancestor)
+	}
+	defer func() { _ = parent.Close() }()
+	info, err := parent.Lstat(name)
+	if os.IsNotExist(err) && create {
+		if err := parent.MkdirAll(name, 0o700); err != nil {
+			return nil, fmt.Errorf("create socket dir: %w", err)
+		}
+		info, err = parent.Lstat(name)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("inspect socket dir: %w", err)
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("inspect socket dir: %s is a symlink; refusing to place the signer socket "+
+		return nil, fmt.Errorf("inspect socket dir: %s is a symlink; refusing to place the signer socket "+
 			"behind a link whose target this process does not control", dir)
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("inspect socket dir: %s is not a directory", dir)
+		return nil, fmt.Errorf("inspect socket dir: %s is not a directory", dir)
+	}
+	root, err := parent.OpenRoot(name)
+	if err != nil {
+		return nil, fmt.Errorf("open socket dir: %w", err)
+	}
+	opened, err := root.Stat(".")
+	if err != nil || !os.SameFile(info, opened) {
+		_ = root.Close()
+		return nil, fmt.Errorf("socket dir changed while opening its directory handle")
+	}
+	if err := enforceSocketDirMode(root, dir, want); err != nil {
+		_ = root.Close()
+		return nil, err
+	}
+	return root, nil
+}
+
+// enforceExactSocketDirMode keeps the path-based check used by callers that only
+// inspect an existing directory. The mode correction itself uses its pinned
+// descriptor; a replaced path cannot redirect chmod to another directory.
+func enforceExactSocketDirMode(dir string, want os.FileMode) error {
+	root, err := openSocketDir(dir, false, want)
+	if err != nil {
+		return err
+	}
+	return root.Close()
+}
+
+func enforceSocketDirMode(root *os.Root, dir string, want os.FileMode) error {
+	info, err := root.Stat(".")
+	if err != nil {
+		return fmt.Errorf("inspect socket dir: %w", err)
 	}
 	if info.Mode().Perm() == want.Perm() {
 		return nil
@@ -245,10 +293,10 @@ func enforceExactSocketDirMode(dir string, want os.FileMode) error {
 			"choose a private directory or set it to %04o yourself", dir, info.Mode().Perm(), want.Perm())
 	}
 	// #nosec G302 -- 0700 on a directory: the execute bit is required to traverse it (CWE-276)
-	if err := os.Chmod(dir, want.Perm()); err != nil {
+	if err := root.Chmod(".", want.Perm()); err != nil {
 		return fmt.Errorf("chmod socket dir: %w", err)
 	}
-	info, err = os.Lstat(dir)
+	info, err = root.Stat(".")
 	if err != nil {
 		return fmt.Errorf("reinspect socket dir: %w", err)
 	}
@@ -258,21 +306,24 @@ func enforceExactSocketDirMode(dir string, want os.FileMode) error {
 	return nil
 }
 
-func enforceExactSocketMode(socketPath string, want os.FileMode, chmod socketChmodFunc) error {
-	info, err := os.Lstat(socketPath)
+// enforceExactSocketMode accepts the atomically-created mode without a redundant
+// chmod, which fakeowner filesystems can reject. Any correction and exact
+// type/mode recheck stay within the already-pinned socket directory.
+func enforceExactSocketMode(root *os.Root, name string, want os.FileMode, chmod socketChmodFunc) error {
+	info, err := root.Lstat(name)
 	if err != nil {
 		return fmt.Errorf("inspect socket mode: %w", err)
 	}
 	if info.Mode()&os.ModeSocket == 0 {
-		return fmt.Errorf("inspect socket mode: %s is not a Unix socket", socketPath)
+		return fmt.Errorf("inspect socket mode: %s is not a Unix socket", name)
 	}
 	if info.Mode().Perm() == want.Perm() {
 		return nil
 	}
-	if err := chmod(socketPath, want.Perm()); err != nil {
+	if err := chmod(name, want.Perm()); err != nil {
 		return fmt.Errorf("chmod socket: %w", err)
 	}
-	info, err = os.Lstat(socketPath)
+	info, err = root.Lstat(name)
 	if err != nil {
 		return fmt.Errorf("reinspect socket mode: %w", err)
 	}
