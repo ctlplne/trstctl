@@ -4,11 +4,55 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+const fixtureEETerms = "Owned test fixture for commercial package scope. This is not the trstctl Enterprise license.\n"
+
+// The source-only Core job physically removes ee/. Scope tests therefore own
+// their two-edition repository: real public Core/client terms plus explicitly
+// synthetic commercial terms. No commercial license is inferred or invented.
+func noticeEditionFixture(t *testing.T) *os.Root {
+	t.Helper()
+	source, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := source.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	fixture, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := fixture.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	for _, name := range []string{"LICENSE", "NOTICE"} {
+		body, err := source.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = fixture.WriteFile(name, body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = fixture.Mkdir("ee", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err = fixture.WriteFile("ee/LICENSE", []byte(fixtureEETerms), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return fixture
+}
 
 func completeNoticeFixture(t *testing.T) (options, artifact, string) {
 	t.Helper()
@@ -105,6 +149,7 @@ func TestCompleteLegalBundlesKeepExistingScopes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			o, a, _ := completeNoticeFixture(t)
+			o.root = noticeEditionFixture(t).Name()
 			o.client, o.sourceOnly, a.paid = tc.client, tc.sourceOnly, tc.paid
 			dir := t.TempDir()
 			if err := write(o, a, dir); err != nil {
@@ -114,5 +159,47 @@ func TestCompleteLegalBundlesKeepExistingScopes(t *testing.T) {
 				t.Fatalf("complete %s bundle refused: %v", tc.name, err)
 			}
 		})
+	}
+}
+
+func TestCombinedLegalBundleRequiresAvailableAndExactEETerms(t *testing.T) {
+	o, a, _ := completeNoticeFixture(t)
+	fixture := noticeEditionFixture(t)
+	o.root, o.client, a.paid = fixture.Name(), false, true
+	dir := t.TempDir()
+	if err := write(o, a, dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := check(o, a, dir); err != nil {
+		t.Fatal(err)
+	}
+	replaceNoticePart(t, dir, eeLicenseName, []byte(fixtureEETerms), []byte("QA replaced the commercial terms.\n"))
+	if err := check(o, a, dir); err == nil {
+		t.Fatal("accepted a combined bundle with changed commercial terms")
+	}
+	// Keep a complete old bundle, then remove only the owned source's ee/.
+	// Neither generation nor verification may silently substitute Core terms.
+	if err := write(o, a, dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.Remove("ee/LICENSE"); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.Remove("ee"); err != nil {
+		t.Fatal(err)
+	}
+	if err := write(o, a, t.TempDir()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("combined generation without ee/: %v", err)
+	}
+	if err := check(o, a, dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("combined verification without ee/: %v", err)
+	}
+	a.paid = false
+	core := t.TempDir()
+	if err := write(o, a, core); err != nil {
+		t.Fatalf("Core generation without ee/: %v", err)
+	}
+	if err := check(o, a, core); err != nil {
+		t.Fatalf("Core verification without ee/: %v", err)
 	}
 }

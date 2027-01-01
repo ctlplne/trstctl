@@ -277,8 +277,18 @@ class Notices:
         self.commit = commit
         subprocess.run(["go", "build", "-o", str(self.binary), "./tools/notices"], cwd=ROOT, check=True)
 
-    def check(self, legal: Path, found: list[Path], commit: str, client: bool) -> str:
+    def check(self, legal: Path, found: list[Path], commit: str, client: bool,
+              version: str = "") -> str:
         args = [str(self.binary), "-root", str(ROOT), "-check", str(legal), "-commit", commit]
+        if version:
+            # The classified artifact filename supplies the expected release.
+            # Accept the producer's optional v prefix, then ask the unchanged
+            # checker to compare the complete source text using that exact value.
+            declared = re.findall(r"(?m)^Version:[ \t]+([^ \t\r\n]+)$",
+                                  (legal / "SOURCE.txt").read_text())
+            if len(declared) != 1 or declared[0].removeprefix("v") != version:
+                return "SOURCE.txt version differs from the artifact filename or is ambiguous"
+            args += ["-version", declared[0]]
         if client:
             args.append("-client")
         if not found:
@@ -378,7 +388,8 @@ def paid_findings(name: str, kind: str, folder: Path, findings: Findings) -> Non
             return
 
 
-def check_tree(name: str, kind: str, folder: Path, notices: Notices, findings: Findings) -> dict:
+def check_tree(name: str, kind: str, folder: Path, notices: Notices, findings: Findings,
+               version: str = "") -> dict:
     """Compare the license files of one opened artifact with its programs."""
     found = programs(folder)
     folders = legal_folders(folder)
@@ -401,7 +412,7 @@ def check_tree(name: str, kind: str, folder: Path, notices: Notices, findings: F
             if not (legal / "LICENSE").read_text().startswith("Mozilla Public License Version 2.0"):
                 problems.append("its LICENSE is not the text of clients/")
             continue
-        problem = notices.check(legal, found, next(iter(commits), ""), kind == "client")
+        problem = notices.check(legal, found, next(iter(commits), ""), kind == "client", version)
         if problem:
             problems.append(problem)
     for problem in problems:
@@ -410,15 +421,16 @@ def check_tree(name: str, kind: str, folder: Path, notices: Notices, findings: F
     return row
 
 
-def check_artifact(path: Path, kind: str, work: Path, notices: Notices, findings: Findings) -> dict:
+def check_artifact(path: Path, kind: str, work: Path, notices: Notices, findings: Findings,
+                   version: str = "") -> dict:
     folder = work / "opened" / path.name
     row = {"licenses": [], "notices": "not needed", "commits": set(), "components": 0}
     try:
         if kind in ("core", "nopaid", "client", "agent", "agent-terms"):
             unpack(path, folder)
             if path.name.startswith("trstctl-sdk-registry_"):
-                return check_registry(path.name, folder, work, notices, findings)
-            row = check_tree(path.name, kind, folder, notices, findings)
+                return check_registry(path.name, folder, work, notices, findings, version)
+            row = check_tree(path.name, kind, folder, notices, findings, version)
             if kind != "core":
                 paid_findings(path.name, kind, folder, findings)
         elif kind == "source":
@@ -443,7 +455,8 @@ def check_artifact(path: Path, kind: str, work: Path, notices: Notices, findings
     return row
 
 
-def check_registry(name: str, folder: Path, work: Path, notices: Notices, findings: Findings) -> dict:
+def check_registry(name: str, folder: Path, work: Path, notices: Notices, findings: Findings,
+                   version: str = "") -> dict:
     """The SDK registry holds one package per language, each with its own files."""
     total = {"licenses": license_names(folder), "notices": "complete", "commits": set(), "components": 0}
     packages = [p for p in folder.rglob("*") if p.name.endswith((".zip", ".whl", ".tgz", ".jar"))]
@@ -452,7 +465,7 @@ def check_registry(name: str, folder: Path, work: Path, notices: Notices, findin
     for package in packages:
         inside = work / "opened" / f"{name}.{package.name}"
         unpack(package, inside)
-        row = check_tree(f"{name}/{package.name}", "client", inside, notices, findings)
+        row = check_tree(f"{name}/{package.name}", "client", inside, notices, findings, version)
         paid_findings(f"{name}/{package.name}", "client", inside, findings)
         total["licenses"] = sorted(set(total["licenses"]) | set(row["licenses"]))
         total["commits"] |= row["commits"]
@@ -552,14 +565,14 @@ def manifest(folder: Path, images: list[str], commit: str) -> tuple[list[dict], 
                     unpack(beside, opened)
                     shutil.copyfile(path, opened / path.name)
                     program_kind = "agent" if path.name == "trstctl-agent.exe" else "nopaid"
-                    row.update(check_tree(path.name, program_kind, opened, notices, findings))
+                    row.update(check_tree(path.name, program_kind, opened, notices, findings, version))
                     paid_findings(path.name, program_kind, opened, findings)
                     row["notices"] += f" in {beside.name}"
                 else:
                     findings.add(path.name, f"its license files ({beside.name}) are not in the release")
                     row.update(licenses=[], notices="missing", commits=set(), components=0)
             else:
-                row.update(check_artifact(path, kind, work, notices, findings))
+                row.update(check_artifact(path, kind, work, notices, findings, version))
             if path.name.endswith("_manifest.json"):
                 recorded = json.loads(path.read_text()).get("source_commit")
                 row["commits"] = {recorded} if recorded else set()

@@ -53,6 +53,26 @@ with tempfile.TemporaryDirectory() as tmp:
 
     action = "trstctl-github-action-v9.9.9.tar.gz"
     assert findings(action, good) == [], findings(action, good)
+    # The filename, not SOURCE.txt's self-report, fixes the expected release.
+    # A self-consistent wrong version/source-archive pair must still be refused.
+    source_key = "licenses/SOURCE.txt"
+    source = good[source_key]
+    assert source.count(b"Version: v9.9.9\n") == 1
+    wrong_release = source.replace(b"v9.9.9", b"v9.9.8").replace(
+        b"trstctl_9.9.9_source.tar.gz", b"trstctl_9.9.8_source.tar.gz")
+    for bad_source in (wrong_release,
+                       source.replace(b"Version: v9.9.9\n", b""),
+                       source + b"Version: v9.9.9\n"):
+        found = findings(action, {**good, source_key: bad_source})
+        assert any("SOURCE.txt version differs from the artifact filename" in line
+                   for line in found), found
+    found = findings("trstctl-github-action-v9.9.8.tar.gz", good)
+    assert any("SOURCE.txt version differs from the artifact filename" in line
+               for line in found), found
+    # Both producer spellings are permitted only for the same filename version;
+    # the exact complete source text is still compared by tools/notices.
+    bare_version = source.replace(b"v9.9.9", b"9.9.9")
+    assert findings(action, {**good, source_key: bare_version}) == []
     for files, expected in (
             ({"action.yml": b"x"}, "holds no license files"),
             ({**good, "ee/code.go": b"package ee\n"}, "paid code"),
