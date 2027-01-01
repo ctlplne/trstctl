@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: LicenseRef-trstctl-EE
+# SPDX-License-Identifier: BUSL-1.1
 #
 # Self-test for pcas_no_skip_gate.sh (TEST-NOSKIP-001): prove the gate FAILS
 # when a gate-tagged package gains a t.Skip, and PASSES when none is present.
