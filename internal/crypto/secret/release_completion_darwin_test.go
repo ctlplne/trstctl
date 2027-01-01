@@ -181,18 +181,18 @@ func TestNativeDarwinMachOracleRejectsInvalidRanges(t *testing.T) {
 	}
 	pageBytes := uintptr(page)
 	for _, tc := range []struct {
-		name    string
+		name    []byte
 		address uintptr
 		length  uintptr
 	}{
-		{"zero-address", 0, pageBytes},
-		{"unaligned-address", 1, pageBytes},
-		{"zero-page", pageBytes, 0},
-		{"invalid-page-power", pageBytes, pageBytes + 1},
-		{"wrong-native-page", pageBytes, pageBytes / 2},
-		{"overflow", ^uintptr(0) & ^(pageBytes - 1), pageBytes},
+		{[]byte("zero-address"), 0, pageBytes},
+		{[]byte("unaligned-address"), 1, pageBytes},
+		{[]byte("zero-page"), pageBytes, 0},
+		{[]byte("invalid-page-power"), pageBytes, pageBytes + 1},
+		{[]byte("wrong-native-page"), pageBytes, pageBytes / 2},
+		{[]byte("overflow"), ^uintptr(0) & ^(pageBytes - 1), pageBytes},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(string(tc.name), func(t *testing.T) {
 			if mapped, err := darwinregiontest.MappedPage(tc.address, tc.length); err == nil || mapped {
 				t.Fatal("invalid mapping query did not fail closed")
 			}

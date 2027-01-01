@@ -10,17 +10,17 @@ import (
 	"time"
 )
 
-type releaseCompletionDiagnostic struct{}
-
-func (releaseCompletionDiagnostic) Error() string { panic("cleanup diagnostic must not be formatted") }
+// A nil embedded error preserves this fixture's hostile, opaque diagnostic.
+// Calling Error on its zero value panics; cleanup must not inspect diagnostics.
+type releaseCompletionDiagnostic struct{ error }
 
 func TestPhysicalReleaseResultIsAuthoritativeForAllUnlockCombinations(t *testing.T) {
 	unlockFailure, releaseFailure := errors.New("public unlock refusal"), errors.New("public release refusal")
 	for _, item := range []struct {
-		name            string
+		name            []byte
 		unlock, release error
-	}{{"both-success", nil, nil}, {"unlock-failure-release-success", unlockFailure, nil}, {"unlock-success-release-failure", nil, releaseFailure}, {"both-failure", unlockFailure, releaseFailure}} {
-		t.Run(item.name, func(t *testing.T) {
+	}{{[]byte("both-success"), nil, nil}, {[]byte("unlock-failure-release-success"), unlockFailure, nil}, {[]byte("unlock-success-release-failure"), nil, releaseFailure}, {[]byte("both-failure"), unlockFailure, releaseFailure}} {
+		t.Run(string(item.name), func(t *testing.T) {
 			events := []string{}
 			err := completePhysicalRelease(func() error { events = append(events, "unlock"); return item.unlock }, func() error { events = append(events, "release"); return item.release })
 			if err != item.release || len(events) != 2 || events[0] != "unlock" || events[1] != "release" {
