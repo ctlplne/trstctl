@@ -314,24 +314,13 @@ func (a *agentService) ClaimJobs(ctx context.Context, req *transport.ClaimJobsRe
 	// that claims everything and finishes nothing. Zero means no quota, and the
 	// Agents page shows the held count against the quota so a withheld claim is
 	// visible rather than a mystery.
-	if a.maxLiveClaims > 0 {
-		held, err := a.store.CountLiveAgentClaims(ctx, info.TenantID, agentRowID(info.TenantID, info.CommonName), time.Now().UTC())
-		if err != nil {
-			return nil, status.Error(codes.Unavailable, "live claim count is unavailable")
-		}
-		remaining := a.maxLiveClaims - held
-		if remaining <= 0 {
-			return &transport.ClaimJobsResponse{NextPollSeconds: agentJobPollSeconds}, nil
-		}
-		if remaining < limit {
-			limit = remaining
-		}
-	}
+	// Capacity and row claims must commit together. A separate count lets two
+	// authenticated clients each spend the same remaining slot.
 	kinds, err = a.withholdUpgradeOutsideWindow(ctx, info.TenantID, kinds)
 	if err != nil {
 		return nil, status.Error(codes.Unavailable, "rollout maintenance windows are unavailable")
 	}
-	claimed, err := a.store.ClaimAgentJobs(ctx, info.TenantID, agentRowID(info.TenantID, info.CommonName), kinds, info.Roles, limit, lease, time.Now().UTC())
+	claimed, err := a.store.ClaimAgentJobsWithQuota(ctx, info.TenantID, agentRowID(info.TenantID, info.CommonName), kinds, info.Roles, limit, a.maxLiveClaims, lease, time.Now().UTC())
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "claim agent jobs: %v", err)
 	}
@@ -571,6 +560,9 @@ func (a *agentService) ReportJobResult(ctx context.Context, req *transport.Repor
 		ok, err := a.store.ExtendAgentJobClaim(ctx, info.TenantID, agentID, req.JobID, req.Attempt, now, until)
 		if errors.Is(err, store.ErrUnsafeRollback) {
 			return &transport.ReportJobResultResponse{Accepted: false}, nil
+		}
+		if store.IsBusy(err) || store.IsUnavailable(err) {
+			return nil, status.Error(codes.Unavailable, "agent claim extension is temporarily unavailable; retry within the current lease")
 		}
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "extend agent job claim: %v", err)

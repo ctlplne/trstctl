@@ -33,6 +33,8 @@ func TestAJobStartsUnderItsOwnLeaseWhenTheControlPlaneIsSlow(t *testing.T) {
 		"confirmed":            {nil, 0, true},
 		"slow, lease ahead":    {status.Error(codes.DeadlineExceeded, "slow"), time.Minute, true},
 		"slow, lease over":     {status.Error(codes.DeadlineExceeded, "slow"), -time.Second, false},
+		"busy, lease ahead":    {status.Error(codes.Unavailable, "agent claim admission is busy"), time.Minute, true},
+		"busy, lease over":     {status.Error(codes.Unavailable, "agent claim admission is busy"), -time.Second, false},
 		"claim no longer held": {ErrJobClaimLost, time.Minute, false},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -390,6 +390,23 @@ const ConnectorTargetLanePrefix = "connector.bind:target:"
 // the empty demand follows kind-level rules alone — which is every row enqueued
 // before the vantage census existed.
 func (s *Store) ClaimAgentJobs(ctx context.Context, tenantID, agentID string, destinations, roles []string, limit int, lease time.Duration, now time.Time) ([]AgentJob, error) {
+	return s.claimAgentJobs(ctx, tenantID, agentID, destinations, roles, limit, 0, lease, now)
+}
+
+func agentClaimQuotaKey(tenantID, agentID string) string {
+	return "agent-claim-quota\x1f" + tenantID + "\x1f" + agentID
+}
+
+// ClaimAgentJobsWithQuota counts and claims under one database transaction.
+// Independent control planes using the same tenant/agent share this admission
+// lock. A competing poll returns no work immediately; it never waits for another
+// agent's execution or holds a process-local mutex across receiver I/O.
+// Zero maxLiveClaims preserves the existing unlimited quota policy.
+func (s *Store) ClaimAgentJobsWithQuota(ctx context.Context, tenantID, agentID string, destinations, roles []string, limit, maxLiveClaims int, lease time.Duration, now time.Time) ([]AgentJob, error) {
+	return s.claimAgentJobs(ctx, tenantID, agentID, destinations, roles, limit, maxLiveClaims, lease, now)
+}
+
+func (s *Store) claimAgentJobs(ctx context.Context, tenantID, agentID string, destinations, roles []string, limit, maxLiveClaims int, lease time.Duration, now time.Time) ([]AgentJob, error) {
 	if limit <= 0 || len(destinations) == 0 || lease <= 0 {
 		return nil, nil
 	}
@@ -402,8 +419,37 @@ func (s *Store) ClaimAgentJobs(ctx context.Context, tenantID, agentID string, de
 	now = now.UTC()
 	expires := now.Add(lease)
 
+	options := pgx.TxOptions{}
+	if maxLiveClaims > 0 {
+		// Capacity must see claims committed before admission. Tenant setup
+		// can establish a stale snapshot under a nondefault database isolation.
+		options.IsoLevel = pgx.ReadCommitted
+	}
 	var out []AgentJob
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+	err := s.withTenantTxOptions(ctx, tenantID, options, func(tx pgx.Tx) error {
+		if maxLiveClaims > 0 {
+			// Take admission before reading capacity and keep it through COMMIT.
+			// SKIP LOCKED alone protects rows, not the shared per-agent count.
+			var admitted bool
+			if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`,
+				agentClaimQuotaKey(tenantID, agentID)).Scan(&admitted); err != nil {
+				return err
+			}
+			if !admitted {
+				return nil
+			}
+			held, err := countLiveAgentClaimsTx(ctx, tx, tenantID, agentID, now)
+			if err != nil {
+				return err
+			}
+			remaining := maxLiveClaims - held
+			if remaining <= 0 {
+				return nil
+			}
+			if remaining < limit {
+				limit = remaining
+			}
+		}
 		// The canonical claim: pick the batch under FOR UPDATE SKIP LOCKED in a
 		// CTE, then update exactly those rows. Written as `IN (SELECT ... LIMIT)`
 		// the planner is free to re-evaluate the subquery per row, which silently
@@ -626,19 +672,32 @@ func stoppedUpgradeOrderTx(ctx context.Context, tx pgx.Tx, tenantID string, jobI
 	return stopped, err
 }
 
+var errAgentClaimExpiredDuringExtension = errors.New("store: agent claim expired while extending")
+
 // ExtendAgentJobClaim pushes a lease out while the agent is still working. It
 // only moves a lease the caller actually holds: an agent cannot extend another
 // agent's claim, which is what keeps "the holder is alive" a real statement.
+// Admission contention is retryable, not proof that the lease was taken back.
+// Database time after every row/update wait is authoritative; a captured request
+// time may refuse a lease sooner, but can never revive one that expired in a wait.
 func (s *Store) ExtendAgentJobClaim(ctx context.Context, tenantID, agentID string, jobID int64, attempt int, now, until time.Time) (bool, error) {
 	var extended bool
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+	err := s.withTenantTxOptions(ctx, tenantID, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		var admitted bool
+		if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`,
+			agentClaimQuotaKey(tenantID, agentID)).Scan(&admitted); err != nil {
+			return err
+		}
+		if !admitted {
+			return fmt.Errorf("%w: agent claim admission", ErrDatastoreBusy)
+		}
 		var destination, key string
 		var payload []byte
 		err := tx.QueryRow(ctx, `SELECT destination, idempotency_key, payload FROM outbox
 		 WHERE tenant_id=$1 AND id=$2 AND claimed_by_agent_id=$3::uuid
 		 AND claim_attempts=$4 AND claim_completed_at IS NULL
 		 AND agent_recalled_at IS NULL
-		 AND status='pending' AND claim_expires_at>$5`, tenantID, jobID, agentID, attempt, now.UTC()).Scan(&destination, &key, &payload)
+		 AND status='pending' AND claim_expires_at IS NOT NULL`, tenantID, jobID, agentID, attempt).Scan(&destination, &key, &payload)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -665,6 +724,28 @@ func (s *Store) ExtendAgentJobClaim(ctx context.Context, tenantID, agentID strin
 				return err
 			}
 		}
+		// Preserve identity/certificate-before-outbox ordering. Read the exact
+		// original deadline only after this attempt's row lock is acquired.
+		var originalExpiry time.Time
+		if err := tx.QueryRow(ctx, `SELECT claim_expires_at FROM outbox
+		 WHERE tenant_id=$1 AND id=$2 AND claimed_by_agent_id=$3::uuid
+		 AND claim_attempts=$4 AND claim_completed_at IS NULL
+		 AND agent_recalled_at IS NULL AND status='pending'
+		 AND claim_expires_at IS NOT NULL FOR UPDATE`, tenantID, jobID, agentID, attempt).Scan(&originalExpiry); errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		var checkedAt time.Time
+		if err := tx.QueryRow(ctx, `SELECT clock_timestamp() FROM outbox WHERE tenant_id=$1 AND id=$2`, tenantID, jobID).Scan(&checkedAt); err != nil {
+			return err
+		}
+		if !originalExpiry.After(now.UTC()) || !originalExpiry.After(checkedAt) {
+			return errAgentClaimExpiredDuringExtension
+		}
+		if !until.After(checkedAt) {
+			return fmt.Errorf("%w: requested claim extension elapsed during admission", ErrDatastoreBusy)
+		}
 		tag, err := tx.Exec(ctx,
 			`UPDATE outbox
 			    SET claim_expires_at = $4
@@ -676,14 +757,33 @@ func (s *Store) ExtendAgentJobClaim(ctx context.Context, tenantID, agentID strin
 			    AND status = 'pending'
 			    AND claim_attempts = $5
 			    AND claim_expires_at > $6`,
-			tenantID, agentID, jobID, until.UTC(), attempt, now.UTC())
+			tenantID, agentID, jobID, until.UTC(), attempt, checkedAt)
 		if err != nil {
 			return err
 		}
-		extended = tag.RowsAffected() == 1
+		if tag.RowsAffected() == 0 {
+			return nil
+		}
+		// An UPDATE may itself wait in a trigger. Checking the newly extended
+		// deadline would hide expiry of the original authority during that wait.
+		if err := tx.QueryRow(ctx, `SELECT clock_timestamp() FROM outbox WHERE tenant_id=$1 AND id=$2`, tenantID, jobID).Scan(&checkedAt); err != nil {
+			return err
+		}
+		if !originalExpiry.After(checkedAt) {
+			// Return an error inside the callback so the UPDATE is rolled back.
+			// Converting this to false before rollback would commit the revival.
+			return errAgentClaimExpiredDuringExtension
+		}
+		if !until.After(checkedAt) {
+			return fmt.Errorf("%w: requested claim extension elapsed during update", ErrDatastoreBusy)
+		}
+		extended = true
 		return nil
 	})
-	return extended, err
+	if errors.Is(err, errAgentClaimExpiredDuringExtension) {
+		return false, nil
+	}
+	return extended && err == nil, err
 }
 
 // ReleaseAgentJob hands a job back after a failed attempt, recording why. The
@@ -1380,15 +1480,24 @@ func (s *Store) LiveAgentClaims(ctx context.Context, tenantID string, now time.T
 func (s *Store) CountLiveAgentClaims(ctx context.Context, tenantID, agentID string, now time.Time) (int, error) {
 	var held int
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx,
-			`SELECT count(*)::int
-			   FROM outbox
-			  WHERE tenant_id = $1
-			    AND claimed_by_agent_id = $2::uuid
-			    AND claim_completed_at IS NULL
-			    AND delivered_at IS NULL
-			    AND claim_expires_at > $3`, tenantID, agentID, now.UTC()).Scan(&held)
+		var err error
+		held, err = countLiveAgentClaimsTx(ctx, tx, tenantID, agentID, now.UTC())
+		return err
 	})
+	return held, err
+}
+
+// The read-only fleet view and transactional admission use the same denominator.
+func countLiveAgentClaimsTx(ctx context.Context, tx pgx.Tx, tenantID, agentID string, now time.Time) (int, error) {
+	var held int
+	err := tx.QueryRow(ctx,
+		`SELECT count(*)::int
+		   FROM outbox
+		  WHERE tenant_id = $1
+		    AND claimed_by_agent_id = $2::uuid
+		    AND claim_completed_at IS NULL
+		    AND delivered_at IS NULL
+		    AND claim_expires_at > $3`, tenantID, agentID, now.UTC()).Scan(&held)
 	return held, err
 }
 

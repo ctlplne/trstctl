@@ -13,6 +13,8 @@ import (
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/dynsecret"
+	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -92,9 +94,49 @@ func TestServedLeaseDeadlinePreemptsSafetySweep(t *testing.T) {
 }
 
 func TestLeaseDeadlineRechecksAuthorityAndDrainsOtherGrants(t *testing.T) {
-	const tenant = "11111111-1111-4111-8111-111111111126"
+	const (
+		tenant              = "11111111-1111-4111-8111-111111111126"
+		lateKey             = "missed-expiry"
+		lateBinding         = "sha256:" + lateKey
+		expiredBeforeCreate = "requested lease expired before provider credential creation"
+	)
 	ctx := context.Background()
 	st, log, kek, outbox, provider, dispatcher := newDynamicSecretOutboxTestStack(t, tenant)
+	// Install before starting workers. Only this exact owned issue result is
+	// held until its immutable one-second deadline, so delivery must refuse it.
+	lateIssued := make(chan projections.DynamicSecretLeaseIssued, 1)
+	dispatcher.afterCanonicalAppend = func(event events.Event) error {
+		if event.TenantID != tenant || event.Type != projections.EventDynamicSecretLeaseIssued {
+			return nil
+		}
+		var issued projections.DynamicSecretLeaseIssued
+		if err := json.Unmarshal(event.Data, &issued); err != nil {
+			return err
+		}
+		if issued.IdempotencyKey != lateKey {
+			return nil
+		}
+		if issued.ID == "" || issued.TenantEpoch == "" || issued.RequestBinding != lateBinding ||
+			issued.Provider != provider.name || issued.Role != "reader" || issued.ExpiresAt.IsZero() ||
+			event.ID != dynamicSecretEventID(tenant, issued.TenantEpoch, "provider-issued", issued.ID) {
+			return errors.New("late-issued fixture does not own the canonical result")
+		}
+		timer := time.NewTimer(time.Until(issued.ExpiresAt))
+		defer timer.Stop()
+		select {
+		case <-t.Context().Done():
+			return context.Cause(t.Context())
+		case <-timer.C:
+		}
+		if time.Now().Before(issued.ExpiresAt) {
+			return errors.New("late-issued fixture released before the owned deadline")
+		}
+		select {
+		case lateIssued <- issued:
+		default:
+		}
+		return nil
+	}
 	srv, stop := startSecretIntegrationDispatcher(t, st, outbox, dispatcher)
 	defer stop()
 	build := func() *durableDynamicSecretLifecycle {
@@ -153,7 +195,73 @@ func TestLeaseDeadlineRechecksAuthorityAndDrainsOtherGrants(t *testing.T) {
 	if next, err := l.NextLeaseDeadline(ctx); err != nil || !next.Equal(renewed.ExpiresAt.Add(time.Minute)) {
 		t.Fatalf("lost extended lease %v %v", next, err)
 	}
-	late := issue("missed-expiry", time.Second)
+	returned, credential, issueErr := l.IssueBound(ctx, provider.name, "reader", time.Second, lateKey, lateBinding)
+	credentialBytes := len(credential)
+	secret.Wipe(credential)
+	if issueErr == nil || returned.ID != "" || credentialBytes != 0 {
+		t.Fatalf("expired issue was revealed: lease=%q credential_bytes=%d err=%v", returned.ID, credentialBytes, issueErr)
+	}
+	operation, err := st.GetDynamicSecretOperationByIdempotencyKey(ctx, tenant, lateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	late, err := st.GetDynamicSecretLease(ctx, tenant, operation.LeaseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !dynamicSecretOperationMatches(operation, "issue:"+late.ID, lateKey, lateBinding, "issue", late.ID) ||
+		operation.TenantEpoch != late.TenantEpoch || late.TenantID != tenant || late.IdempotencyKey != lateKey ||
+		late.RequestBinding != lateBinding || late.Provider != provider.name || late.Role != "reader" {
+		t.Fatal("late issue did not retain its exact owned operation and lease")
+	}
+	pendingEvent, found, err := log.EventByID(ctx, dynamicSecretEventID(tenant, late.TenantEpoch, "issue-requested", late.ID))
+	var pending projections.DynamicSecretLeasePending
+	if err != nil || !found || json.Unmarshal(pendingEvent.Data, &pending) != nil ||
+		pendingEvent.TenantID != tenant || pendingEvent.Type != projections.EventDynamicSecretLeasePending ||
+		pending.ID != late.ID || pending.TenantEpoch != late.TenantEpoch || pending.IdempotencyKey != lateKey ||
+		pending.RequestBinding != lateBinding || pending.Provider != provider.name || pending.Role != "reader" ||
+		!pending.ExpiresAt.Equal(pendingEvent.Time.Add(time.Second)) || !late.ExpiresAt.Equal(pending.ExpiresAt) ||
+		time.Now().Before(late.ExpiresAt) {
+		t.Fatal("late issue lost its immutable one-second command deadline", err)
+	}
+	providerCalls := 0
+	for _, request := range provider.Requests() {
+		if request.LeaseID == late.ID && request.TenantEpoch == late.TenantEpoch {
+			providerCalls++
+		}
+	}
+	switch late.State {
+	case store.DynamicSecretLeaseActive:
+		var issued projections.DynamicSecretLeaseIssued
+		select {
+		case issued = <-lateIssued:
+		default:
+			t.Fatal("expired delivery did not cross the exact issued-event deadline barrier")
+		}
+		want := dynamicLeaseDeliverable(late, time.Now())
+		if want == nil || issueErr.Error() != want.Error() || providerCalls != 1 || issued.ID != late.ID ||
+			issued.TenantEpoch != late.TenantEpoch || !issued.ExpiresAt.Equal(late.ExpiresAt) ||
+			late.BackendRef == "" || len(late.SealedCredential) == 0 {
+			t.Fatalf("late issued result did not preserve its precise refusal and cleanup owner: %v", issueErr)
+		}
+		t.Log("late issue crossed the issued-event deadline; no credential was delivered")
+	case store.DynamicSecretLeaseFailed:
+		// A busy worker may observe expiry before creating anything. That is a
+		// distinct safe outcome, not late-issued-delivery coverage or an error waiver.
+		var failure *dynamicIssueFailure
+		if !errors.As(issueErr, &failure) || failure.class != expiredBeforeCreate || late.LastError != expiredBeforeCreate ||
+			providerCalls != 0 || late.BackendRef != "" || len(late.SealedCredential) != 0 {
+			t.Fatalf("issue failed for a reason other than precise pre-creation expiry: %v", issueErr)
+		}
+		select {
+		case <-lateIssued:
+			t.Fatal("pre-creation expiry also retained an issued result")
+		default:
+		}
+		t.Log("late issue expired before provider creation; no provider call or credential exists")
+	default:
+		t.Fatalf("late issue has an unsupported terminal state %s: %v", late.State, issueErr)
+	}
 	time.Sleep(time.Until(late.ExpiresAt))
 	if _, err := l.RenewBound(ctx, late.ID, time.Minute, "renew-late", "sha256:renew-late"); !errors.Is(err, dynsecret.ErrLeaseNotActive) {
 		t.Fatalf("bound renewal after deadline: %v", err)
