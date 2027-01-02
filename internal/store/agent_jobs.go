@@ -521,13 +521,16 @@ func (s *Store) ClaimAgentJobs(ctx context.Context, tenantID, agentID string, de
 			        SELECT c.id
 			          FROM outbox AS c
 			          JOIN lane_heads AS h ON h.id = c.id
-			         ORDER BY c.id
+			         -- Ready turns age across independent lanes, including retained retry IDs.
+			         -- The legacy 1970 retry default must not outrank a job's creation.
+			         ORDER BY GREATEST(c.created_at, c.agent_next_attempt_at), c.id
 			         LIMIT $4
 			         FOR UPDATE OF c SKIP LOCKED
 			 )
 			 UPDATE outbox AS o
 			    SET claimed_by_agent_id = $2::uuid,
 			        claim_expires_at    = $6,
+			        agent_next_attempt_at = $5,
 			        claim_attempts      = o.claim_attempts + 1
 			   FROM claimable AS k
 			  WHERE o.id = k.id
