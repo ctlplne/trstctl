@@ -53,6 +53,12 @@ func TestPerfSmokeGateCoversEveryHotPath(t *testing.T) {
 	if len(report.Results) != len(HotPaths()) {
 		t.Fatalf("smoke results = %d, want %d", len(report.Results), len(HotPaths()))
 	}
+	if report.ResourceMetrics == nil || report.ResourceMetrics.CPUCount <= 0 || report.ResourceMetrics.Goroutines <= 0 {
+		t.Fatalf("smoke report missing captured process resource metrics: %+v", report.ResourceMetrics)
+	}
+	if !report.GateOK(SpeedReportOnly()) {
+		t.Fatalf("smoke report failed whole-report gate: %+v", report)
+	}
 	for _, result := range report.Results {
 		if !result.GateOK(SpeedReportOnly()) {
 			t.Fatalf("%s failed smoke SLO: %+v", result.HotPath, result)

@@ -158,6 +158,7 @@ func RunSmokeWithObservations(profile string, samples int, observations map[stri
 		GeneratedAt:         time.Now().UTC().Format(time.RFC3339),
 		MeasurementArtifact: MeasurementArtifact,
 		CapacityTiers:       capacityTierIDs(),
+		ResourceMetrics:     captureResourceMetrics(0),
 	}
 	for _, slo := range HotPaths() {
 		op, ok := ops[slo.HotPath]
