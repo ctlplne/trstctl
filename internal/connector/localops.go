@@ -432,7 +432,8 @@ func (o *localOps) Send(string, []byte) error {
 	return errors.New("connector: local target does not support raw network Send")
 }
 
-func (o *localOps) Request(*http.Request) (*http.Response, error) {
+func (o *localOps) Request(req *http.Request) (*http.Response, error) {
+	closeRequestBody(req)
 	return nil, errors.New("connector: local target does not support HTTP requests")
 }
 

@@ -38,6 +38,7 @@ func NewMemoryOps() *MemoryOps {
 // with an empty body. It lets the conformance suite drive API connectors
 // deterministically.
 func (m *MemoryOps) Request(req *http.Request) (*http.Response, error) {
+	defer closeRequestBody(req)
 	var body []byte
 	if req.Body != nil {
 		body, _ = io.ReadAll(req.Body)

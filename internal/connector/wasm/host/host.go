@@ -29,6 +29,7 @@ import (
 	"trstctl.com/trstctl/internal/connector/native"
 	"trstctl.com/trstctl/internal/connector/wasm/abi"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/secret"
 )
 
 // memoryLimitPages bounds one instance's linear memory (64 KiB pages: 256 MiB).
@@ -202,15 +203,20 @@ func hostSandbox(ctx context.Context, m api.Module, ptr, size uint32) uint64 {
 		return refused
 	}
 	var op abi.SandboxOp
+	defer func() {
+		wipe(op.Payload)
+		wipe(op.Data)
+		for _, f := range op.Files {
+			wipe(f.Data)
+		}
+		if op.Request != nil {
+			wipe(op.Request.Body)
+		}
+	}()
 	if err := json.Unmarshal(data, &op); err != nil {
 		return refused
 	}
 	res := perform(state.ctx, state.sb, op)
-	wipe(op.Payload)
-	wipe(op.Data)
-	for _, f := range op.Files {
-		wipe(f.Data)
-	}
 	encoded, err := json.Marshal(res)
 	if res.Response != nil {
 		wipe(res.Response.Body)
@@ -265,6 +271,17 @@ func perform(ctx context.Context, sb connector.Sandbox, op abi.SandboxOp) abi.Sa
 		if err != nil {
 			return fail(err)
 		}
+		if op.Request.HasBody && len(op.Request.Body) > 0 {
+			owner := &httpBodyOwner{data: op.Request.Body}
+			req.Body, err = owner.open()
+			if err != nil {
+				return fail(err)
+			}
+			req.GetBody = owner.open
+			// The live operation cleanup must not erase a transport-owned reader.
+			op.Request.Body = nil
+			defer owner.finish()
+		}
 		req.Header = op.Request.Header.Clone()
 		if req.Header == nil {
 			req.Header = http.Header{}
@@ -286,7 +303,68 @@ func perform(ctx context.Context, sb connector.Sandbox, op abi.SandboxOp) abi.Sa
 	return fail(fmt.Errorf("connector sandbox: unknown sandbox operation %q", op.Op))
 }
 
-func wipe(b []byte) { clear(b) }
+// httpBodyOwner retains one decoded body through synchronous retries/redirects
+// and any transport reader closed after Request returns. Completion revokes new
+// readers; the final Close erases bytes only after all admitted readers finish.
+// This does not make JSON or guest execution storage OS-protected.
+type httpBodyOwner struct {
+	mu      sync.Mutex
+	data    []byte
+	readers uint64
+	retired bool
+}
+
+type httpBodyReader struct {
+	owner  *httpBodyOwner
+	reader *bytes.Reader
+	closed bool
+}
+
+func (o *httpBodyOwner) open() (io.ReadCloser, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.retired || o.readers == ^uint64(0) {
+		return nil, errors.New("connector sandbox: request body is no longer available")
+	}
+	o.readers++
+	return &httpBodyReader{owner: o, reader: bytes.NewReader(o.data)}, nil
+}
+
+func (o *httpBodyOwner) finish() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.retired = true
+	o.eraseLocked()
+}
+
+func (o *httpBodyOwner) eraseLocked() {
+	if o.retired && o.readers == 0 {
+		wipe(o.data)
+		o.data = nil
+	}
+}
+
+func (r *httpBodyReader) Read(p []byte) (int, error) {
+	r.owner.mu.Lock()
+	defer r.owner.mu.Unlock()
+	if r.closed {
+		return 0, io.ErrClosedPipe
+	}
+	return r.reader.Read(p)
+}
+
+func (r *httpBodyReader) Close() error {
+	r.owner.mu.Lock()
+	defer r.owner.mu.Unlock()
+	if !r.closed {
+		r.closed = true
+		r.owner.readers--
+		r.owner.eraseLocked()
+	}
+	return nil
+}
+
+func wipe(b []byte) { secret.Wipe(b) }
 
 // randomSource feeds WASI random_get from the crypto boundary (AN-3).
 type randomSource struct{}

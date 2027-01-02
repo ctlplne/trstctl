@@ -93,7 +93,9 @@ type Sandbox interface {
 	Exec(name string, args ...string) error
 	// Request performs an HTTP request to an API target (requires net.dial for
 	// the request host). It is the primitive for API-based connectors (F5, the
-	// cloud certificate stores). The caller closes the response body.
+	// cloud certificate stores). Request closes req.Body on every outcome,
+	// possibly asynchronously after return when delegated to an HTTP transport.
+	// The caller closes the response body.
 	Request(req *http.Request) (*http.Response, error)
 }
 
@@ -143,7 +145,9 @@ type FileReader interface {
 // Requester is the optional HTTP capability of an Ops, implemented by API
 // connectors' Ops (real HTTP via NewHTTPOps, the in-memory double, a connector's
 // test server). An Ops that does not implement it cannot perform HTTP requests —
-// the sandbox reports that rather than silently succeeding.
+// the sandbox reports that rather than silently succeeding. Request closes the
+// request body on every outcome, including refusal; an HTTP transport may close
+// asynchronously after returning. The caller closes the response body.
 type Requester interface {
 	Request(req *http.Request) (*http.Response, error)
 }
@@ -256,13 +260,22 @@ func (s *sandbox) Request(req *http.Request) (*http.Response, error) {
 	host := req.URL.Host
 	if !s.grant.Allows(pluginhost.CapNetDial, host) {
 		s.denied++
+		closeRequestBody(req)
 		return nil, ErrDenied
 	}
 	r, ok := s.ops.(Requester)
 	if !ok {
+		closeRequestBody(req)
 		return nil, fmt.Errorf("connector: this target does not support HTTP requests")
 	}
 	return r.Request(req)
+}
+
+// closeRequestBody is only used where no asynchronous transport took ownership.
+func closeRequestBody(req *http.Request) {
+	if req != nil && req.Body != nil {
+		_ = req.Body.Close()
+	}
 }
 
 // Run deploys dep through connector c, enforcing c's declared capabilities over

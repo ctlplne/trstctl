@@ -208,6 +208,12 @@ func (s cloudSandbox) Request(req *http.Request) (*http.Response, error) {
 	if req == nil {
 		return nil, errors.New("connector: missing cloud request")
 	}
+	delegated := false
+	defer func() {
+		if !delegated && req.Body != nil {
+			_ = req.Body.Close()
+		}
+	}()
 	u := req.URL
 	if u == nil || u.Scheme != "https" || "https://"+u.Host != c.origin || u.User != nil || u.Opaque != "" || u.Fragment != "" ||
 		req.Host != "" && req.Host != u.Host || !strings.HasPrefix(u.Path, c.prefix) || path.Clean(u.Path) != u.Path || u.RawPath != "" ||
@@ -234,6 +240,7 @@ func (s cloudSandbox) Request(req *http.Request) (*http.Response, error) {
 		}
 		outgoing := req.Clone(req.Context())
 		outgoing.Header.Set("Authorization", secrettext.Prefixed("Bearer ", c.access.Bytes()))
+		delegated = true
 		resp, err := connector.RequestNoRedirect(s.Sandbox, outgoing)
 		if err != nil {
 			return nil, errors.New("connector: cloud request failed in transport")
