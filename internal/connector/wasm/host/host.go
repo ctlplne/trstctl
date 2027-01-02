@@ -43,6 +43,7 @@ type Runtime struct {
 	compiled wazero.CompiledModule
 	digest   string
 	closeMu  sync.Once
+	closeErr error
 }
 
 // New compiles module. Compilation is the expensive step and happens once.
@@ -98,9 +99,8 @@ func (r *Runtime) Digest() string { return r.digest }
 
 // Close releases the compiled module and every instance still running.
 func (r *Runtime) Close(ctx context.Context) error {
-	var err error
-	r.closeMu.Do(func() { err = r.rt.Close(ctx) })
-	return err
+	r.closeMu.Do(func() { r.closeErr = r.rt.Close(ctx) })
+	return r.closeErr
 }
 
 // callState is one operation's host-side state, reached by the host functions

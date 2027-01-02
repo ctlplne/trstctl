@@ -1508,7 +1508,7 @@ not this file.
 | `internal/clusterfuzz/internal_discovery_adcs_adcs/fuzz_test.go:71` | ParseUint bounds authority to 48 bits and this loop emits one byte at a time (CWE-190). |
 | `internal/cmdbsync/events.go:211` | bounded by MaxInt64 above. |
 | `internal/connector/confined_file_unix.go:23` | the link count is never negative (CWE-190) |
-| `internal/connector/wasm/host/host.go:159` | a wasm32 address, bounded by math.MaxUint32 just above (CWE-190). |
+| `internal/connector/wasm/host/host.go:160` | a wasm32 address, bounded by math.MaxUint32 just above (CWE-190). |
 | `internal/crypto/argon2id.go:86` | length of a stored KDF hash, far under the uint32 bound (CWE-190) |
 | `internal/crypto/bcfks/bcfks.go:302` | splitting a UTF-16 code unit into its two bytes (CWE-190) |
 | `internal/crypto/bcfks/bcfks.go:324` | the CCM length field size L is 2..8 (CWE-190) |
@@ -2461,7 +2461,7 @@ not this file.
 | `internal/cli/secret_scan_fixture_test.go:89` | test operator's configured scanner queried only for its version without a shell (CWE-78) |
 | `internal/cli/ssh_krl_host_job_test.go:94` | the repository's own script, with settings in a test directory |
 | `internal/cli/ssh_krl_host_job_test.go:194` | the repository's own script, with settings in a test directory |
-| `internal/connector/localops.go:763` | operator-configured local-ops action command; running it is the feature (CWE-78) |
+| `internal/connector/localops.go:764` | operator-configured local-ops action command; running it is the feature (CWE-78) |
 | `internal/connector/stock_proxy_test.go:53` | fixed test operations (CWE-78) |
 | `internal/connector/stock_proxy_test.go:64` | fixed test operations (CWE-78) |
 | `internal/connector/stock_proxy_test.go:146` | fixed test image (CWE-78) |
