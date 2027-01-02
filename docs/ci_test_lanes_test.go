@@ -459,7 +459,9 @@ func TestEditionsGateTestsThePackagesTheTagChanges(t *testing.T) {
 		"editions-gate: editions-gate-build editions-gate-tests",
 		"$(GO) build -tags trstctl_core -o /dev/null ./cmd/trstctl\n",
 		"for pkg in succession agentid reconcile decommission pqc estate adcsforests cmdbsync; do",
-		"git ls-files -z '*.go' | xargs -0 grep -l -E '^//go:build .*trstctl_core'",
+		`EDITIONS_TAGGED_PACKAGES = git ls-files -z '*.go' | xargs -0 sh -c 'grep -l -E "^//go:build .*trstctl_core" "$$@" || [ "$$?" -eq 1 ]' sh | { grep -v '/testdata/' || [ "$$?" -eq 1 ]; } | xargs -r -n1 dirname | sort -u | sed 's|^|./|'`,
+		`pkgs="$$( $(EDITIONS_TAGGED_PACKAGES) )" || { echo "FAIL: editions package selection failed" >&2; exit 1; };`,
+		"PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/editions-gate-selection_selftest.py",
 		"the editions gate tests nothing\"; exit 1;",
 		"$(GO) test -tags trstctl_core -count=1 $$pkgs",
 		"@$(GO) vet -tags trstctl_core ./...",
@@ -468,6 +470,9 @@ func TestEditionsGateTestsThePackagesTheTagChanges(t *testing.T) {
 		if !strings.Contains(makefile, want) {
 			t.Errorf("Makefile must contain %q", want)
 		}
+	}
+	if strings.Contains(makefile, "$(EDITIONS_TAGGED_PACKAGES) || true") {
+		t.Error("editions selector failure must stop the recipe before Go tests")
 	}
 }
 

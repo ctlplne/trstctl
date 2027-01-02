@@ -242,7 +242,8 @@ TEST_PACKAGE_LIST = $(GO) list $(GO_PACKAGES) | grep -v -E '^$(LIVE_PERF_IMPORT_
 TEST_MAX_UNIT_SECONDS ?= 360
 # The packages the trstctl_core build changes: every directory with a tracked Go file whose //go:build line
 # mentions trstctl_core (testdata excluded). The editions gate tests these under the tag.
-EDITIONS_TAGGED_PACKAGES = git ls-files -z '*.go' | xargs -0 grep -l -E '^//go:build .*trstctl_core' | grep -v '/testdata/' | xargs -n1 dirname | sort -u | sed 's|^|./|'
+# grep returns 1 for a valid batch with no match; normalize only that status.
+EDITIONS_TAGGED_PACKAGES = git ls-files -z '*.go' | xargs -0 sh -c 'grep -l -E "^//go:build .*trstctl_core" "$$@" || [ "$$?" -eq 1 ]' sh | { grep -v '/testdata/' || [ "$$?" -eq 1 ]; } | xargs -r -n1 dirname | sort -u | sed 's|^|./|'
 # CI builds the internal/server race + coverage test binary once (make
 # server-test-binary) and every server slice runs it (SERVER_TEST_BINARY);
 # locally each slice builds its own.
@@ -275,6 +276,7 @@ test-selftests: ## The test lanes' own self-tests (server slices, package shards
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/perf/live-baseline_selftest.py
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/perf/verify-soak-leak_test.py
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/go-test-units_selftest.py
+	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/editions-gate-selection_selftest.py
 	@bash scripts/ci/go-package-parallelism_selftest.sh
 	@set -euo pipefail; $(TEST_PACKAGE_LIST) | \
 		python3 scripts/ci/go-test-shard.py --shard 0 --shards $(TEST_SHARDS) --weights scripts/ci/go-test-weights.json --max-unit-seconds $(TEST_MAX_UNIT_SECONDS) --selftest
@@ -803,7 +805,7 @@ editions-gate-build: paid-code-check license-keys-check ## The paid code list, t
 # derived from the files so a newly tagged file is tested automatically (an empty list fails), and compiles every
 # package and test under the tag with go vet.
 editions-gate-tests: ## trstctl_core: test the packages the tag changes, and compile every package and test under it
-	@set -euo pipefail; pkgs="$$( $(EDITIONS_TAGGED_PACKAGES) || true )"; \
+	@set -euo pipefail; pkgs="$$( $(EDITIONS_TAGGED_PACKAGES) )" || { echo "FAIL: editions package selection failed" >&2; exit 1; }; \
 	[ -n "$$pkgs" ] || { echo "FAIL: no tracked Go file carries a trstctl_core build constraint; the editions gate tests nothing"; exit 1; }; \
 	echo ">> trstctl_core tests of the packages the tag changes: $$(echo $$pkgs)"; \
 	GOFLAGS="$${GOFLAGS:-} -timeout=$(SERVER_COMPLEMENTARY_TIMEOUT)" $(GO) test -tags trstctl_core -count=1 $$pkgs
