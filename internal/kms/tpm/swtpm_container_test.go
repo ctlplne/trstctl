@@ -4,6 +4,8 @@ package tpm_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -109,7 +111,25 @@ func swtpmDockerOutput(t *testing.T, timeout time.Duration, args ...string) ([]b
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput() // #nosec G204 -- fixed Docker test-harness operations bounded by a context deadline (CWE-78)
 	if ctx.Err() == context.DeadlineExceeded {
-		t.Fatalf("docker %s exceeded %s; the daemon may be unresponsive", strings.Join(args, " "), timeout)
+		return out, fmt.Errorf("docker %s exceeded %s; the daemon may be unresponsive: %w", strings.Join(args, " "), timeout, ctx.Err())
 	}
 	return out, err
+}
+
+// The executor must return a timeout to its caller: daemon probes skip, while
+// build/run callers fail. A zero deadline exercises the real helper without
+// launching Docker or waiting for its availability budget.
+func TestSwtpmDockerDeadlineIsReturnedToCaller(t *testing.T) {
+	for _, operation := range []string{"version", "build", "run"} {
+		t.Run(operation, func(t *testing.T) {
+			_, err := swtpmDockerOutput(t, 0, operation)
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("deadline was not returned to the caller: %v", err)
+			}
+			want := fmt.Sprintf("docker %s exceeded %s", operation, time.Duration(0))
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("deadline lost its bounded operation diagnostic: %v", err)
+			}
+		})
+	}
 }
