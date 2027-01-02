@@ -3,6 +3,7 @@
 package vaultpki_test
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"os/exec"
@@ -35,7 +36,7 @@ func TestStockOpenBaoCheck(t *testing.T) {
 	id, err := docker("run", "--detach", "--rm", "--publish", "127.0.0.1::8200", stockBaoImage,
 		"server", "-dev", "-dev-root-token-id="+root, "-dev-listen-address=0.0.0.0:8200")
 	if err != nil {
-		t.Fatalf("start OpenBao: %v", err)
+		t.Fatalf("start OpenBao: %v; stderr=%q", err, stockOpenBaoStartStderr(err, []byte(root)))
 	}
 	t.Cleanup(func() { _, _ = docker("rm", "--force", id) })
 	address, err := docker("port", id, "8200/tcp")
@@ -82,4 +83,66 @@ bao token create -policy=signer -field=token`)
 	if steps := check("web", []byte("not-a-token")); steps["token"] {
 		t.Fatalf("a wrong token passed: %v", steps)
 	}
+}
+
+// Startup happens before OpenBao mints a credential. Keep diagnostics confined to
+// this operation: later docker exec stdout may be the newly issued token.
+func stockOpenBaoStartStderr(err error, rootToken []byte) []byte {
+	exit, ok := err.(*exec.ExitError)
+	if !ok {
+		return nil
+	}
+	out := bytes.Clone(exit.Stderr)
+	if len(rootToken) != 0 {
+		out = bytes.ReplaceAll(out, rootToken, []byte("[redacted]"))
+	}
+	const limit = 4096
+	if len(out) > limit {
+		out = append(out[:limit:limit], []byte("\n[truncated]")...)
+	}
+	return out
+}
+
+func TestStockOpenBaoStartupStderrDiagnostics(t *testing.T) {
+	t.Run("non-exit-errors-have-no-stderr", func(t *testing.T) {
+		if got := stockOpenBaoStartStderr(context.Canceled, []byte("fixture-root")); got != nil {
+			t.Fatalf("non-exit error diagnostic: %q", got)
+		}
+	})
+	t.Run("nil-error-has-no-stderr", func(t *testing.T) {
+		if got := stockOpenBaoStartStderr(nil, nil); got != nil {
+			t.Fatalf("nil error diagnostic: %q", got)
+		}
+	})
+	t.Run("startup-stderr-retained-and-root-redacted", func(t *testing.T) {
+		original := []byte("daemon refused fixture-root: fixture-root\n")
+		before := bytes.Clone(original)
+		exit := &exec.ExitError{Stderr: original}
+		got := stockOpenBaoStartStderr(exit, []byte("fixture-root"))
+		if !bytes.Equal(got, []byte("daemon refused [redacted]: [redacted]\n")) {
+			t.Fatalf("startup diagnostic: %q", got)
+		}
+		if !bytes.Equal(original, before) {
+			t.Fatal("diagnostic changed the original captured stderr")
+		}
+	})
+	t.Run("redaction-precedes-output-bound", func(t *testing.T) {
+		original := append(bytes.Repeat([]byte("x"), 4090), []byte("fixture-root trailing")...)
+		before := bytes.Clone(original)
+		got := stockOpenBaoStartStderr(&exec.ExitError{Stderr: original}, []byte("fixture-root"))
+		if len(got) != 4096+len("\n[truncated]") || !bytes.HasSuffix(got, []byte("\n[truncated]")) {
+			t.Fatalf("unbounded or unmarked diagnostic: length %d", len(got))
+		}
+		if bytes.Contains(got, []byte("fixture")) || !bytes.Equal(original, before) {
+			t.Fatal("bound exposed a partial root token or changed captured stderr")
+		}
+	})
+	t.Run("returned-diagnostic-does-not-alias-stderr", func(t *testing.T) {
+		original := []byte("daemon refused")
+		got := stockOpenBaoStartStderr(&exec.ExitError{Stderr: original}, nil)
+		got[0] = 'D'
+		if !bytes.Equal(original, []byte("daemon refused")) {
+			t.Fatal("returned diagnostic aliases the original captured stderr")
+		}
+	})
 }

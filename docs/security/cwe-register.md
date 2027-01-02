@@ -2451,7 +2451,7 @@ not this file.
 | `internal/api/incident_ca_anchors_add_test.go:17` | the test's own harmless command (CWE-78) |
 | `internal/ca/shellca/shellca.go:120` | the shell-CA backend exists to run the operator's configured signing command (CWE-78) |
 | `internal/ca/smallstep/stock_test.go:42` | fixed Docker test-harness operations bounded by a context deadline (CWE-78) |
-| `internal/ca/vaultpki/stock_test.go:28` | fixed Docker test-harness operations bounded by a context deadline (CWE-78) |
+| `internal/ca/vaultpki/stock_test.go:29` | fixed Docker test-harness operations bounded by a context deadline (CWE-78) |
 | `internal/cli/access_tunnel_cap_cr037_test.go:88` | fixed stock-client command and this test's private kubeconfig (CWE-78) |
 | `internal/cli/cbom_scan.go:101` | the operator names the scanner and its arguments; running it is the command's purpose (CWE-78) |
 | `internal/cli/cli_test.go:2696` | test executes a fixed local tool or fixture it built itself (CWE-78) |
