@@ -125,8 +125,14 @@ update the reviewed digest and matching Dockerfile defaults, and refresh
 the managed-key proof identities. Release jobs repeat the comparison so a
 later change still stops publication.
 
-Scheduled CI measures endurance, replay bursts and live throughput on `main`.
-Full releases run those three tests on the tagged commit. A v0.7 beta tag
+Scheduled CI measures endurance and replay correctness on `main`.
+Full releases retain those resource/correctness load tests on the tagged commit.
+Strict smoke/live speed qualification runs independently in `performance.yml`;
+every `dev` push starts it without promoting main. Schedule and manual triggers
+remain for when the workflow is available on the default branch. An active run
+continues, but GitHub retains at most one pending run per event/ref concurrency
+group; a later push can replace that pending run. Latency and throughput misses
+are not v0.8 release blockers. A v0.7 beta tag
 instead repeats the installer checks and Compose PKI conformance. Both profiles
 require the same green main checks, including all 29 privileged access and
 secrets results. The repository owner can [audit live branch protection manually](#manual-branch-protection-audit).
@@ -140,7 +146,10 @@ The scheduled endurance and replay tests run outside the pull-request path.
 `captured soak / leak gate` records sustained load and verifies that the analyzer
 detects an induced leak. `spine burst / replay-outbox gate` starts embedded
 PostgreSQL and JetStream and checks a replay burst with `scripts/perf/soak.sh --in`.
-Both publish evidence. Each exemption has a reason in `docs/branch_protection_test.go`.
+Both publish evidence. The separate `performance qualification / strict live` and
+`performance qualification / strict smoke and capacity` checks retain strict
+benchmarks and regression evidence without blocking v0.8 on speed alone.
+Each exemption has a reason in `docs/branch_protection_test.go`.
 
 To run the full endurance check on the current `main` commit, use
 `gh workflow run ci.yml --ref main -f release_gates=true`. GitHub records the
@@ -174,8 +183,9 @@ they run **in parallel**:
 
 - `test` calls `ci.yml` on the exact tagged ref. A v0.7 beta repeats the
   installer and packaging checks in the Helm lane and the Compose PKI journey.
-  Other tags run captured soak, spine burst and perf live. The full soak takes
-  about two hours.
+  Other tags run captured soak and spine-burst resource/correctness checks.
+  The full soak keeps 480 windows and takes about two hours. Strict live speed
+  qualification is independent; its original thresholds and reports remain.
 - `required-checks` runs `scripts/ci/verify-required-checks.sh` and verifies the
   tag commit has every required CI/security check green. This is the proof that
   the full lanes passed for the tag.

@@ -558,7 +558,7 @@ not this file.
 | `internal/outboundcred/outboundcred_test.go:24` | a reference name, no credential value (CWE-798) |
 | `internal/outboundcred/outboundcred_test.go:88` | a reference name, no credential value (CWE-798) |
 | `internal/perf/capacity.go:11` | identifier/constant matching the secret-name heuristic; no credential value present (CWE-798) |
-| `internal/perf/perf_test.go:312` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
+| `internal/perf/perf_test.go:315` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/perf/scale.go:63` | a fabricated credential only the in-process ACM double accepts (CWE-798) |
 | `internal/projections/apitoken_test.go:59` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
 | `internal/projections/cli_api_test.go:90` | fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798) |
@@ -2029,9 +2029,9 @@ not this file.
 | `scripts/perf/cmd/soakcapture/main.go:280` | bounded value packing in a developer tool, not a served binary (CWE-190) |
 | `scripts/perf/cmd/soakcapture/main.go:281` | bounded value packing in a developer tool, not a served binary (CWE-190) |
 | `scripts/perf/cmd/soakcapture/main.go:452` | bounded value packing in a developer tool, not a served binary (CWE-190) |
-| `scripts/perf/cmd/spineburst/main.go:684` | bounded value packing in a developer tool, not a served binary (CWE-190) |
-| `scripts/perf/cmd/spineburst/main.go:685` | bounded value packing in a developer tool, not a served binary (CWE-190) |
-| `scripts/perf/cmd/spineburst/main.go:709` | bounded value packing in a developer tool, not a served binary (CWE-190) |
+| `scripts/perf/cmd/spineburst/main.go:703` | bounded value packing in a developer tool, not a served binary (CWE-190) |
+| `scripts/perf/cmd/spineburst/main.go:704` | bounded value packing in a developer tool, not a served binary (CWE-190) |
+| `scripts/perf/cmd/spineburst/main.go:728` | bounded value packing in a developer tool, not a served binary (CWE-190) |
 | `tools/dodcensus/proof/launched.go:500` | bounded value packing in a developer tool, not a served binary (CWE-190) |
 | `tools/dodcensus/proof/launched.go:1353` | bounded process identity comparison (CWE-190) |
 | `tools/dodcensus/proof/launched.go:1385` | bounded value packing in a developer tool, not a served binary (CWE-190) |
@@ -2815,7 +2815,7 @@ not this file.
 | `internal/tsa/http_test.go:48` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/tsa/http_test.go:75` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `internal/tsa/tsa_rfc3161_test.go:128` | test executes a fixed local tool or fixture it built itself (CWE-78) |
-| `scripts/perf/cmd/perfgate/main_test.go:28` | test executes a fixed local tool or fixture it built itself (CWE-78) |
+| `scripts/perf/cmd/perfgate/main_test.go:32` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `scripts/perf/cmd/soakcapture/main_test.go:70` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `scripts/perf/cmd/soakgate/main_test.go:133` | test executes a fixed local tool or fixture it built itself (CWE-78) |
 | `tools/dodcensus/connector_substrate_test.go:306` | test executes a fixed local tool or fixture it built itself (CWE-78) |
@@ -2908,7 +2908,7 @@ not this file.
 | `scripts/perf/cmd/capacitycalibrate/main.go:137` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
 | `scripts/perf/cmd/perfgate/main.go:53` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
 | `scripts/perf/cmd/scalegate/main.go:52` | developer tool writing a run receipt; the mode is intentional (CWE-276) |
-| `scripts/perf/cmd/soakgate/main.go:206` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
+| `scripts/perf/cmd/soakgate/main.go:209` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
 | `scripts/perf/cmd/spineburst/main.go:171` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
 | `tools/dodcensus/main.go:1356` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
 | `tools/notices/notices.go:289` | public files in a package (CWE-276) |
@@ -3715,7 +3715,7 @@ not this file.
 | `internal/objectstore/config.go:38` | operator-configured CA bundle path (CWE-22) |
 | `internal/perf/host_pressure.go:40` | a fixed file of the proc file system, or a test's copy (CWE-22) |
 | `internal/perf/host_pressure.go:70` | a fixed file of the proc file system, or a test's copy (CWE-22) |
-| `internal/perf/smoke.go:180` | perf harness reading its own artifact path (CWE-22) |
+| `internal/perf/smoke.go:181` | perf harness reading its own artifact path (CWE-22) |
 | `internal/pluginhost/containment_test.go:122` | test reads its own fixture/tempdir path (CWE-22) |
 | `internal/pluginhost/highwater.go:47` | the operator's own record (CWE-22) |
 | `internal/pluginhost/load_without_effects_test.go:36` | owned canary under t.TempDir (CWE-22). |
@@ -4038,7 +4038,7 @@ not this file.
 | `internal/webui/source_digest_test.go:82` | fixed repository path (CWE-22) |
 | `scripts/perf/cmd/capacitycalibrate/main.go:343` | developer tool reading the repo paths it is pointed at (CWE-22) |
 | `scripts/perf/cmd/soakcapture/main_test.go:81` | test reads its own fixture/tempdir path (CWE-22) |
-| `scripts/perf/cmd/soakgate/main.go:216` | developer tool reading the repo paths it is pointed at (CWE-22) |
+| `scripts/perf/cmd/soakgate/main.go:219` | developer tool reading the repo paths it is pointed at (CWE-22) |
 | `scripts/perf/cmd/soakgate/main_test.go:56` | test reads its own fixture/tempdir path (CWE-22) |
 | `scripts/perf/cmd/soakgate/main_test.go:139` | test reads its own fixture/tempdir path (CWE-22) |
 | `tools/agentsign/main.go:69` | named on the command line by the release job (CWE-22) |
@@ -4336,7 +4336,7 @@ not this file.
 | `scripts/perf/cmd/perfgate/main.go:56` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
 | `scripts/perf/cmd/scalegate/main.go:55` | developer tool writing a run receipt; the mode is intentional (CWE-276) |
 | `scripts/perf/cmd/soakcapture/main.go:106` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
-| `scripts/perf/cmd/soakgate/main.go:209` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
+| `scripts/perf/cmd/soakgate/main.go:212` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
 | `scripts/perf/cmd/spineburst/main.go:174` | developer tool writing repo/dist artifacts; the mode is intentional (CWE-276) |
 | `tools/agentsign/main.go:136` | a public manifest (CWE-276) |
 | `tools/dodcensus/proof/artifact_watch_linux_test.go:65` | private test fixture (CWE-276) |

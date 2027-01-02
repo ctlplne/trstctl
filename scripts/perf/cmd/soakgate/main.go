@@ -113,7 +113,7 @@ func main() {
 	}
 	writeReport(*out, *printPretty, report)
 
-	if !report.Summary.OK {
+	if !report.GateOK(perf.SpeedReportOnly()) {
 		for _, trend := range report.Trends {
 			if !trend.OK {
 				fmt.Fprintf(os.Stderr, "breached: %s (%s) observed %.4g, limit %.4g, peak %.4g %s\n",
@@ -121,6 +121,9 @@ func main() {
 			}
 		}
 		fail("soak gate failed: %d of %d metrics breached (leak slope or SLO breach)", report.Summary.Breached, report.Summary.Metrics)
+	}
+	if !report.Summary.OK {
+		fmt.Fprintln(os.Stderr, "INFORMATIONAL latency ceilings missed; strict endurance receipt retained")
 	}
 }
 

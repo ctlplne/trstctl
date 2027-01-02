@@ -15,7 +15,7 @@ Usage: scripts/ci/core-from-source.py [--part PART] [--shard I/N] [--work DIRECT
 PART is one of:
   all       everything below, one after the other (the default)
   build     programs, what they hold and the build order
-  checks    go vet and the live performance tests, which need the machine alone
+  checks    go vet and live correctness/resource tests; speed remains reported
   console   the console's own tests and the check of the Core console
   packages  shard I of N of the Go tests, without internal/server
   server    slice I of N of the tests of internal/server
@@ -188,6 +188,8 @@ class Results:
             print(f"{action} {package} ({event.get('Elapsed', 0)}s)", flush=True)
         elif action == "pass":
             self.passed += 1
+            if any("INFORMATIONAL speed SLO miss" in text or "REPORT ONLY: fresh served" in text for text in said):
+                print("".join(said), flush=True)
         elif action == "skip":
             reasons = re.findall(r"^\s*\S+_test\.go:\d+: (.*)$", "".join(said), re.M)
             self.skipped[key] = reasons[-1] if reasons else "".join(said).strip()
@@ -196,10 +198,12 @@ class Results:
             self.failed.append(f"{package} {test}")
 
 
-def go_test(cwd: Path, results: Results, *arguments: str, core: bool = True) -> bool:
+def go_test(cwd: Path, results: Results, *arguments: str, core: bool = True, speed_report_only: bool = False) -> bool:
     command = ["go", "test", "-json", "-count=1", "-timeout", "40m", *arguments]
     print("+", " ".join(command[:10]), flush=True)
-    with subprocess.Popen(command, cwd=cwd, env=environment(core), stdout=subprocess.PIPE, text=True) as process:
+    child_env = environment(core)
+    child_env["TRSTCTL_PERF_REPORT_ONLY"] = "1" if speed_report_only else "0"
+    with subprocess.Popen(command, cwd=cwd, env=child_env, stdout=subprocess.PIPE, text=True) as process:
         assert process.stdout is not None
         for line in process.stdout:
             results.add(line)
@@ -353,7 +357,7 @@ def checks_part(tree: Path, results: Results) -> list[str]:
     run(tree, "go", "vet", "./...")
     # One package at a time: these tests measure time.
     perf = output(tree, "go", "list", "./internal/perf", "./scripts/perf/cmd/...").split()
-    return [] if go_test(tree, results, "-p=1", *perf) else ["the live performance tests failed"]
+    return [] if go_test(tree, results, "-p=1", *perf, speed_report_only=True) else ["the live performance tests failed"]
 
 
 def shard_of(text: str) -> tuple[int, int]:

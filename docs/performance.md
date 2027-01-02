@@ -146,11 +146,26 @@ instrumented harness allowance. The exact
 live mutation SLO test then runs once without race or coverage instrumentation,
 with its original 90-second startup deadline and unchanged latency, throughput,
 error, queue, and lag limits. `make test` prints every measurement and reports
-SLO misses without failing the functional target; operation errors and stack
-failures still fail it. Direct execution of the test still enforces the SLO.
-Instrumented timings are never release performance evidence. Run the uncached
-`make perf-live-wall` release gate alone on a quiet
-machine against a stored baseline from that same machine and configuration:
+latency and throughput misses without failing the functional target. Operation
+errors, missing or inconsistent evidence, queue/error/lag budget breaches, resource
+exhaustion, crashes and stack failures still fail it, with or without race detection.
+Direct execution remains strict unless `TRSTCTL_PERF_REPORT_ONLY=1` is explicitly
+selected; that mode accepts only classified latency/throughput misses and keeps
+the original failed measurements and strict summary.
+
+For v0.8, latency and throughput qualification is independent of mandatory release
+CI. The thresholds, workloads, benchmarks and regression history remain unchanged.
+Security, correctness under load, memory/resource safety, features, connectors,
+licensing, install, upgrade, recovery and unassisted operation remain mandatory.
+The separate Performance qualification workflow runs strict smoke/live checks on
+every `dev` push and retains their receipts; it is not a v0.8 release blocker.
+This push trigger works before main promotion. Schedule and manual triggers remain
+for when the workflow is available on the repository's default branch. An active
+run continues; GitHub keeps at most one pending run in each event/ref concurrency
+group, so a newer push can replace a pending run. Instrumented timings are
+never production performance evidence. Run the uncached `make perf-live-wall`
+engineering qualification alone on a quiet machine against a stored baseline
+from that same machine and configuration:
 
 ```sh
 PERF_LIVE_OUT=/path/on/this/host/live-baseline.json make perf-live
@@ -168,8 +183,8 @@ A failed run can still leave an unstamped JSON report for diagnosis.
 Both receipts carry a hashed machine fingerprint. The second command fails on a
 different host, incompatible phase/sample set, or an absolute SLO failure, and
 prints p99 and throughput side by side; it adds no new relative SLO budget. Record
-the two receipts and the host configuration with the release decision. CI's
-scheduled `make perf-live` receipt is supplemental when its runner differs from
+the two receipts and host configuration with the independent performance decision.
+The scheduled Performance qualification `make perf-live` receipt is supplemental when its runner differs from
 the baseline host.
 
 The shipped Prometheus alert pack mirrors this table. The
@@ -187,6 +202,12 @@ histograms remain the next precision upgrade.
 Sustained-load behavior — memory/heap/goroutine/FD leak slopes, DB-pool saturation,
 projection/outbox lag, queue rejects, signer restarts, and storage growth — is held
 to a pass/fail threshold contract by an executable **soak gate**:
+
+The full workload and resource/leak/correctness gates remain mandatory for v0.8.
+Only the `p95_ms` and `p99_ms` latency ceiling rows can be informational under
+`TRSTCTL_PERF_REPORT_ONLY=1`; the JSON retains their original strict breaches.
+All memory, FD, goroutine, pool, queue, lag, outbox, restart, storage and unknown
+failures still fail. The default engineering command remains strict.
 
 ```sh
 make soak                      # self-test: an induced leak series MUST fail, a healthy series MUST pass

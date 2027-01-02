@@ -37,7 +37,7 @@ type branchProtection struct {
 var jobNameRe = regexp.MustCompile(`(?m)^    name:\s*(.+?)\s*$`)
 
 // TestReleaseRunsTheLoadSensitiveGates: captured soak, spine burst and perf
-// live run on full releases, scheduled CI and manual qualification. The v0.7
+// resource/correctness load run on full releases, scheduled CI and manual qualification. The v0.7
 // beta instead exercises the installers and Compose on the release candidate.
 func TestReleaseRunsTheLoadSensitiveGates(t *testing.T) {
 	var workflow struct {
@@ -79,7 +79,7 @@ func TestReleaseRunsTheLoadSensitiveGates(t *testing.T) {
 		env["SOAK_CAPTURE_STEP_SECONDS"] != "15" {
 		t.Fatalf("unexpected hosted endurance profile: %v", env)
 	}
-	for _, id := range []string{"captured-soak", "spine-burst", "perf-live"} {
+	for _, id := range []string{"captured-soak", "spine-burst"} {
 		job, ok := workflow.Jobs[id]
 		if !ok {
 			t.Fatalf("ci.yml job %s is missing", id)
@@ -118,7 +118,7 @@ func TestReleaseRunsTheLoadSensitiveGates(t *testing.T) {
 	if err := yaml.Unmarshal([]byte(ci), &all); err != nil {
 		t.Fatal(err)
 	}
-	gates := map[string]bool{"captured-soak": true, "spine-burst": true, "perf-live": true}
+	gates := map[string]bool{"captured-soak": true, "spine-burst": true}
 	for id, job := range all.Jobs {
 		skips := strings.Contains(job.If, "!inputs.release_gates_only")
 		if id == windowsAgentOnlyJob {
@@ -260,16 +260,17 @@ func workflowJobNames(t *testing.T, rel string) map[string]bool {
 // not block pull-request merges. Every exemption needs a reason so a new job cannot
 // silently become "runs but does not protect main" by omission.
 var branchProtectionExemptCIJobs = map[string]string{
-	"core from source / build":                          "a part of the required check core from source (without ee/), which fails unless every part passed",
-	"core from source / vet and performance":            "a part of the required check core from source (without ee/), which fails unless every part passed",
-	"core from source / console":                        "a part of the required check core from source (without ee/), which fails unless every part passed",
-	"captured soak / leak gate":                         "scheduled/manual-only endurance verifier; it publishes captured soak trend evidence outside the PR path and cannot be required on pull_request",
-	"spine burst / replay-outbox gate":                  "scheduled/manual-only event-spine capacity verifier; it boots embedded datastores, publishes replay/outbox trend evidence, and cannot be required on pull_request",
-	"perf live / served hot-path load gate":             "scheduled/manual-only served-load verifier; too load-sensitive for shared per-PR runners. The release workflow runs it on the tagged commit",
-	"web storybook (workbench build)":                   "advisory component-workbench build (S-C8): it verifies the stories compile against real tokens, and stays non-blocking while story coverage matures so a workbench regression cannot hold product merges",
-	"definition of done / arm64 proof profile":          "runs the managed-key proof on a native arm64 runner; it joins the required set once it has run green there, which is the repository owner's branch-protection decision",
-	"license states on the release archive and package": "new job on every push; it joins the required set once it has run green there, which is the repository owner's branch-protection decision",
-	"ClusterFuzzLite / coverage (nightly)":              "scheduled/manual-only coverage recorder (CI-L32): it stores the coverage report that lets each push's code-change fuzzing pick the affected targets; it runs no gate of its own and cannot run on pull_request",
+	"core from source / build":                              "a part of the required check core from source (without ee/), which fails unless every part passed",
+	"core from source / vet and performance":                "a part of the required check core from source (without ee/), which fails unless every part passed",
+	"core from source / console":                            "a part of the required check core from source (without ee/), which fails unless every part passed",
+	"captured soak / leak gate":                             "scheduled/manual-only endurance verifier; it publishes captured soak trend evidence outside the PR path and cannot be required on pull_request",
+	"spine burst / replay-outbox gate":                      "scheduled/manual-only event-spine capacity verifier; it boots embedded datastores, publishes replay/outbox trend evidence, and cannot be required on pull_request",
+	"performance qualification / strict live":               "independent dev-push/scheduled/manual speed qualification; v0.8 latency/throughput misses are not release blockers; correctness/resource gates remain in CI",
+	"performance qualification / strict smoke and capacity": "independent dev-push/scheduled/manual strict speed and capacity evidence; mandatory smoke correctness/resource checks remain in CI",
+	"web storybook (workbench build)":                       "advisory component-workbench build (S-C8): it verifies the stories compile against real tokens, and stays non-blocking while story coverage matures so a workbench regression cannot hold product merges",
+	"definition of done / arm64 proof profile":              "runs the managed-key proof on a native arm64 runner; it joins the required set once it has run green there, which is the repository owner's branch-protection decision",
+	"license states on the release archive and package":     "new job on every push; it joins the required set once it has run green there, which is the repository owner's branch-protection decision",
+	"ClusterFuzzLite / coverage (nightly)":                  "scheduled/manual-only coverage recorder (CI-L32): it stores the coverage report that lets each push's code-change fuzzing pick the affected targets; it runs no gate of its own and cannot run on pull_request",
 }
 
 // branchProtectionUmbrellaLanes names CI jobs, by job id, that block merge through
@@ -387,7 +388,7 @@ func TestBranchProtectionMatchesCIJobs(t *testing.T) {
 	// every fixed-name CI/security job must either be required or explicitly
 	// exempted with a reason.
 	known := map[string]string{}
-	for _, wf := range []string{"../.github/workflows/ci.yml", "../.github/workflows/security.yml"} {
+	for _, wf := range []string{"../.github/workflows/ci.yml", "../.github/workflows/security.yml", "../.github/workflows/performance.yml"} {
 		for name := range workflowJobNames(t, wf) {
 			known[name] = wf
 		}
@@ -506,8 +507,8 @@ func TestChaosGateExecutesFaultMatrix(t *testing.T) {
 // TestScheduledAndReleaseGatePromotionsAreRequired is the OPS-CI-101..107
 // acceptance: core decommission integration and conformance remain in the
 // required build/test/lint job (OPS-CI-103/104), reproducible-check gates
-// every PR as its own required job (OPS-CI-102), and perf-live runs on the
-// nightly schedule and in the release workflow (OPS-CI-101). The other
+// every PR as its own required job (OPS-CI-102). Strict speed qualification
+// runs independently in performance.yml; resource/correctness load gates remain. The other
 // load-sensitive verifiers are covered by TestReleaseRunsTheLoadSensitiveGates.
 func TestScheduledAndReleaseGatePromotionsAreRequired(t *testing.T) {
 	ci := read(t, "../.github/workflows/ci.yml")
@@ -516,8 +517,6 @@ func TestScheduledAndReleaseGatePromotionsAreRequired(t *testing.T) {
 		"go test -tags integration ./internal/decommission/conformance/... -count=1 -timeout=12m",
 		"name: reproducible build (byte-identical rebuild)",
 		"run: make reproducible-check",
-		"name: perf live / served hot-path load gate",
-		"run: make perf-live",
 	} {
 		if !strings.Contains(ci, want) {
 			t.Fatalf("ci.yml must contain %q (OPS-CI-101..107 gate promotion)", want)

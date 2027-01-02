@@ -49,6 +49,7 @@ type Result struct {
 	Window                 *WindowContext   `json:"window,omitempty"`
 	Met                    bool             `json:"met"`
 	Failures               []string         `json:"failures,omitempty"`
+	SpeedFailures          []SpeedFailure   `json:"speed_failures,omitempty"`
 }
 
 type Observation struct {
@@ -256,18 +257,7 @@ func measure(slo HotPathSLO, op operation, samples int, observation Observation)
 		Failures:            failures,
 	}
 	result.Errors = len(failures)
-	if result.P50MS > slo.P50MS {
-		result.Failures = append(result.Failures, fmt.Sprintf("p50 %.2fms exceeds %.2fms", result.P50MS, slo.P50MS))
-	}
-	if result.P95MS > slo.P95MS {
-		result.Failures = append(result.Failures, fmt.Sprintf("p95 %.2fms exceeds %.2fms", result.P95MS, slo.P95MS))
-	}
-	if result.P99MS > slo.P99MS {
-		result.Failures = append(result.Failures, fmt.Sprintf("p99 %.2fms exceeds %.2fms", result.P99MS, slo.P99MS))
-	}
-	if slo.MinThroughputPerSecond > 0 && result.ThroughputPerSecond < slo.MinThroughputPerSecond {
-		result.Failures = append(result.Failures, fmt.Sprintf("throughput %.2f/s below %.2f/s", result.ThroughputPerSecond, slo.MinThroughputPerSecond))
-	}
+	result.checkSpeed(slo)
 	result.checkBudgets(slo)
 	return result
 }

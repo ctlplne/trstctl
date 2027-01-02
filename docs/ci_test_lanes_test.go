@@ -765,7 +765,7 @@ func TestEveryPostgresArchiveRestoreSeedsTheBundledSource(t *testing.T) {
 	// The fuzz lanes start an embedded PostgreSQL too (internal/query's
 	// FuzzPlanQuestion); fetching it mid-run failed a lane (CI 41578461348).
 	// The chaos, PQC proof and Core edition broker tests also start PostgreSQL.
-	for _, id := range []string{"fuzz-shards", "chaos", "pqc-dodproof", "build-lint", "spine-burst", "captured-soak", "perf-live"} {
+	for _, id := range []string{"fuzz-shards", "chaos", "pqc-dodproof", "build-lint", "spine-burst", "captured-soak"} {
 		restored := false
 		for _, step := range wf.Jobs[id].Steps {
 			if strings.TrimSpace(step.Run) == "make editions-gate-tests" && !restored {
@@ -962,5 +962,122 @@ func TestClusterFuzzCheckedTransferHasItsOwnTime(t *testing.T) {
 	}
 	if build != 65 || transfer < 10 || job.Minutes < build+transfer+5 {
 		t.Fatalf("ClusterFuzzLite has %d minutes for the job, %d for validation and %d for transfer. Keep 65 for validation, at least 10 for upload and 5 for setup and packing", job.Minutes, build, transfer)
+	}
+}
+
+// Required release contexts keep every correctness/resource verdict. Strict speed
+// qualification has a separate named workflow and documented status exemptions.
+func TestPerformanceReleaseSeparationKeepsSafetyMandatory(t *testing.T) {
+	wf := readCIWorkflow(t)
+	if _, present := wf.Jobs["perf-live"]; present {
+		t.Fatal("strict live speed qualification must not remain in mandatory CI")
+	}
+	if !slices.Contains(wf.Jobs["build-test-lint"].Needs, "perf-gates") || !slices.Contains(wf.Jobs["core-from-source"].Needs, "core-from-source-checks") {
+		t.Fatal("mandatory smoke/Core correctness lanes were disconnected from required checks")
+	}
+	var raw struct {
+		Jobs map[string]struct {
+			ContinueOnError any `yaml:"continue-on-error"`
+			Steps           []struct {
+				ContinueOnError any    `yaml:"continue-on-error"`
+				Run             string `yaml:"run"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(read(t, "../.github/workflows/ci.yml")), &raw); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"core-from-source-checks", "perf-gates", "captured-soak", "spine-burst"} {
+		job, present := raw.Jobs[id]
+		if !present || (job.ContinueOnError != nil && job.ContinueOnError != false) {
+			t.Fatalf("mandatory job %s missing or broadly nonblocking", id)
+		}
+		for _, step := range job.Steps {
+			if (step.ContinueOnError != nil && step.ContinueOnError != false) || strings.Contains(step.Run, "|| true") {
+				t.Errorf("mandatory job %s can hide a correctness/resource failure", id)
+			}
+		}
+	}
+	for id, steps := range map[string][]string{
+		"perf-gates":    {"Perf smoke SLO gate"},
+		"spine-burst":   {"Capture CAP-SMALL spine burst", "Analyze spine burst trend"},
+		"captured-soak": {"Analyze captured soak trend"},
+	} {
+		for _, name := range steps {
+			found := false
+			for _, step := range wf.Jobs[id].Steps {
+				if step.Name == name {
+					found = step.Env["TRSTCTL_PERF_REPORT_ONLY"] == "1"
+				}
+			}
+			if !found {
+				t.Errorf("mandatory step %s/%s lacks explicit narrow speed policy", id, name)
+			}
+		}
+	}
+	performanceBody := read(t, "../.github/workflows/performance.yml")
+	if strings.Contains(performanceBody, "continue-on-error:") || strings.Contains(performanceBody, "|| true") {
+		t.Fatal("strict independent performance failures must remain visible")
+	}
+	var independent struct {
+		On struct {
+			Push struct {
+				Branches       []string `yaml:"branches"`
+				BranchesIgnore []string `yaml:"branches-ignore"`
+				Paths          []string `yaml:"paths"`
+				PathsIgnore    []string `yaml:"paths-ignore"`
+			} `yaml:"push"`
+		} `yaml:"on"`
+		Env  map[string]string `yaml:"env"`
+		Jobs map[string]ciJob  `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(performanceBody), &independent); err != nil {
+		t.Fatal(err)
+	}
+	push := independent.On.Push
+	if !slices.Equal(push.Branches, []string{"dev"}) || len(push.BranchesIgnore)+len(push.Paths)+len(push.PathsIgnore) != 0 {
+		t.Fatal("independent performance qualification must run on every dev push without default-branch promotion")
+	}
+	if independent.Env["TRSTCTL_PERF_REPORT_ONLY"] != "0" {
+		t.Fatal("independent performance workflow must retain strict defaults")
+	}
+	for _, id := range []string{"perf-smoke", "perf-live"} {
+		job, present := independent.Jobs[id]
+		if !present {
+			t.Fatalf("independent strict job %s missing", id)
+		}
+		restored, captured := false, false
+		smoke, capacity := -1, -1
+		for i, step := range job.Steps {
+			if id == "perf-smoke" {
+				if step.ID == "smoke" && step.Name == "Perf smoke SLO gate" && strings.Contains(step.Run, "scripts/perf/run-local.sh --profile smoke") {
+					smoke = i
+				}
+				if step.Name == "Perf capacity calibration gate" {
+					capacity = i
+					if step.If != "${{ !cancelled() && (success() || steps.smoke.outcome == 'failure') }}" {
+						t.Error("strict capacity capture must survive an actual smoke failure while skipping setup failures/cancellation")
+					}
+				}
+			}
+			if step.Name == "Restore the pinned embedded PostgreSQL archive" {
+				restored = i+1 < len(job.Steps) && strings.TrimSpace(job.Steps[i+1].Run) == "scripts/ci/seed-bundled-pg-archive.sh"
+			}
+			if strings.Contains(step.Run, "scripts/perf/run-local.sh") || strings.TrimSpace(step.Run) == "make perf-live" {
+				if !restored {
+					t.Errorf("strict %s capture lacks restored/seeded PostgreSQL", id)
+				}
+				captured = true
+			}
+			if strings.HasPrefix(step.Uses, "actions/upload-artifact@") && step.If != "always()" {
+				t.Errorf("strict %s must retain reports on speed failure", id)
+			}
+		}
+		if !captured {
+			t.Errorf("strict %s has no measurement command", id)
+		}
+		if id == "perf-smoke" && (smoke < 0 || capacity <= smoke) {
+			t.Error("independent strict smoke and following capacity captures must both be present")
+		}
 	}
 }

@@ -25,28 +25,34 @@ func TestPerfGateExitsNonzeroForInjectedRuntimeBreaches(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cmd := exec.Command("go", "run", ".", "--samples", "4", "--pretty=false", "--observations", obsPath) // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
-	cmd.Env = append(os.Environ(), "GOCACHE="+filepath.Join(t.TempDir(), "gocache"))
-	out, err := cmd.CombinedOutput()
-	if err == nil {
-		t.Fatalf("perfgate passed with injected runtime breaches:\n%s", out)
-	}
-	exitErr, ok := err.(*exec.ExitError)
-	if !ok {
-		t.Fatalf("perfgate error = %T %v, want exit error; output:\n%s", err, err, out)
-	}
-	if exitErr.ExitCode() == 0 {
-		t.Fatalf("perfgate exit code = 0 with injected runtime breaches:\n%s", out)
-	}
-	for _, want := range [][]byte{
-		[]byte("perf gate failed"),
-		[]byte("queue saturation"),
-		[]byte("error budget"),
-		[]byte("projection lag"),
-	} {
-		if !bytes.Contains(out, want) {
-			t.Fatalf("perfgate output missing %q:\n%s", want, out)
-		}
+	cache := filepath.Join(t.TempDir(), "gocache")
+	for _, mode := range []string{"0", "1"} {
+		t.Run("report-only="+mode, func(t *testing.T) {
+			t.Setenv("TRSTCTL_PERF_REPORT_ONLY", mode)
+			cmd := exec.Command("go", "run", ".", "--samples", "4", "--pretty=false", "--observations", obsPath) // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
+			cmd.Env = append(os.Environ(), "GOCACHE="+cache)
+			out, err := cmd.CombinedOutput()
+			if err == nil {
+				t.Fatalf("perfgate passed with injected runtime breaches:\n%s", out)
+			}
+			exitErr, ok := err.(*exec.ExitError)
+			if !ok {
+				t.Fatalf("perfgate error = %T %v, want exit error; output:\n%s", err, err, out)
+			}
+			if exitErr.ExitCode() == 0 {
+				t.Fatalf("perfgate exit code = 0 with injected runtime breaches:\n%s", out)
+			}
+			for _, want := range [][]byte{
+				[]byte("perf gate failed"),
+				[]byte("queue saturation"),
+				[]byte("error budget"),
+				[]byte("projection lag"),
+			} {
+				if !bytes.Contains(out, want) {
+					t.Fatalf("perfgate output missing %q:\n%s", want, out)
+				}
+			}
+		})
 	}
 }
 
@@ -62,10 +68,11 @@ func TestPerfGateRunsLiveProfile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("run live profile: %v", err)
 	}
-	if !raceInstrumentationEnabled {
-		if err := liveProfileFailure(report); err != nil {
-			t.Fatal(err)
-		}
+	if !report.GateOK(perf.SpeedReportOnly() || raceInstrumentationEnabled) {
+		t.Fatal(liveProfileFailure(report))
+	}
+	if !report.Summary.OK {
+		t.Logf("INFORMATIONAL speed SLO miss; strict receipt retained: %v", liveProfileFailure(report))
 	}
 	for _, result := range report.Results {
 		if result.Errors != 0 {

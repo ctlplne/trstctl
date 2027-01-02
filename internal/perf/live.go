@@ -227,7 +227,7 @@ func RunLiveLoadWithObservations(profile string, samples int, observations map[s
 }
 
 // LiveHarnessTimeout permits extra startup time only in explicitly instrumented
-// correctness lanes. The uninstrumented release wall keeps the original 90s.
+// correctness lanes. The uninstrumented performance wall keeps the original 90s.
 // Developer-tool tests use this same deadline so race/coverage load cannot make
 // an otherwise healthy embedded service appear broken.
 func LiveHarnessTimeout() (time.Duration, error) {

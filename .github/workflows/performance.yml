@@ -1,0 +1,128 @@
+# SPDX-License-Identifier: BUSL-1.1
+name: Performance qualification
+
+# Independent engineering evidence. Mandatory release CI still enforces every
+# correctness, error, resource, memory and recovery condition at the same loads.
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+  schedule:
+    - cron: "47 3 * * *"
+
+permissions:
+  contents: read
+
+env:
+  TRSTCTL_REQUIRE_PAID_CODE: "1"
+  TRSTCTL_PERF_REPORT_ONLY: "0"
+
+concurrency:
+  group: performance-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  perf-smoke:
+    name: performance qualification / strict smoke and capacity
+    runs-on: ubuntu-latest
+    timeout-minutes: 30 # TEST-004
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          fetch-depth: 0 # full history so `git describe` can stamp the version
+          filter: blob:none
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        env:
+          GOTOOLCHAIN: local # use the exact installed version below
+        with:
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          cache: true
+      - name: Prefetch dependencies (retries a transient module-proxy failure)
+        run: scripts/ci/go-mod-download.sh
+
+      # The pinned embedded PostgreSQL archive (checksum-verified on use) is
+      # restored instead of fetched: each Go test job downloading it from the
+      # Maven mirror at once drew HTTP 429 for minutes (CI 41439816582).
+      - name: Restore the pinned embedded PostgreSQL archive
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.embedded-postgres-go
+            /tmp/trstctl-pg-archives
+          key: embedded-postgres-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('internal/server/bundled_pg_pins.go', 'third_party/embedded-postgres/version_strategy.go') }}
+      - name: Offer the restored PostgreSQL archive to the bundled server
+        run: scripts/ci/seed-bundled-pg-archive.sh
+
+      - name: Perf smoke SLO gate
+        id: smoke
+        run: scripts/perf/run-local.sh --profile smoke --out "${RUNNER_TEMP}/perf-smoke.json"
+
+      - name: Upload perf smoke SLO artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: perf-smoke-slo
+          path: ${{ runner.temp }}/perf-smoke.json
+          if-no-files-found: error
+          retention-days: 7  # per-run artifact (CI-L32: keeps the repository artifact list short)
+
+      - name: Perf capacity calibration gate
+        if: ${{ !cancelled() && (success() || steps.smoke.outcome == 'failure') }}
+        run: scripts/perf/run-capacity-calibration.sh --out "${RUNNER_TEMP}/capacity-measurement-baseline.json"
+
+      - name: Upload perf capacity artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: perf-capacity-calibration
+          path: ${{ runner.temp }}/capacity-measurement-baseline.json
+          if-no-files-found: error
+          retention-days: 7  # per-run artifact (CI-L32: keeps the repository artifact list short)
+  perf-live:
+    name: performance qualification / strict live
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        env:
+          GOTOOLCHAIN: local # use the exact installed version below
+        with:
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          cache: true
+      - name: Prefetch dependencies (retries a transient module-proxy failure)
+        run: scripts/ci/go-mod-download.sh
+
+      # The pinned embedded PostgreSQL archive (checksum-verified on use) is
+      # restored instead of fetched: each Go test job downloading it from the
+      # Maven mirror at once drew HTTP 429 for minutes (CI 41439816582; the EST
+      # conformance job's server test timed out on it, CI 41451560632).
+      - name: Restore the pinned embedded PostgreSQL archive
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.embedded-postgres-go
+            /tmp/trstctl-pg-archives
+          key: embedded-postgres-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('internal/server/bundled_pg_pins.go', 'third_party/embedded-postgres/version_strategy.go') }}
+      - name: Offer the restored PostgreSQL archive to the bundled server
+        run: scripts/ci/seed-bundled-pg-archive.sh
+
+      - name: Live load gate (realistic + peak phases)
+        env:
+          PERF_LIVE_OUT: ${{ runner.temp }}/perf-live.json
+        run: make perf-live
+
+      - name: Upload live perf SLO artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: perf-live-slo
+          path: ${{ runner.temp }}/perf-live.json
+          if-no-files-found: error
+          retention-days: 7  # per-run artifact (CI-L32: keeps the repository artifact list short)

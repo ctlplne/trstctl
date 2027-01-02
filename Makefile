@@ -277,6 +277,7 @@ test-selftests: ## The test lanes' own self-tests (server slices, package shards
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/perf/verify-soak-leak_test.py
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/go-test-units_selftest.py
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/editions-gate-selection_selftest.py
+	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/core-from-source_selftest.py
 	@bash scripts/ci/go-package-parallelism_selftest.sh
 	@set -euo pipefail; $(TEST_PACKAGE_LIST) | \
 		python3 scripts/ci/go-test-shard.py --shard 0 --shards $(TEST_SHARDS) --weights scripts/ci/go-test-weights.json --max-unit-seconds $(TEST_MAX_UNIT_SECONDS) --selftest
@@ -338,7 +339,7 @@ test-extra-live: ## Run the serial live performance correctness packages with ra
 	@echo ">> go test live perf packages (serial race + coverage correctness lane)"
 	@mkdir -p $(BIN_DIR)
 	@$(GO_BUILD) -o $(PERF_SIGNER_BIN) ./cmd/trstctl-signer
-	@TRSTCTL_PERF_SIGNER_BIN=$(PERF_SIGNER_BIN) TRSTCTL_PERF_INSTRUMENTED_TIMEOUT=4m $(GO) test -race -count=1 -p=1 -timeout=$(PACKAGE_TEST_TIMEOUT) -skip '$(LIVE_PERF_SLO_TEST)' -covermode=atomic -coverpkg=$(GO_COVER_PACKAGES) -coverprofile=$(COVERPROFILE_LIVE_PERF) $(LIVE_PERF_PACKAGES)
+	@TRSTCTL_PERF_REPORT_ONLY=1 TRSTCTL_PERF_SIGNER_BIN=$(PERF_SIGNER_BIN) TRSTCTL_PERF_INSTRUMENTED_TIMEOUT=4m $(GO) test -race -count=1 -p=1 -timeout=$(PACKAGE_TEST_TIMEOUT) -skip '$(LIVE_PERF_SLO_TEST)' -covermode=atomic -coverpkg=$(GO_COVER_PACKAGES) -coverprofile=$(COVERPROFILE_LIVE_PERF) $(LIVE_PERF_PACKAGES)
 
 .PHONY: coverage-gate
 coverage-gate: ## Merge every lane's profile (shards 0..TEST_SHARDS-1, slices 0..SERVER_SLICES-1) and enforce the coverage floors
@@ -364,14 +365,14 @@ coverage-gate: ## Merge every lane's profile (shards 0..TEST_SHARDS-1, slices 0.
 	@CRITICAL_COVERAGE_MIN=$(CRITICAL_COVERAGE_MIN) CRITICAL_COVERAGE_MIN_TIER2=$(CRITICAL_COVERAGE_MIN_TIER2) bash scripts/ci/coverage-critical.sh $(COVERPROFILE).nogen
 
 .PHONY: test-live-slo
-test-live-slo: ## Report the live mutation SLO, uninstrumented, after the coverage floors (speed is enforced by perf-live-wall)
-	@echo ">> report live mutation SLO (uninstrumented; speed is enforced by perf-live-wall)"
+test-live-slo: ## Report the live mutation SLO, uninstrumented, after coverage (speed is qualified independently by perf-live-wall)
+	@echo ">> report live mutation SLO (uninstrumented; speed is qualified independently by perf-live-wall)"
 	@mkdir -p $(BIN_DIR)
 	@$(GO_BUILD) -o $(PERF_SIGNER_BIN) ./cmd/trstctl-signer
 	@TRSTCTL_PERF_REPORT_ONLY=1 TRSTCTL_PERF_SIGNER_BIN=$(PERF_SIGNER_BIN) $(GO) test -v -count=1 -p=1 -run '$(LIVE_PERF_SLO_TEST)' ./internal/perf
 
 .PHONY: perf-live-wall
-perf-live-wall: ## Run the serialized live-performance SLO wall for iteration tips, batch tips, and release candidates
+perf-live-wall: ## Run independent strict speed qualification; v0.8 release safety remains mandatory
 	@echo ">> live performance SLO wall (serial, uninstrumented, uncached)"
 	@set -euo pipefail; baseline="$${PERF_LIVE_BASELINE:?Set PERF_LIVE_BASELINE to a stored receipt from this quiet machine}"; \
 	 out="$${PERF_LIVE_OUT:-$${TMPDIR:-/tmp}/trstctl-perf-live-wall.json}"; \

@@ -57,8 +57,11 @@ func main() {
 			fail("write %s: %v", *out, err)
 		}
 	}
-	if !report.Summary.OK {
+	if !report.GateOK(perf.SpeedReportOnly()) {
 		fail("%s", failureSummary(report))
+	}
+	if !report.Summary.OK {
+		fmt.Fprintf(os.Stderr, "INFORMATIONAL speed SLO miss; strict receipt retained: %s\n", failureSummary(report))
 	}
 }
 

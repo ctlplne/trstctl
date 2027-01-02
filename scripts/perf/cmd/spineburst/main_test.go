@@ -246,3 +246,27 @@ func TestSpineBurstMathAndMarshalHelpers(t *testing.T) {
 		t.Fatalf("marshal output did not decode: %v %#v", err, decoded)
 	}
 }
+
+func TestBurstGateNeverWaivesResourceOrUnknownFailure(t *testing.T) {
+	for _, resourceFault := range []bool{false, true} {
+		series := perf.SyntheticHealthySeries(4, time.Minute)
+		for i := range series {
+			series[i].P99MS = perf.DefaultSoakThresholds().MaxP99MS + 1
+			if resourceFault {
+				series[i].OpenFDs = perf.DefaultSoakThresholds().MaxOpenFDs + 1
+			}
+		}
+		trend, err := perf.AnalyzeSoak("policy", series, perf.DefaultSoakThresholds())
+		if err != nil {
+			t.Fatal(err)
+		}
+		report := burstReport{Profile: "policy", Samples: series, Summary: burstSummary{Samples: len(series), OK: trend.Summary.OK, SoakSummary: trend.Summary}}
+		if burstGateFailure(report, false) == nil || (burstGateFailure(report, true) == nil) == resourceFault {
+			t.Fatalf("resource=%t got wrong strict/informational verdict", resourceFault)
+		}
+		report.Summary.SoakSummary.Breached++
+		if burstGateFailure(report, true) == nil {
+			t.Fatal("inconsistent source summary was accepted")
+		}
+	}
+}

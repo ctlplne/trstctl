@@ -231,3 +231,36 @@ func TestServingCaptureMatchesRequestedWorkload(t *testing.T) {
 		t.Fatal("accepted mismatched control workload")
 	}
 }
+
+func TestSoakGatePolicyKeepsBothSourcesResourceFailuresMandatory(t *testing.T) {
+	for _, resourceSource := range []string{"", "serving", "controlled"} {
+		t.Run(resourceSource, func(t *testing.T) {
+			serving := perf.SyntheticHealthySeries(4, time.Minute)
+			controlled := append([]perf.SoakSample(nil), serving...)
+			for i := range serving {
+				serving[i].P99MS = perf.DefaultSoakThresholds().MaxP99MS + 1
+				controlled[i].P99MS = serving[i].P99MS
+				if resourceSource == "serving" {
+					serving[i].OpenFDs = perf.DefaultSoakThresholds().MaxOpenFDs + 1
+				}
+				if resourceSource == "controlled" {
+					controlled[i].OpenFDs = perf.DefaultSoakThresholds().MaxOpenFDs + 1
+				}
+			}
+			report, err := analyzeSeries("policy", serving, controlled, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if report.Summary.OK || report.GateOK(false) || report.GateOK(true) != (resourceSource == "") {
+				t.Fatalf("source=%q got wrong raw/strict/informational verdict: %+v", resourceSource, report.Summary)
+			}
+			if report.Summary.Metrics != 36 {
+				t.Fatalf("lost paired measurements: %+v", report.Summary)
+			}
+			report.Summary.Breached++
+			if report.GateOK(true) {
+				t.Fatal("inconsistent paired summary was accepted")
+			}
+		})
+	}
+}

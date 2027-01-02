@@ -54,8 +54,11 @@ func TestPerfSmokeGateCoversEveryHotPath(t *testing.T) {
 		t.Fatalf("smoke results = %d, want %d", len(report.Results), len(HotPaths()))
 	}
 	for _, result := range report.Results {
-		if !result.Met {
+		if !result.GateOK(SpeedReportOnly()) {
 			t.Fatalf("%s failed smoke SLO: %+v", result.HotPath, result)
+		}
+		if !result.Met {
+			t.Logf("INFORMATIONAL speed SLO miss: %+v", result)
 		}
 	}
 }
@@ -275,7 +278,7 @@ func TestPerfLiveMutationHotPathsMeetSLOFromFreshStack(t *testing.T) {
 				t.Fatalf("fresh served %s had %d operation errors: %v", hotPath, result.Errors, result.Failures)
 			}
 			if !result.Met {
-				if os.Getenv("TRSTCTL_PERF_REPORT_ONLY") == "1" {
+				if SpeedReportOnly() && result.OnlySpeedFailures() {
 					t.Logf("REPORT ONLY: fresh served %s missed its SLO: p50=%.2fms p95=%.2fms p99=%.2fms throughput=%.2f/s failures=%v",
 						hotPath, result.P50MS, result.P95MS, result.P99MS, result.ThroughputPerSecond, result.Failures)
 					return

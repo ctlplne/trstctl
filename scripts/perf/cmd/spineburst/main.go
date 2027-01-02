@@ -175,9 +175,28 @@ func main() {
 			fail("write %s: %v", *out, err)
 		}
 	}
-	if !report.Summary.OK {
-		fail("spine burst failed soak thresholds: %+v", report.Summary.SoakSummary)
+	if err := burstGateFailure(report, perf.SpeedReportOnly()); err != nil {
+		fail("%v", err)
 	}
+	if !report.Summary.OK {
+		fmt.Fprintln(os.Stderr, "INFORMATIONAL latency ceilings missed; strict spine-burst receipt retained")
+	}
+}
+
+// Reconstruct the verdict from the unchanged captured series and thresholds.
+// An inconsistent summary is not eligible for the latency-only exception.
+func burstGateFailure(report burstReport, informationalSpeed bool) error {
+	trend, err := perf.AnalyzeSoak(report.Profile, report.Samples, perf.DefaultSoakThresholds())
+	if err != nil {
+		return err
+	}
+	if trend.Summary != report.Summary.SoakSummary || trend.Summary.OK != report.Summary.OK || report.Summary.Samples != len(report.Samples) {
+		return fmt.Errorf("spine burst has inconsistent soak summary")
+	}
+	if !trend.GateOK(informationalSpeed) {
+		return fmt.Errorf("spine burst failed soak thresholds: %+v", report.Summary.SoakSummary)
+	}
+	return nil
 }
 
 func defaultProfile(name string) profileConfig {
