@@ -237,11 +237,18 @@ const rolloutStepLimit = 10 * time.Minute
 
 // runRolloutStep runs one phase at one destination.
 func runRolloutStep(ctx context.Context, ch Channel, client *http.Client, profile connector.LocalOpsConfig, hostRollback *HostRollbackStore, job Job) bool {
+	done, _ := runRolloutStepWithFiles(ctx, ch, client, profile, hostRollback, job)
+	return done
+}
+
+// runRolloutStepWithFiles keeps report acknowledgement separate from completed
+// file work: an accepted answer may still contain a failed or refused unit.
+func runRolloutStepWithFiles(ctx context.Context, ch Channel, client *http.Client, profile connector.LocalOpsConfig, hostRollback *HostRollbackStore, job Job) (bool, bool) {
 	var payload orderedrollout.StepPayload
 	if err := decodeJobPayload(job.Payload, &payload); err != nil || payload.Ref.RunID == "" || payload.Ref.Phase != payload.Request.Phase ||
 		payload.Target.TargetID == "" || payload.Target.TargetID != payload.Ref.DestinationID {
 		report(ctx, ch, job, OutcomeFailed, "job payload is not a rollout step")
-		return false
+		return false, false
 	}
 	ref, request := payload.Ref, payload.Request
 	request.Key = nil
@@ -251,14 +258,14 @@ func runRolloutStep(ctx context.Context, ch Channel, client *http.Client, profil
 	if maintainer, ok := ch.(JobLeaseMaintainer); ok {
 		claim, err := maintainClaim(ctx, maintainer, job, rolloutStepLimit)
 		if err != nil {
-			return false
+			return false, false
 		}
 		defer claim.stop()
 		ctx = claim.ctx
 	}
 	credentials, destroy, err := redeemHostManagement(ctx, ch, job, payload.Target.CredentialRefs)
 	if err != nil {
-		return failRollout(ctx, ch, job, ref, "the management credentials of this destination were not available for this attempt")
+		return failRollout(ctx, ch, job, ref, "the management credentials of this destination were not available for this attempt"), false
 	}
 	defer destroy()
 
@@ -268,14 +275,14 @@ func runRolloutStep(ctx context.Context, ch Channel, client *http.Client, profil
 	}
 	if len(payload.SealedKey) > 0 {
 		if request.Phase != orderedrollout.PhaseAdd && request.Phase != orderedrollout.PhaseSwitch {
-			return refuseRollout(ctx, ch, job, ref, "a private key comes with a step that needs none")
+			return refuseRollout(ctx, ch, job, ref, "a private key comes with a step that needs none"), false
 		}
 		if hostRollback == nil || identity == nil {
-			return refuseRollout(ctx, ch, job, ref, "this agent keeps no local state, so it cannot open a copy of a private key")
+			return refuseRollout(ctx, ch, job, ref, "this agent keeps no local state, so it cannot open a copy of a private key"), false
 		}
 		key, err := openSealedCopy(hostRollback, identity, ref, payload.Target, request.New, payload.SealedKey)
 		if err != nil {
-			return refuseRollout(ctx, ch, job, ref, err.Error())
+			return refuseRollout(ctx, ch, job, ref, err.Error()), false
 		}
 		defer secret.Wipe(key)
 		request.Key = key
@@ -292,7 +299,7 @@ func runRolloutStep(ctx context.Context, ch Channel, client *http.Client, profil
 		switch {
 		case errors.Is(err, ErrNotThisRolloutUse):
 		case err != nil:
-			return refuseRollout(ctx, ch, job, ref, err.Error())
+			return refuseRollout(ctx, ch, job, ref, err.Error()), false
 		default:
 			destination, grant = built.Destination, built.Grant
 			if built.Close != nil {
@@ -302,7 +309,7 @@ func runRolloutStep(ctx context.Context, ch Channel, client *http.Client, profil
 	}
 	if destination == nil {
 		if !ExecutesOnHost(name) && !Executes(name) {
-			return refuseRollout(ctx, ch, job, ref, "this agent cannot work with a destination of type "+name)
+			return refuseRollout(ctx, ch, job, ref, "this agent cannot work with a destination of type "+name), false
 		}
 		var permission struct {
 			Object string `json:"software_key_object"`
@@ -317,25 +324,26 @@ func runRolloutStep(ctx context.Context, ch Channel, client *http.Client, profil
 		destination = server
 	}
 	if !slices.Contains(destination.Phases(), request.Phase) {
-		return refuseRollout(ctx, ch, job, ref, fmt.Sprintf("a destination of type %s has no step %q", name, request.Phase))
+		return refuseRollout(ctx, ch, job, ref, fmt.Sprintf("a destination of type %s has no step %q", name, request.Phase)), false
 	}
 	run := &destinationRun{name: name, grant: grant, destiny: destination, request: request}
 	if _, err := connector.Run(ctx, run, connector.NewHTTPOps(client), connector.Deployment{}); err != nil {
 		log.Printf("trstctl-agent: job %d attempt %d: rollout step %s: %v", job.JobID, job.Attempt, request.Phase, deviceFailureReason(err))
 		var refusal rolloutRefusal
 		if errors.As(err, &refusal) {
-			return refuseRollout(ctx, ch, job, ref, refusal.Error())
+			return refuseRollout(ctx, ch, job, ref, refusal.Error()), false
 		}
 		// A device's own words may hold what a person typed there.
-		return failRollout(ctx, ch, job, ref, "the step did not finish; the agent's log on this host says why")
+		return failRollout(ctx, ch, job, ref, "the step did not finish; the agent's log on this host says why"), false
 	}
 	// Only after the report was accepted: until then the job may come again, and
 	// this agent has to open its copy once more.
 	if !reportRollout(ctx, ch, job, orderedrollout.Report{Ref: ref, Answer: &run.answer}) {
-		return false
+		return false, false
 	}
 	forgetAfterStep(hostRollback, payload, run.answer)
-	return true
+	filesComplete := len(run.answer.Units) > 0 && !slices.ContainsFunc(run.answer.Units, func(unit orderedrollout.Unit) bool { return unit.State != orderedrollout.UnitDone })
+	return true, filesComplete
 }
 
 // A remote device can echo credentials in its response, including inside a

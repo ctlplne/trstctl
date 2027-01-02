@@ -37,6 +37,18 @@ func TestInstalledFilesThatChangeAreReportedAndPutBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Darwin inherits the parent group. Give only this owned fixture a group
+	// this process can restore before creating the initial service files.
+	if err := os.Chown(root, -1, os.Getegid()); err != nil {
+		t.Fatal(err)
+	}
+	rootInfo, err := os.Stat(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owner := rootInfo.Sys().(*syscall.Stat_t); int(owner.Uid) != os.Geteuid() || int(owner.Gid) != os.Getegid() {
+		t.Fatal("fixture directory does not have its permitted owner/group")
+	}
 	at := func(n string) string { return filepath.Join(root, n) }
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -114,7 +126,15 @@ func TestInstalledFilesThatChangeAreReportedAndPutBack(t *testing.T) {
 	writeManaged(t, at("tls.key"), keyPEM)
 	quiet("after a rewrite with the same content")
 
-	other := otherGroup(t)
+	installed, err := os.Stat(at("tls.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantOwner := *installed.Sys().(*syscall.Stat_t)
+	if int(wantOwner.Uid) != os.Geteuid() || int(wantOwner.Gid) != os.Getegid() {
+		t.Fatal("initial delivery changed the fixture owner/group")
+	}
+	other := otherGroup(t, int(wantOwner.Gid))
 	for _, tc := range []struct {
 		name, path, difference string
 		change                 func(path string)
@@ -154,8 +174,12 @@ func TestInstalledFilesThatChangeAreReportedAndPutBack(t *testing.T) {
 				PredecessorFingerprint: fingerprint, TargetConfig: target})
 			quiet("after putting it back")
 			info, err := os.Stat(at("tls.key"))
-			if err != nil || info.Mode().Perm() != 0o600 || int(info.Sys().(*syscall.Stat_t).Gid) == other {
-				t.Fatalf("key after putting back: %v %v", info, err)
+			if err != nil {
+				t.Fatal(err)
+			}
+			owner := info.Sys().(*syscall.Stat_t)
+			if info.Mode().Perm() != 0o600 || owner.Uid != wantOwner.Uid || owner.Gid != wantOwner.Gid {
+				t.Fatalf("key after putting back: %v; want owner %d:%d and mode0600", info, wantOwner.Uid, wantOwner.Gid)
 			}
 			if out, err := run("-t"); err != nil {
 				t.Fatalf("nginx refuses what was put back: %s", out)
@@ -196,12 +220,12 @@ func check(t *testing.T, err error) {
 	}
 }
 
-// otherGroup is a second group of this account, or -1.
-func otherGroup(t *testing.T) int {
+// otherGroup is a permitted group different from the saved file group, or -1.
+func otherGroup(t *testing.T, savedGID int) int {
 	groups, err := os.Getgroups()
 	check(t, err)
-	for _, group := range groups {
-		if group != os.Getegid() {
+	for _, group := range append(groups, os.Getegid()) {
+		if group != savedGID {
 			return group
 		}
 	}

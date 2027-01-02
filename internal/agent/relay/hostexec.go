@@ -503,6 +503,17 @@ func ExecuteOnHost(
 	material Material,
 	clients ...*http.Client,
 ) (connector.Stats, error) {
+	return executeOnHostWithBuilder(ctx, profile, intent, material, buildHostConnector, clients...)
+}
+
+func executeOnHostWithBuilder(
+	ctx context.Context,
+	profile connector.LocalOpsConfig,
+	intent DeployIntent,
+	material Material,
+	build func(string, HostTargetConfig, Material) (connector.Connector, error),
+	clients ...*http.Client,
+) (connector.Stats, error) {
 	if !ExecutesOnHost(intent.Connector) {
 		return connector.Stats{}, fmt.Errorf("relay: connector %q is not host-executable", intent.Connector)
 	}
@@ -560,9 +571,12 @@ func ExecuteOnHost(
 		return connector.Stats{}, err
 	}
 
-	built, err := buildHostConnector(intent.Connector, target, material)
+	built, err := build(intent.Connector, target, material)
 	if err != nil {
 		return connector.Stats{}, err
+	}
+	if closer, ok := built.(interface{ Close() }); ok {
+		defer closer.Close()
 	}
 	// Said before the connector reads or writes anything, so that the operator
 	// gets the reason and what to do, not a bare refusal by the system.
@@ -578,9 +592,6 @@ func ExecuteOnHost(
 		if err := connector.SignInHeld(profile, names); err != nil {
 			return connector.Stats{}, fmt.Errorf("relay: %w", err)
 		}
-	}
-	if closer, ok := built.(interface{ Close() }); ok {
-		defer closer.Close()
 	}
 	var ops connector.Ops
 	if intent.Connector == "envoy" {

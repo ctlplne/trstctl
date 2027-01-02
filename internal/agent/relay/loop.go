@@ -368,8 +368,12 @@ func runJob(ctx context.Context, ch Channel, client *http.Client, hostProfile co
 	hostProfile = hostRollback.destination(hostProfile, destination.Connector, destination.TargetID)
 	switch job.Kind {
 	case KindConnectorDeploy, KindEndpointRenew, KindConnectorRollback, connector.ApplianceHSMRemoveKind, KindPQCPosture, KindPQCPostureRollback, KindEndpointPurge, KindConnectorTakedown, orderedrollout.JobStep:
-		return runWatched(hostProfile, hostRollback, files, func(profile connector.LocalOpsConfig) bool {
-			return dispatchJob(ctx, ch, client, profile, plugins, selfUp, hostRollback, job)
+		return runWatched(hostProfile, hostRollback, files, func(profile connector.LocalOpsConfig) (bool, bool) {
+			if job.Kind == orderedrollout.JobStep {
+				return runRolloutStepWithFiles(ctx, ch, client, profile, hostRollback, job)
+			}
+			done := dispatchJob(ctx, ch, client, profile, plugins, selfUp, hostRollback, job)
+			return done, done
 		})
 	}
 	return dispatchJob(ctx, ch, client, hostProfile, plugins, selfUp, hostRollback, job)
@@ -941,7 +945,9 @@ func runRollback(ctx context.Context, ch Channel, client *http.Client, hostProfi
 				if path := hostRollback.Files().linkedFolder(intent.TargetID); path != "" {
 					return false, fmt.Errorf("the folder of %s is now a link: nothing was written. Restore the folder, or hand the file over", path)
 				}
-				hostRollback.Files().reapplyAccess(hostProfile, intent.TargetID)
+				if err := hostRollback.Files().reapplyAccess(hostProfile, intent.TargetID, true); err != nil {
+					return false, err
+				}
 			}
 			stats, execErr := ExecuteOnHost(ctx, hostProfile, DeployIntent{
 				Connector: intent.Connector, Target: intent.Target, TargetID: intent.TargetID,
@@ -953,7 +959,9 @@ func runRollback(ctx context.Context, ch Channel, client *http.Client, hostProfi
 			}
 			if hostRollback.Files() != nil {
 				// A file that was gone is new now: give it the owner it had.
-				hostRollback.Files().reapplyAccess(hostProfile, intent.TargetID)
+				if err := hostRollback.Files().reapplyAccess(hostProfile, intent.TargetID, false); err != nil {
+					return false, err
+				}
 			}
 			if stats.Denied > 0 {
 				denied = true

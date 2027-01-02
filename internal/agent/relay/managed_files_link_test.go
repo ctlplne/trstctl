@@ -54,7 +54,9 @@ func TestPuttingAccessBackStaysOnTheInstalledFile(t *testing.T) {
 			watch := &ManagedFiles{path: filepath.Join(root, managedFilesStateName), files: map[string]managedFile{installed: {
 				Path: installed, TargetID: "target", PrivateKey: true, SHA256: crypto.SHA256Hex([]byte(content)), Mode: 0o644, UID: uid, GID: gid}}}
 			swap(t, web, payroll)
-			watch.reapplyAccess(connector.LocalOpsConfig{AllowedRoots: []string{root}}, "target")
+			if err := watch.reapplyAccess(connector.LocalOpsConfig{AllowedRoots: []string{root}}, "target", true); err == nil {
+				t.Error("replacement path was not refused during access restoration")
+			}
 			after := os.FileMode(0)
 			must(t, filepath.WalkDir(root, func(path string, _ os.DirEntry, walkErr error) error {
 				if info, err := os.Lstat(path); err == nil && os.SameFile(info, before) {

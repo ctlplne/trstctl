@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log"
@@ -67,6 +68,9 @@ type ManagedFiles struct {
 	writing   int
 	report    *transport.ManagedFilesReport
 	lastShape string
+	// restore is nil for the platform implementation. Tests may pin a local
+	// failure before use; it runs under mu and must not re-enter this watcher.
+	restore func(connector.LocalOpsConfig, string, managedFile) error
 }
 
 func newManagedFiles(owner *HostRollbackStore) *ManagedFiles {
@@ -289,20 +293,27 @@ func readManagedFile(path string) (managedFile, []byte, error) {
 }
 
 // reapplyAccess gives the files of a destination the permissions and owner the
-// agent left them with, before a delivery is written again over them: a
-// replacement keeps what it finds. A file the agent may not change stays as it
-// is, and the next check says so.
-func (m *ManagedFiles) reapplyAccess(profile connector.LocalOpsConfig, targetID string) {
+// agent left them with. Only the pre-write pass allows missing files to be
+// recreated. Other failures must not become a new trusted baseline.
+func (m *ManagedFiles) reapplyAccess(profile connector.LocalOpsConfig, targetID string, missingOK bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	restore := m.restore
+	if restore == nil {
+		restore = restoreAccess
+	}
+	var failures []error
 	for path, file := range m.files {
 		if file.TargetID != targetID {
 			continue
 		}
-		if err := restoreAccess(profile, path, file); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			log.Printf("trstctl-agent: the permissions of %s could not be set back: %v", path, err)
+		if err := restore(profile, path, file); err != nil && (!missingOK || !errors.Is(err, fs.ErrNotExist)) {
+			failure := fmt.Errorf("the permissions of %s could not be set back: %w", path, err)
+			log.Printf("trstctl-agent: %v", failure)
+			failures = append(failures, failure)
 		}
 	}
+	return errors.Join(failures...)
 }
 
 // linkedFolder names an installed file of a destination whose folder is now
@@ -366,7 +377,7 @@ type jobFiles struct {
 // runWatched runs a job of a host agent and records every file it put in place.
 // A purge, takedown or containment removes files on purpose, so they are
 // forgotten.
-func runWatched(hostProfile connector.LocalOpsConfig, hostRollback *HostRollbackStore, job Job, run func(connector.LocalOpsConfig) bool) bool {
+func runWatched(hostProfile connector.LocalOpsConfig, hostRollback *HostRollbackStore, job Job, run func(connector.LocalOpsConfig) (bool, bool)) bool {
 	watch := hostRollback.Files()
 	defer watch.begin()()
 	var written []string
@@ -378,12 +389,17 @@ func runWatched(hostProfile connector.LocalOpsConfig, hostRollback *HostRollback
 	}
 	var about jobFiles
 	_ = json.Unmarshal(job.Payload, &about)
-	done := run(hostProfile)
+	done, filesComplete := run(hostProfile)
 	switch job.Kind {
 	case KindEndpointPurge, KindConnectorTakedown:
 		if done {
 			watch.Forget(about.TargetID)
 		}
+		return done
+	}
+	// A report can be accepted while an ordered unit failed. Only completed
+	// file work may replace the trusted ownership/content record.
+	if !filesComplete {
 		return done
 	}
 	// The certificate is read from what was written: a renewal learns its

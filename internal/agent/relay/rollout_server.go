@@ -378,12 +378,16 @@ func (d *serverDestination) undo(ctx context.Context, request orderedrollout.Req
 			for ref, value := range d.credentials {
 				material[ref] = value
 			}
-			d.ledger.Files().reapplyAccess(d.profile, d.target.TargetID)
+			if err := d.ledger.Files().reapplyAccess(d.profile, d.target.TargetID, true); err != nil {
+				return false, err
+			}
 			stats, err := ExecuteOnHost(ctx, d.profile, d.intent(old), material, d.client)
 			if err != nil {
 				return false, err
 			}
-			d.ledger.Files().reapplyAccess(d.profile, d.target.TargetID)
+			if err := d.ledger.Files().reapplyAccess(d.profile, d.target.TargetID, false); err != nil {
+				return false, err
+			}
 			if stats.Denied > 0 {
 				return false, errors.New("the host profile does not allow the way back")
 			}

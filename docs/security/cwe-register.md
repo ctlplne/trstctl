@@ -2415,7 +2415,7 @@ not this file.
 | `internal/agent/relay/hostexec_iis_windows_test.go:54` | fixed Windows tools and test-owned identifiers |
 | `internal/agent/relay/hostexec_iis_windows_test.go:189` | host-only test listener with a loopback address from net.Listen |
 | `internal/agent/relay/hostrenew_tpm_test.go:192` | fixed Go tool compiles this test's owned source and output (CWE-78) |
-| `internal/agent/relay/managed_files_test.go:59` | fixed test program and paths (CWE-78) |
+| `internal/agent/relay/managed_files_test.go:71` | fixed test program and paths (CWE-78) |
 | `internal/agent/relay/native_probe_host_test.go:35` | local stock test executable, fixed arguments. |
 | `internal/agent/relay/native_probe_host_test.go:82` | fixed stock command against owned loopback fixtures. |
 | `internal/agent/relay/starttls_stock_container_test.go:37` | fixed test operations (CWE-78) |
@@ -2943,7 +2943,7 @@ not this file.
 | `internal/agent/listenersessions/listenersessions_test.go:78` | a test directory restored so TempDir can remove it |
 | `internal/agent/relay/host_detail_internal_test.go:77` | the refusal under test (CWE-276) |
 | `internal/agent/relay/host_detail_internal_test.go:89` | the refusal under test (CWE-276) |
-| `internal/agent/relay/managed_files_test.go:127` | the fault that this case looks for (CWE-276) |
+| `internal/agent/relay/managed_files_test.go:147` | the fault that this case looks for (CWE-276) |
 | `internal/agent/relay/rollout_test.go:646` | the fault under test |
 | `internal/agent/relay/starttls_stock_container_test.go:78` | the servers' own users read the certificates (CWE-276) |
 | `internal/agent/relay/swtpm_host_key_l2_journey_test.go:96` | the tpm2 provider config is not secret (CWE-276) |
@@ -3347,7 +3347,7 @@ not this file.
 | `internal/agent/relay/k8ssecret_kind_e2e_test.go:84` | the cluster CA file the kind job exports (CWE-22) |
 | `internal/agent/relay/keycopy_consent.go:78` | the operator's own host profile (CWE-22) |
 | `internal/agent/relay/linked_predecessor_test.go:69` | a file of this test (CWE-22) |
-| `internal/agent/relay/managed_files.go:74` | fixed name inside the agent's own state directory (CWE-22) |
+| `internal/agent/relay/managed_files.go:78` | fixed name inside the agent's own state directory (CWE-22) |
 | `internal/agent/relay/managed_files_unix.go:24` | a path this agent installed under its host profile's roots (CWE-22) |
 | `internal/agent/relay/managed_files_windows.go:20` | a path this agent installed under its host profile's roots (CWE-22) |
 | `internal/agent/relay/mysql_verification_test.go:194` | p is one of two fixed filenames under t.TempDir, with no external input (CWE-22). |
