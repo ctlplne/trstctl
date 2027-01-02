@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -111,7 +112,7 @@ func TestExecuteOnHostClosesAfterServiceFilesRefusal(t *testing.T) {
 	intent := hostCloseIntent(t, "files", fingerprint, HostTargetConfig{CertPath: certPath, KeyPath: keyPath})
 	var probe *hostCloseProbe
 	_, err = executeOnHostWithBuilder(context.Background(), connector.LocalOpsConfig{AllowedRoots: []string{approved}}, intent, material, hostCloseBuilder(t, &probe))
-	if detail := connector.LocalPathDetail(err); !strings.Contains(detail, "outside operator-approved roots") || !strings.Contains(detail, certPath) {
+	if detail := connector.LocalPathDetail(err); !errors.Is(err, connector.ErrLocalPathRefused) || !strings.Contains(detail, "outside operator-approved roots") || !strings.Contains(detail, strconv.Quote(certPath)) {
 		t.Fatalf("service-file refusal changed: %v", err)
 	}
 	requireHostConnectorClosed(t, probe)

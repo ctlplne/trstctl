@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -135,7 +136,7 @@ func TestRefusedPathsAreNamed(t *testing.T) {
 	}
 	outside := filepath.Join(filepath.Dir(root), "outside.pem")
 	got := LocalPathDetail(ops.WriteFile(outside, []byte("x")))
-	if !strings.Contains(got, outside) || !strings.Contains(got, "allowed_roots") || !strings.Contains(got, root) {
+	if !strings.Contains(got, strconv.Quote(outside)) || !strings.Contains(got, "allowed_roots") || !strings.Contains(got, root) {
 		t.Fatalf("outside: %q", got)
 	}
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
@@ -147,7 +148,7 @@ func TestRefusedPathsAreNamed(t *testing.T) {
 	}
 	denied := filepath.Join(closed, "server.key")
 	got = LocalPathDetail(ops.WriteFile(denied, []byte("x")))
-	if !strings.Contains(got, denied) || !strings.Contains(got, "agent account") {
+	if !strings.Contains(got, strconv.Quote(denied)) || !strings.Contains(got, "agent account") {
 		t.Fatalf("denied: %q", got)
 	}
 }
